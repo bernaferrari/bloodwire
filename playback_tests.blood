@@ -1,0 +1,28 @@
+namespace loom
+
+test "playback keeps fractional frame time, limits wake bursts and resets the deadline on rate change" {
+    let a=fresh(example(4))
+    a.playing=true
+    a.hz=32
+    let interval=play_interval(a)
+    assert interval==15625000 && play_wait(interval,0)==16 && play_wait(interval,16000000)==1
+    let last:u64=0
+    for step in 1..=100u64 { last=play_frame(mut a,interval,last,step*10000000) }
+    assert a.sim.ticks==64 && last==1000000000
+    last=play_frame(mut a,interval,last,1000000000000)
+    assert a.sim.ticks==68 && last==1000000000000
+    a.hz=4
+    assert play_frame(mut a,interval,last,last+100000000)==last+100000000 && a.sim.ticks==68
+}
+
+test "late frames never run through a keyboard stop" {
+    let a=fresh(example(0))
+    a.act("Terminal")
+    a.choose("Terminal",7)
+    a.draft="x"
+    a.choose("Terminal",4)
+    let d=play_interval(a)
+    assert play_frame(mut a,d,0,4*d)==4*d
+    assert a.sim.ticks==2 && !a.playing && a.console.lines[0]=="X"
+    assert play_wait(0,0)==100
+}

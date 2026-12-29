@@ -1,0 +1,48 @@
+namespace loom
+
+test "terminal follows the selected clock, samples a register after its edge and respects write enable" {
+    let c=Circuit { name:"Clocked",parts:[
+        lab_part("input","Keyboard",0.0,0.0,7,0),
+        lab_part("clock","CLK",0.0,100.0,1,0),
+        lab_part("register","",200.0,0.0,7,0),
+        lab_part("probe","Monitor",400.0,0.0,7,0),
+        lab_part("input","Enable",0.0,200.0,1,0),
+        lab_part("output","WE",400.0,200.0,1,0)
+    ],wires:[lab_wire(0,2,0),lab_wire(1,2,1),lab_wire(2,3,0),lab_wire(4,5,0)] }
+    c.parts[1].clock_low=2
+    let a=fresh(Project { sheets:[move c] })
+    a.act("Terminal")
+    a.choose("Terminal",3)
+    assert a.console.targets==[0u64,3,1,5]
+    a.draft="az"
+    a.choose("Terminal",4)
+    a.advance()
+    assert a.console.sent==0
+    a.advance()
+    assert a.console.sent==1 && a.console.received==0
+    a.p.sheets[0].parts[4].value=1
+    for _ in 0..3u64 { a.advance() }
+    assert a.console.lines[0]=="z" && a.console.sent==2
+    a.act("Escape")
+    assert !a.playing
+    a.act("Terminal")
+    a.choose("Terminal",5)
+    for _ in 0..3u64 { a.advance() }
+    assert a.console.lines.len()==2 && !a.playing
+}
+
+test "keyboard rejects non ASCII text, supports backspace and keeps its buffer bounded" {
+    let a=fresh(example(0))
+    a.act("Terminal")
+    a.choose("Terminal",7)
+    a.draft="rainbow 🌈"
+    a.choose("Terminal",4)
+    assert !a.playing && a.problem!="" && a.console.queue==""
+    terminal_print(mut a.console,Signal { value:65 })
+    terminal_print(mut a.console,Signal { value:8 })
+    assert a.console.lines[0]==""
+    for _ in 0..15u64 { terminal_print(mut a.console,Signal { value:10 }) }
+    assert a.console.lines.len()==8
+    terminal_print(mut a.console,Signal { value:12 })
+    assert a.console.lines.len()==1
+}

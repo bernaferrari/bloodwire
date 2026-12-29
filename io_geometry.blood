@@ -8,6 +8,8 @@ priv struct IoShape {
     classic: bool = true
     size: i64 = 50
     top: bool = false
+    negate: u64 = 0
+    enable: bool = false
 }
 
 /// Extra controls on file-format parts have no corresponding native pin.
@@ -16,15 +18,22 @@ priv struct IoShape {
 priv struct IoControl {
     point: IoPoint
     idle: u64 = 2
+    enable: bool = false
+    part: u64 = 0
 }
 
 priv fn io_controls(a: Part, s: IoShape) -> Vec<IoControl> {
     let t = a.turn
     match a.kind {
+        "mux" if s.enable => {
+            let side: i64 = if (t >= 2) == s.top { 1 } else { -1 }
+            let offset: i64 = if a.ports == 8 { 40 } else { 20 }
+            [IoControl {point:s.offset(t,-10,side*offset),enable:true,idle:1}]
+        },
         "register" => if s.classic {
-            [IoControl {point:s.offset(t,-10,20),idle:0}, IoControl {point:s.offset(t,-30,10),idle:1}]
+            [IoControl {point:s.offset(t,-10,20),idle:0}, IoControl {point:s.offset(t,-30,10),idle:1,enable:true}]
         } else {
-            [IoControl {point:s.offset(t,30,90),idle:0}, IoControl {point:s.offset(t,0,50),idle:1}]
+            [IoControl {point:s.offset(t,30,90),idle:0}, IoControl {point:s.offset(t,0,50),idle:1,enable:true}]
         },
         "dff" => if s.classic {
             [IoControl {point:s.offset(t,-10,30),idle:0}, IoControl {point:s.offset(t,-30,30),idle:0}, IoControl {point:s.offset(t,0,20)}]
@@ -33,11 +42,11 @@ priv fn io_controls(a: Part, s: IoShape) -> Vec<IoControl> {
         },
         "ram" => [IoControl {point:s.offset(t,0,60),idle:1}],
         "counter" => if s.classic {
-            [IoControl {point:s.offset(t,-10,20),idle:0}, IoControl {point:s.offset(t,-30,-10),idle:0},
-             IoControl {point:s.offset(t,-20,-20),idle:1}, IoControl {point:s.offset(t,-30,10),idle:1}, IoControl {point:s.offset(t,0,10)}]
+            [IoControl {point:s.offset(t,-10,20),idle:0}, IoControl {point:s.offset(t,-30,-10),idle:0}, IoControl {point:s.offset(t,-30,0)},
+             IoControl {point:s.offset(t,-20,-20),idle:1}, IoControl {point:s.offset(t,-30,10),idle:1,enable:true}, IoControl {point:s.offset(t,0,10)}]
         } else {
-            [IoControl {point:s.offset(t,0,20),idle:0}, IoControl {point:s.offset(t,0,30),idle:0},
-             IoControl {point:s.offset(t,0,50),idle:1}, IoControl {point:s.offset(t,0,70),idle:1}, IoControl {point:s.offset(t,190,50)}]
+            [IoControl {point:s.offset(t,0,20),idle:0}, IoControl {point:s.offset(t,0,30),idle:0}, IoControl {point:s.offset(t,0,110)},
+             IoControl {point:s.offset(t,0,50),idle:1}, IoControl {point:s.offset(t,0,70),idle:1,enable:true}, IoControl {point:s.offset(t,190,50)}]
         },
         _ => [],
     }
@@ -94,6 +103,7 @@ priv fn io_terminal(p: Project, a: Part, shape: IoShape, output: bool, pin: u64)
     let order: i64 = if turn == 1 || turn == 2 { -1 } else { 1 }
     if io_gate(k) && !output {
         let depth = shape.size
+        if pin < 64 && (shape.negate & (1u64 << pin)) != 0 { depth += 10 }
         if k == "xor" || k == "xnor" { depth += 10 }
         if k == "nand" || k == "nor" || k == "xnor" { depth += 10 }
         return shape.offset(turn, -depth, order * io_gate_offset(a.ports.to_i64(), j, shape.size))
@@ -115,10 +125,16 @@ priv fn io_terminal(p: Project, a: Part, shape: IoShape, output: bool, pin: u64)
             else if pin == 2 { (-20,-20) } else { (-40,j*20-10) }
         },
         "mux" => {
-            let side: i64 = if (turn >= 2) == shape.top { 20 } else { -20 }
-            if output { (0,0) } else if pin == 2 { (-20,side) } else { (-30,(j*20-10)*order) }
+            let side: i64 = if (turn >= 2) == shape.top { 1 } else { -1 }
+            let offset: i64 = if a.ports == 8 { 40 } else { 20 }
+            if output { (0,0) } else if pin == a.ports { (-20,side*offset) }
+            else if a.ports == 2 { (-30,(j*20-10)*order) }
+            else { (-40,(j-a.ports.to_i64()/2)*10*order) }
         },
-        "demux" => if output { (30,j*20-10) } else if pin == 0 { (0,0) } else { (20,20) },
+        "demux" => {
+            if output { if a.ports == 2 { (30,j*20-10) } else { (40,(j-a.ports.to_i64()/2)*10) } }
+            else if pin == 0 { (0,0) } else if a.ports == 8 { (20,40) } else { (20,20) }
+        },
         "dff" => {
             if shape.classic {
                 if output { (0,0) } else if pin == 0 { (-40,20) } else { (-40,0) }

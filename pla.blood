@@ -1,0 +1,206 @@
+namespace loom
+
+// A binary on-set cover is sparse. Keep products symbolic all the way to
+// the schematic, including when a single cube describes 2^64 input words.
+priv struct PlaSpec {
+    inputs:u64=0
+    outputs:u64=0
+    ilb:Vec<str>=[]
+    ob:Vec<str>=[]
+    phase:str=""
+    expected:u64=NONE
+    count:u64=0
+    ended:bool=false
+    headers:Set<str>=Set.new()
+    labels:Set<str>=Set.new()
+    products:Map<str,u64>=Map.new()
+}
+
+priv fn pla_fields(line:str) -> Vec<str> {
+    let start:u64=if line.starts_with("\u{feff}") { 3 } else { 0 }
+    let end=line.find("#") ?? line.len()
+    std.text.split_whitespace(line[start..end])
+}
+
+priv fn looks_like_pla(raw:str) -> bool {
+    if raw.len()>1048576 { return false }
+    for line in raw.lines() {
+        let cells=pla_fields(line)
+        if cells.is_empty() { continue }
+        return cells[0] is ".i" | ".o" | ".type" | ".p" | ".ilb" | ".ob" | ".phase"
+    }
+    false
+}
+
+priv fn pla_header(mut d:PlaSpec,fields:Vec<str>) -> str {
+    let key=fields[0]
+    if key==".e" || key==".end" {
+        if fields.len()!=1 { return "Unexpected text after $key." }
+        d.ended=true
+        return ""
+    }
+    if d.count!=0 { return "Move header directives above the product rows." }
+    if !d.headers.insert(key.clone()) { return "Duplicate $key directive." }
+    if key==".ilb" || key==".ob" {
+        let width=if key==".ilb" { d.inputs } else { d.outputs }
+        if width==0 { return "Declare the width before $key." }
+        if fields.len()!=width+1 { return "Expected $width labels after $key." }
+        for i in 1..fields.len() {
+            let label=fields[i]
+            if label.len()>128 { return "Use labels of at most 128 bytes." }
+            if !d.labels.insert(label.clone()) { return "Repeated pin label '$label'." }
+        }
+        if key==".ilb" { d.ilb=fields.slice(1,fields.len()) }
+        else { d.ob=fields.slice(1,fields.len()) }
+        return ""
+    }
+    if !(key is ".i" | ".o" | ".type" | ".p" | ".phase") { return "Unsupported PLA directive '$key'." }
+    if fields.len()!=2 { return "Expected a single value after $key." }
+    if key==".type" {
+        if fields[1]!="f" { return "Use .type f for a binary on-set cover." }
+        return ""
+    }
+    if key==".phase" {
+        if d.outputs==0 || fields[1].len()!=d.outputs { return "Specify one phase bit per output after .o." }
+        for ch in fields[1].chars() {
+            if ch!='0' && ch!='1' { return "A phase mask uses only 0 and 1." }
+        }
+        d.phase=fields[1].clone()
+        return ""
+    }
+    let value=std.num.parse_u64(fields[1]) ?? return "Expected a nonnegative integer after $key."
+    if key==".p" {
+        if value>4096 { return "Use at most 4,096 product rows." }
+        d.expected=value
+    } else {
+        if value<1 || value>64 { return "Use a width from 1 to 64 after $key." }
+        if key==".i" { d.inputs=value } else { d.outputs=value }
+    }
+    ""
+}
+
+priv fn pla_product(mut d:PlaSpec,fields:Vec<str>) -> str {
+    if d.inputs==0 || d.outputs==0 { return "Declare .i and .o before product rows." }
+    if fields.len()!=2 { return "Supply an input pattern and an output pattern." }
+    if fields[0].len()!=d.inputs || fields[1].len()!=d.outputs {
+        return "Expected ${d.inputs} input and ${d.outputs} output symbols."
+    }
+    for word in fields {
+        for ch in word.chars() {
+            if ch!='0' && ch!='1' && ch!='-' { return "Product rows accept only 0, 1 and -." }
+        }
+    }
+    d.count+=1
+    if d.count>4096 { return "Use at most 4,096 product rows." }
+    if d.count>d.expected { return "More products than declared by .p." }
+    let mask:u64=0
+    for j in 0..d.outputs {
+        if fields[1].byte(j)=='1' { mask|=1<<j }
+    }
+    // Zero and dash in a .type f output plane assert no connection.
+    if mask!=0 {
+        let existing=d.products.lookup(fields[0]) ?? 0
+        d.products.insert(fields[0].clone(),existing | mask)
+    }
+    ""
+}
+
+priv fn pla_defaults(mut d:PlaSpec,count:u64,prefix:str) -> Vec<str> {
+    let labels:Vec<str>=[]
+    for i in 0..count {
+        let name="$prefix$i"
+        while d.labels.contains(name) { name.push("_") }
+        let _=d.labels.insert(name.clone())
+        labels.push(move name)
+    }
+    move labels
+}
+
+// Use native two- to eight-input gates. Divide evenly at each stage to
+// avoid unary tails. The same subproduct is shared wherever it recurs.
+priv fn pla_reduce(mut g:BuilderGraph,kind:str,move pins:Vec<u64>,stage:u64) -> u64 {
+    if pins.is_empty() {
+        return builder_gate(mut g,if kind=="and" { "power" } else { "ground" },[],0,"")
+    }
+    let col=stage
+    while pins.len()>1 {
+        let next:Vec<u64>=[]
+        let groups=(pins.len()+7)/8
+        for i in 0..groups {
+            let chunk=pins.slice(i*pins.len()/groups,(i+1)*pins.len()/groups)
+            next.push(builder_gate(mut g,kind,chunk,col,""))
+        }
+        pins=move next
+        col+=1
+    }
+    pins[0]
+}
+
+priv fn pla_schematic(d:PlaSpec) -> Import {
+    let g=BuilderGraph {}
+    g.c.name="PLA"
+    for label in d.ilb { let _=builder_gate(mut g,"input",[],0,label) }
+    let outputs=Vec.filled<Vec<u64>>(d.outputs,[])
+    for word in d.products.keys_view() {
+        let pins:Vec<u64>=[]
+        for i in 0..d.inputs {
+            let ch=word.byte(i)
+            if ch=='1' { pins.push(i) }
+            else if ch=='0' { pins.push(builder_gate(mut g,"not",[i],1,"")) }
+        }
+        let term=pla_reduce(mut g,"and",move pins,2)
+        let mask=d.products.lookup(word) ?? 0
+        for j in 0..d.outputs {
+            if mask & (1u64<<j)!=0 { outputs[j].push(term) }
+        }
+        if g.c.wires.len()>100000 { return io_error("PLA exceeds 100,000 schematic wires.") }
+    }
+    let result:Vec<u64>=[]
+    for j in 0..d.outputs {
+        let pins=std.mem.replace(mut outputs[j],[])
+        let out=pla_reduce(mut g,"or",move pins,4)
+        result.push(out)
+        if g.c.wires.len()>100000 { return io_error("PLA exceeds 100,000 schematic wires.") }
+    }
+    let phase=g.last+1
+    for j in 0..d.outputs {
+        if d.phase!="" && d.phase.byte(j)=='0' {
+            result[j]=builder_gate(mut g,"not",[result[j]],phase,"")
+        }
+    }
+    let final_col=g.last+1
+    for j in 0..d.outputs { let _=builder_gate(mut g,"output",[result[j]],final_col,d.ob[j]) }
+    // Drop unused layers before placing gates. This keeps direct connections
+    // short even when the general reduction can span several stages.
+    let used=Vec.filled<bool>(final_col+1,false)
+    for col in g.columns { used[col]=true }
+    let levels=Vec.filled<u64>(final_col+1,0)
+    for i in 1..=final_col { levels[i]=levels[i-1]+if used[i] { 1 } else { 0 } }
+    for i in 0..g.columns.len() { g.columns[i]=levels[g.columns[i]] }
+    let p=Project { sheets:[move g.c] }
+    hdl_layout(mut p,0,g.columns)
+    let problem=io_validate(p)
+    if problem!="" { return io_error(problem) }
+    Import { project:move p }
+}
+
+priv fn read_pla(raw:str) -> Import {
+    if raw.len()>1048576 { return io_error("PLA source exceeds 1 MiB.") }
+    let d=PlaSpec {}
+    let line:u64=0
+    for row in raw.replace("\r\n","\n").replace("\r","\n").lines() {
+        line+=1
+        if row.len()>16384 { return io_error("PLA line $line exceeds 16 KiB.") }
+        let fields=pla_fields(row)
+        if fields.is_empty() { continue }
+        if d.ended { return io_error("PLA line $line · Content follows the end marker.") }
+        let issue=if fields[0].starts_with(".") { pla_header(mut d,fields) } else { pla_product(mut d,fields) }
+        if issue!="" { return io_error("PLA line $line · $issue") }
+    }
+    if d.inputs==0 || d.outputs==0 { return io_error("PLA requires .i and .o width directives.") }
+    if d.expected!=NONE && d.count!=d.expected { return io_error("PLA declares ${d.expected} products but contains ${d.count}.") }
+    if d.count==0 && d.expected!=0 { return io_error("Add a product row or use .p 0 for an empty cover.") }
+    if d.ilb.is_empty() { d.ilb=pla_defaults(mut d,d.inputs,"I") }
+    if d.ob.is_empty() { d.ob=pla_defaults(mut d,d.outputs,"Y") }
+    pla_schematic(d)
+}

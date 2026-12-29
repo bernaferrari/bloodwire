@@ -5,6 +5,7 @@ priv const LIB: f32 = 215.0
 priv const LAB: f32 = 282.0
 
 priv fn viewport(a: Studio, size: ui.Size) -> ui.Size {
+    if !a.path.is_empty() { return ui.Size { w:size.w-LAB-1.0,h:size.h-134.0 } }
     let sides=if a.library { LIB+1.0 } else { 0.0f32 }
     if a.inspector { sides+=LAB+1.0 }
     ui.Size { w:std.num.max(10.0f32,size.w-sides),h:std.num.max(10.0f32,size.h-BOARD_TOP-31.0) }
@@ -49,6 +50,7 @@ priv fn toolbar(a: Studio, mut v: ui.View<Msg>) {
         if v.vp().w>1180.0 { action(mut v,"puzzles","Puzzles",false,.Act("Puzzles")) }
         else { icon(mut v,"puzzles","puzzlepiece.extension","Wiring puzzles",false,.Act("Puzzles")) }
         action(mut v,"examples","Examples",false,.Act("Examples"))
+        icon(mut v,"find","magnifyingglass","Find in project · ⌘F",false,.Act("Find in project"))
         icon(mut v,"help","questionmark.circle","Keyboard shortcuts",false,.Act("Help"))
         icon(mut v,"right","sidebar.right","Toggle analyzer",false,.Act("Inspector"))
     }
@@ -58,10 +60,10 @@ priv fn groups(i: u64) -> Vec<str> {
         0 => ["input","output","button","clock","constant","probe"]
         1 => ["and","or","not","xor","nand","nor","xnor","buffer","tristate"]
         2 => ["led","hex","seven","matrix","rgb"]
-        3 => ["splitter","join","tunnel","ground","power","pullup","pulldown","text"]
-        4 => ["mux","demux","decoder","encoder","priority"]
-        5 => ["add","sub","mult","div","neg","compare","shift","rotate","odd","even","popcount","reverse"]
-        _ => ["dff","tff","jkff","srff","register","shiftreg","counter","ram","rom","random"]
+        3 => ["splitter","join","slice","signext","zeroext","tunnel","ground","power","pullup","pulldown","nmos","pmos","cmos","invtri","text"]
+        4 => ["mux","demux","bitselect","decoder","encoder","priority"]
+        5 => ["add","sub","mult","div","neg","compare","shift","ashr","barrel","rotate","odd","even","popcount","reverse"]
+        _ => ["dlatch","dff","tff","jkff","srff","register","shiftreg","counter","ram","rom","random"]
     }
 }
 priv fn palette_icon(mut v: ui.View<Msg>,k: str,ink: u32) {
@@ -166,6 +168,7 @@ priv fn tabs(a: Studio,mut v: ui.View<Msg>,w: f32) {
         icon(mut v,"new","plus","Add circuit",false,.Act("New circuit"))
         if many || a.p.sheets.len()>1 { icon(mut v,"more","list.bullet","Manage circuits",false,.Act("Circuits")) }
         spring(mut v)
+        if w>580.0 { icon(mut v,"tidy","wand.and.stars","Arrange circuit · T",false,.Act("Tidy")) }
         icon(mut v,"minus","minus","Zoom out",false,.Act("Zoom out"))
         word(mut v,"scale","${std.f64.round(a.scale*100.0).to_u64()}%",12.0,SOFT,ui.FACE_MEDIUM)
         icon(mut v,"plus","plus","Zoom in",false,.Act("Zoom in"))
@@ -181,16 +184,17 @@ priv fn hint(a: Studio) -> str {
         let val=if a.hover.out { signal(a.sim,a.hover.id,a.hover.pin) } else { incoming(a.sim,a.hover.id,a.hover.pin) }
         return "$name  ·  $size bit  ·  ${formatted(val,a.radix)}"
     }
-    if a.link.id!=NONE { return "Choose a pin to finish the wire    ·    Esc to cancel" }
+    if a.link.id!=NONE { return if a.link.out { "Choose an input to finish the wire    ·    Esc to cancel" } else { "Connect to an output or a wire    ·    Esc to cancel" } }
     if a.tool!="" { return "Click to place ${kind_title(a.tool)}    ·    Shift to place more    ·    Esc to cancel" }
     if a.sim.error!="" { return a.sim.error.clone() }
     if a.hand { return "Drag to pan    ·    Esc to select" }
-    if a.wire!=NONE { return "Drag to bend the wire    ·    Delete to disconnect" }
+    if a.wire!=NONE { return "Drag to bend    ·    Shift-click to branch    ·    Delete to disconnect" }
     if !a.selected.is_empty() { return "${a.selected.len()} selected    ·    R to rotate    ·    Shift-click to extend selection" }
     "Click an input to toggle    ·    Drag between pins to wire"
 }
 priv fn draw(a: Studio,mut v: ui.View<Msg>) {
     let size=viewport(a,v.vp())
+    if !a.path.is_empty() { live_window(a,mut v,size); return }
     if a.modal=="" { bindings(mut v) }
     v.stack("root",ui.Box.fill()) { mut v =>
         v.col("workspace",ui.Box { h:.Fill,style:bg(mut v,CANVAS) }) { mut v =>

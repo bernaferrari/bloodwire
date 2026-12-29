@@ -1,0 +1,69 @@
+namespace loom
+
+test "Verilog importer preserves half and full adder exports including nested instances" {
+    for i in 0..2u64 {
+        let p=example(i)
+        let r=import_verilog(verilog(p))
+        assert r.error==""
+        let source=truth(p,0)
+        let generated=truth(r.project,0)
+        assert generated.error==""
+        assert source.rows.len()==generated.rows.len()
+        assert r.project.sheets.len()==p.sheets.len()
+        for j in 0..source.rows.len() {
+            for k in 0..source.headers.len() {
+                assert generated.rows[j][k].known
+                assert generated.rows[j][k].value==source.rows[j][k].value
+            }
+        }
+    }
+}
+
+test "Verilog importer handles buses, concatenated destinations and slices" {
+    let r=import_verilog("module adder(input wire [2:0] a,b, input cin, output [2:0] sum, output carry, rev); assign {carry,sum}=a+b+cin; assign rev=^{a[2:1],b[0]}; endmodule")
+    assert r.error==""
+    assert hdl_issues(r.project).is_empty()
+    let t=truth(r.project,0)
+    assert t.rows.len()==128
+    for row in t.rows {
+        let a=row[0].value
+        let b=row[1].value
+        let result=a+b+row[2].value
+        assert row[3].value==result%8
+        assert row[4].value==result/8
+        assert row[5].value==((a & 6)|(b & 1)).popcount()%2
+    }
+}
+
+test "Verilog importer resolves child-first modules, legacy declarations, ternaries and compare" {
+    let src="module inv(a,y); input [1:0] a; output [1:0] y; assign y=~a; endmodule\nmodule Main(input [1:0] a,b, output [1:0] y, output ok); wire [1:0] x; inv u0(.y(x),.a(a)); assign y=a>=b? x : b^2'b10; assign ok = !a || a == b; endmodule"
+    let r=import_verilog(src)
+    assert r.error==""
+    assert r.project.sheets[0].name=="Main"
+    let t=truth(r.project,0)
+    assert t.rows.len()==16
+    for row in t.rows {
+        let a=row[0].value
+        let b=row[1].value
+        let y=if a>=b { 3-a } else { b ^ 2 }
+        assert row[2].known && row[2].value==y
+        assert (row[3].value==1)==(a==0 || a==b)
+    }
+}
+
+test "Verilog importer rejects bad sources without creating a partial circuit" {
+    let sources=["", "/* oops", "module a(input x,output y);", "module a(input x,output y); assign y = z; endmodule",
+        "module a(input x,output y); assign y = x; assign y = 1; endmodule",
+        "module a(input x,output y); assign y = ~y; endmodule",
+        "module a(input [65:0] x,output y); assign y = x[1]; endmodule",
+        "module a(input x,output y); assign y = x[2]; endmodule",
+        "module a(input x,output y); always @(posedge x) y<=1; endmodule",
+        "module a(input x,output y); a child(.x(x),.y(y)); endmodule",
+        "module a(input x,output y); missing u(.x(x),.y(y)); endmodule",
+        "module a(input x,output y); assign y=1'bz; endmodule"]
+    for src in sources {
+        let r=import_verilog(src)
+        assert r.error!=""
+        assert r.project.sheets.is_empty()
+    }
+}

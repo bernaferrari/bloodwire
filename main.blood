@@ -23,7 +23,7 @@ pub fn main() -> u8 {
         let a=fresh(example(sample))
         if path!="" {
             let raw=std.sys.Fs.read_text(path) ?? return 2
-            let opened=read_project(raw)
+            let opened=read_design(raw,path)
             if opened.error!="" || opened.project.sheets.is_empty() { std.sys.Stdio.eprintln(opened.error); return 2 }
             a=fresh(move opened.project)
             if opened.native && path.ends_with(".bitloom") { a.file=path.clone() }
@@ -33,10 +33,22 @@ pub fn main() -> u8 {
         a.h=size.h.to_f64()
         a.fit()
         if mode=="Trace" { a.pane=1; for _ in 0..16u64 { a.advance() } }
-        else if mode=="Build from table" { a.act(mode) }
-        else if mode=="Chip appearance" {
+        else if mode=="Gate timing" || mode=="HDL editor" || mode=="Build from table" || mode=="FPGA export" { a.act(mode) }
+        else if mode=="Find in project" { a.act(mode); a.draft="adder"; find_collect(mut a) }
+        else if mode=="VHDL" { a.act("HDL editor"); a.choose("HDL",11) }
+        else if mode=="Terminal" { a.act(mode); a.choose("Terminal",7); a.choose("Terminal",4); while a.playing { a.advance() } }
+        else if mode=="Live" {
             for j in 0..a.p.sheets[0].parts.len() {
-                if a.p.sheets[0].parts[j].kind=="chip" { a.selected=[j]; a.act(mode); break }
+                if a.p.sheets[0].parts[j].kind=="chip" { a.inspect_chip(j); break }
+            }
+            let bounds=viewport(a,ui.Size { w:width,h:height })
+            a.w=bounds.w.to_f64()
+            a.h=bounds.h.to_f64()
+            a.fit()
+        }
+        else if mode=="Chip appearance" || mode=="Draw symbol" {
+            for j in 0..a.p.sheets[0].parts.len() {
+                if a.p.sheets[0].parts[j].kind=="chip" { a.selected=[j]; a.act("Chip appearance"); if mode=="Draw symbol" { a.act(mode) }; break }
             }
         }
         else if mode=="Puzzle" { a.choose("Puzzle",2) }
@@ -66,14 +78,16 @@ pub fn main() -> u8 {
         let title=""
         loop {
             let into:[ui.engine.HostEvent]=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,48)
-            let active=a.playing || a.cycling
-            let wait: u64=if scene.wants_frame() { 1 } else if active { 12 } else { 100 }
+            let interval=play_interval(a)
+            let wait: u64=if scene.wants_frame() { 1 } else { play_wait(interval,std.perf.now_ns()-last) }
             if !win.poll_inputs_with(wait,mut into,mut scene,mut a,ui.OutlineText {},draw,update) { break }
             let now=std.perf.now_ns()
+            if a.request=="HDL paste" || a.request=="HDL copy" { hdl_clipboard(mut a,win); scene.invalidate() }
             if a.request!="" {
                 a.file_request(folder)
                 scene.invalidate()
             }
+            hdl_resume(mut a,mut scene,mut win)
             if a.recovery && now-backed>1_000_000_000 && a.drag==.Idle {
                 a.backup(folder)
                 backed=now
@@ -89,12 +103,9 @@ pub fn main() -> u8 {
                 a.h=size_now.h.to_f64()
                 scene.invalidate()
             }
-            if !active || (!a.cycling && !a.playing) { last=now }
-            if active && now-last>=(if a.cycling { 1_000_000_000u64 } else { 500_000_000u64 })/a.hz {
-                a.advance()
-                last=now
-                scene.invalidate()
-            }
+            let advanced=play_frame(mut a,interval,last,now)
+            if interval!=0 && advanced!=last { scene.invalidate() }
+            last=advanced
             if message!=a.toast { message=a.toast.clone(); shown=now }
             if message!="" && now-shown>3_000_000_000 { a.toast=""; scene.invalidate() }
             let kind=scene.step_host_with(a,mut win,draw)

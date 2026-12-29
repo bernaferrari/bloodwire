@@ -75,7 +75,7 @@ priv fn lab_cost(p: Project, sheet: u64, mut costs: Vec<u64>, depth: u64) -> u64
     let n = c.parts.len() + c.wires.len() + 1
     for a in c.parts {
         match a.kind {
-            "clock" | "dff" | "tff" | "jkff" | "srff" | "register" | "shiftreg" | "ram" | "counter" | "random" => return 0,
+            "clock" | "dlatch" | "dff" | "tff" | "jkff" | "srff" | "register" | "shiftreg" | "ram" | "counter" | "random" => return 0,
             "chip" => {
                 let child = lab_cost(p, a.chip, mut costs, depth + 1)
                 if child == 0 { return 0 }
@@ -114,12 +114,12 @@ pub fn truth(p: Project, sheet: u64) -> Table {
         return Table { error: "Use traces for memory or feedback" }
     }
     if t.ids.len() == t.nin { return Table { error: "Add an output or probe" } }
-    if bits > 8 { return Table { error: "Use at most 8 input bits" } }
+    if bits > 12 { return Table { error: "Use at most 12 input bits" } }
     let count: u64 = 1 << bits
     if count * cost > 1048576 || count * t.ids.len() > 262144 {
         return Table { error: "Inspect a smaller subcircuit" }
     }
-    let q = p.clone()
+    let q = cli_extract(p,sheet)
     // Sequential elements and feedback paths were rejected above. Reuse
     // the compiled graph and its event queue across all input combinations.
     let sim = Sim {}
@@ -129,14 +129,14 @@ pub fn truth(p: Project, sheet: u64) -> Table {
         let remaining = bits
         for j in 0..t.nin {
             let i = t.ids[j]
-            let size = std.num.clamp(q.sheets[sheet].parts[i].bits, 1, 64)
+            let size = std.num.clamp(q.sheets[0].parts[i].bits, 1, 64)
             remaining -= size
             let mask: u64 = (1 << size) - 1
             let value = (n >> remaining) & mask
-            q.sheets[sheet].parts[i].value = value
+            q.sheets[0].parts[i].value = value
             row.push(Signal { value })
         }
-        settle(q, sheet, mut sim)
+        settle(q, 0, mut sim)
         if !sim.error.is_empty() { return Table { error: sim.error.clone() } }
         for j in t.nin..t.ids.len() { row.push(signal(sim, t.ids[j], 0)) }
         t.rows.push(move row)
@@ -191,6 +191,7 @@ priv fn lab_expr(p: Project, sheet: u64, id: u64, pin: u64, mut cone: LabCone, n
             return move joined
         },
         "mux" => {
+            if a.ports>2 { return "Mux(${a.ports} channels)" }
             let x = lab_operand(p, sheet, id, 0, mut cone, true)
             let y = lab_operand(p, sheet, id, 1, mut cone, true)
             let sel = lab_operand(p, sheet, id, 2, mut cone, true)

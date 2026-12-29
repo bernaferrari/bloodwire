@@ -103,3 +103,78 @@ test "benchmark fixtures propagate through every stage" {
     assert signal(state, 2, 0) == sim_word(0)
     assert state.error.is_empty()
 }
+
+// Long runs with many independent sources are common when exercising a
+// small block on a large sheet. Move just one input on each iteration.
+priv fn sparse_fixture() -> Project {
+    let c = Circuit { name: "Sparse" }
+    for i in 0..4096 {
+        c.parts.push(sim_fixture_part("input", 16, 0))
+        c.parts.push(sim_fixture_part("not", 16, 0))
+        c.wires.push(Wire { src: i * 2, dst: i * 2 + 1 })
+    }
+    Project { sheets: [move c] }
+}
+
+pub fn bench_sim_sparse4096(mut b: std.perf.Bencher) -> u64 {
+    let p = sparse_fixture()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    let total: u64 = 0
+    while b.step() {
+        p.sheets[0].parts[8190].value ^= 1
+        settle(p, 0, mut s)
+        total += signal(s, 8191, 0).value
+    }
+    total
+}
+
+test "sparse benchmark fixture changes only the last source" {
+    let p = sparse_fixture()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    p.sheets[0].parts[8190].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 8191, 0) == sim_word(65534)
+    assert signal(s, 1, 0) == sim_word(65535)
+    assert s.error.is_empty()
+}
+
+// The interleaving of Input and Output exercises independent port ordering.
+priv fn sim_wide_fixture() -> Project {
+    let root = Circuit { name: "Top", parts: [Part { kind: "chip", chip: 1, x: 0.0, y: 0.0 }] }
+    let child = Circuit { name: "Wide" }
+    for i in 0..512 {
+        child.parts.push(sim_fixture_part("input", 16, 0))
+        child.parts.push(sim_fixture_part("output", 16, 0))
+        child.wires.push(Wire { src: 2 * i, dst: 2 * i + 1 })
+        root.parts.push(sim_fixture_part("input", 16, i))
+        root.parts.push(sim_fixture_part("output", 16, 0))
+        root.wires.push(Wire { src: 2 * i + 1, dst: 0, slot: i })
+        root.wires.push(Wire { src: 0, pin: i, dst: 2 * i + 2 })
+    }
+    Project { sheets: [move root, move child] }
+}
+
+pub fn bench_sim_wide512(mut b: std.perf.Bencher) -> u64 {
+    let p = sim_wide_fixture()
+    let total: u64 = 0
+    while b.step() {
+        let s = Sim {}
+        settle(p, 0, mut s)
+        total += signal(s, 1024, 0).value
+    }
+    total
+}
+
+test "wide chip benchmark fixture forwards all interleaved ports" {
+    let p = sim_wide_fixture()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert s.error.is_empty()
+    for i in 0..512 { assert signal(s, 2 * i + 2, 0) == sim_word(i) }
+    p.sheets[0].parts[1023].value = 65535
+    settle(p, 0, mut s)
+    assert signal(s, 1024, 0) == sim_word(65535)
+    assert signal(s, 1022, 0) == sim_word(510)
+}

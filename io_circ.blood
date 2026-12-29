@@ -159,7 +159,7 @@ priv fn io_contents(raw: str, mut a: Part) -> bool {
 priv fn io_circ_kind(n: IoNode) -> str {
     match n.name {
         "Pin" => if io_get(n,"output") == "true" || io_get(n,"output") == "1" || io_get(n,"type") == "output" { "output" } else { "input" },
-        "LED" => "led", "Probe" => "probe", "Button" => "button",
+        "LED" => "led", "Hex Digit Display" => "hex", "Probe" => "probe", "Button" => "button",
         "Constant" => "constant", "Power" => "power", "Ground" => "ground",
         "Clock" => "clock", "Buffer" => "buffer", "NOT Gate" => "not",
         "AND Gate" => "and", "OR Gate" => "or", "XOR Gate" => "xor",
@@ -203,7 +203,7 @@ priv fn io_convert(n: IoNode, book: IoBook, mut c: Circuit) -> str {
     if kind.is_empty() { return "Unsupported component '${n.name}'." }
     let turn: u64 = match io_get(n,"facing") { "east" | "" => 0, "south" => 1, "west" => 2, "north" => 3, _ => 4 }
     if turn > 3 { return "Unsupported orientation on ${n.name}." }
-    let default_bits: u64 = match kind { "add" | "compare" | "counter" | "register" => 8, _ => 1 }
+    let default_bits: u64 = match kind { "add" | "compare" | "counter" | "register" => 8, "hex" => 4, _ => 1 }
     let bits = match kind {
         "rom" | "ram" => io_num(n,"dataWidth", 8),
         "splitter" => io_num(n,"incoming", io_num(n,"bitwidth", 2)),
@@ -215,7 +215,7 @@ priv fn io_convert(n: IoNode, book: IoBook, mut c: Circuit) -> str {
         label: if kind == "text" { io_get(n,"text") } else { io_get(n,"label") },
         x: n.at.x.to_f64() * 1.6, y: n.at.y.to_f64() * 1.6
     }
-    if kind == "output" || kind == "led" || kind == "probe" {
+    if kind == "output" || kind == "led" || kind == "probe" || kind == "hex" {
         a.turn = if io_get(n,"facing").is_empty() { 0 } else { (turn + 2) % 4 }
         if io_get(n,"active") == "false" { return "Active-low indicators require an explicit inverter." }
     }
@@ -225,7 +225,7 @@ priv fn io_convert(n: IoNode, book: IoBook, mut c: Circuit) -> str {
         if a.ports < 2 || a.ports > 8 || !(size == 30 || size == 50 || size == 70) { return "Unsupported gate size or number of inputs." }
         if (kind == "xor" || kind == "xnor") && a.ports > 2 && io_get(n,"xor") != "odd" { return "Multi-input XOR needs odd parity." }
         for j in 0..a.ports {
-            if io_get(n,"negate$j") == "true" { return "Replace input bubbles with NOT gates." }
+            if io_get(n,"negate$j") == "true" { a.value |= 1u64 << j }
         }
     }
     if (io_gate(kind) || kind == "not" || kind == "buffer") && n.attr.contains("out") && io_get(n,"out") != "01" {
@@ -239,17 +239,21 @@ priv fn io_convert(n: IoNode, book: IoBook, mut c: Circuit) -> str {
     }
     if kind == "splitter" {
         if io_num(n,"fanout",2) != bits || io_num(n,"spacing",1) != 1 || n.attr.contains("appear") && io_get(n,"appear") != "left" { return "Only a one-bit-per-branch splitter is supported." }
+        let map = Set.new<u64>()
         for j in 0..bits {
-            if io_num(n,"bit$j",j + 1) != j + 1 { return "Splitter pin order is unsupported." }
+            let branch = io_num(n,"bit$j",j+1)
+            if branch == 0 || branch > bits || !map.insert(branch) { return "Splitter branches must each carry one bit." }
         }
     }
     if kind == "not" && io_num(n,"size",30) != 30 && io_num(n,"size",30) != 20 { return "Unsupported inverter size." }
     if kind == "compare" && io_get(n,"mode") != "unsigned" { return "Only unsigned comparators are supported." }
     if kind == "mux" || kind == "demux" {
         if kind == "demux" && (turn != 0 || io_get(n,"selloc") == "tr") { return "Unsupported demultiplexer orientation." }
-        if io_num(n,"select",1) != 1 || io_num(n,"size",40) != 40 || io_get(n,"enable") == "true" || io_get(n,"tristate") == "true" {
-            return "Use a two-way selector without enable or tri-state mode."
+        let select = io_num(n,"select",1)
+        if select < 1 || select > 3 || io_num(n,"size",40) != 40 || kind == "demux" && io_get(n,"enable") == "true" || io_get(n,"tristate") == "true" {
+            return "Use a 2, 4 or 8-way selector without demultiplexer enable or tri-state mode."
         }
+        a.ports = 1u64 << select
     }
     if kind == "rom" || kind == "ram" {
         a.ports = io_num(n,"addrWidth", 8)

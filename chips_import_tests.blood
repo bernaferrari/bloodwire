@@ -1,0 +1,130 @@
+namespace loom
+
+test "chip import isolates nested dependencies, preserves the current file and undoes in one step" {
+    let a = fresh(example(1))
+    a.file = "/Editing.bitloom"
+    a.show_sheet(1)
+    let original = write_project(a.p)
+    let donor = example(1)
+    donor.sheets.push(Circuit {name:"Unrelated"})
+    donor.sheets[1].chip_title = "Imported"
+    assert chip_merge(mut a,donor,0) == ""
+    assert a.p.sheets.len() == 4 && a.sheet == 1 && a.ic == 2 && a.tool == "chip"
+    assert a.p.sheets[2].name == "Full adder 2" && a.p.sheets[3].name == "Half adder 2"
+    assert a.p.sheets[2].parts[3].chip == 3 && a.p.sheets[2].parts[4].chip == 3
+    assert a.p.sheets[0].parts[3].chip == 1 && a.p.sheets[3].chip_title == "Imported"
+    assert a.file == "/Editing.bitloom" && a.dirty && a.recovery
+    donor.sheets[1].parts.clear()
+    assert a.p.sheets[3].parts.len() == 6 && io_validate(a.p) == ""
+    let merged = write_project(a.p)
+    a.restore(false)
+    assert a.tool == "" && a.sheet == 1 && write_project(a.p) == original
+    a.restore(true)
+    assert write_project(a.p) == merged && a.file == "/Editing.bitloom"
+}
+
+test "picker stages a local snapshot and a selected leaf imports without its parents" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a = fresh(example(0))
+        let file = "/Library.bitloom"
+        std.sys.write_text(file,write_project(example(1)))?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([file.clone()]))
+        import_chip(mut a)
+        assert a.modal == "Choose a chip" && a.importing.is_some() && a.undo.is_empty()
+        std.sys.write_text(file,"unavailable now")?
+        choose_chip(mut a,1)
+        assert a.importing.is_none() && a.modal == "" && a.p.sheets.len() == 2
+        assert a.ic == 1 && a.p.sheets[1].name == "Half adder 2"
+        a.place(Pt {x:864.0,y:0.0},false)
+        assert a.p.sheets[0].parts[6].chip == 1 && a.p.sheets[0].parts[6].kind == "chip"
+        assert io_validate(a.p) == ""
+        a.restore(false)
+        assert a.p.sheets[0].parts.len() == 6 && a.p.sheets.len() == 2
+        a.restore(false)
+        assert a.p.sheets.len() == 1 && a.file.is_empty()
+        assert std.sys.Fs.read_text(file)? == "unavailable now"
+    }
+}
+
+test "canceled, malformed and stale chip choices leave project and history untouched" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a = fresh(example(1))
+        let file = "/Library.bitloom"
+        let original = write_project(a.p)
+        a.draft = "old dialog"
+        import_chip(mut a)
+        assert a.importing.is_none() && a.draft.is_empty() && a.modal == ""
+        std.sys.write_text(file,"{")?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([file.clone()]))
+        import_chip(mut a)
+        assert a.modal == "Report" && !a.info.is_empty()
+        std.sys.write_text(file,original)?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([file.clone()]))
+        import_chip(mut a)
+        assert a.importing.is_some()
+        a.act("Escape")
+        choose_chip(mut a,0)
+        assert a.importing.is_none() && a.modal == "" && a.undo.is_empty() && !a.dirty
+        assert write_project(a.p) == original
+    }
+}
+
+test "display-only chips retain their lamps and expose the same signals externally" {
+    let a = fresh(example(0))
+    let donor = example(4)
+    assert chip_merge(mut a,donor,0) == ""
+    let chip = Part {kind:"chip",chip:1,x:0.0,y:0.0}
+    assert outputs(a.p,chip) == 4 && a.p.sheets[1].parts[3].kind == "led"
+    let s = Sim {}
+    settle(a.p,1,mut s)
+    for _ in 0..12 {
+        for j in 0..4 { assert signal(s,3+j,0) == signal(s,7+j,0) }
+        tick(a.p,1,mut s)
+    }
+}
+
+test "invalid chips and excessive dependency counts make no revisions" {
+    let a = fresh(example(0))
+    let donor = example(1)
+    donor.sheets[0].parts[3].chip = 0
+    assert chip_merge(mut a,donor,0).contains("recursive")
+    assert chip_merge(mut a,example(0),12).contains("unavailable")
+    assert chip_merge(mut a,Project {sheets:[Circuit {name:"Blank"}]},0).contains("Output")
+    for i in 1..255 { a.p.sheets.push(Circuit {name:"Sheet $i"}) }
+    assert chip_merge(mut a,example(1),0).contains("256")
+    assert a.p.sheets.len() == 255 && a.undo.is_empty() && !a.dirty
+}
+
+priv fn chip_click(mut t: StudioSession, path: str) {
+    let id = ui.key("root").child("overlay").child("dialog").child("choices").child("content")
+    for name in path.split("/") { id = id.child(name) }
+    let r = t.scene.rect_of(id) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+    assert r.w > 120.0 && r.h > 30.0
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    let events: Vec<ui.Input> = [.Move { x, y },.Down { x, y },.Up { x, y }]
+    for e in events {
+        t.scene.input_with(mut t.app,e,draw,update)
+        let _ = t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+    }
+}
+
+test "compact editor imports a picked sheet from the Project menu with a real click" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let t = scene_session(example(0),1024.0,660.0)
+        t.app.act("File")
+        t.scene.invalidate()
+        let _ = t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+        chip_click(mut t,"fileGrid/files/importChip")
+        assert t.app.request == "Import chip"
+        std.sys.write_text("/Chips.bitloom",write_project(example(1)))?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Chips.bitloom"]))
+        t.app.file_request("/state")
+        assert t.app.modal == "Choose a chip"
+        t.scene.invalidate()
+        let _ = t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+        chip_click(mut t,"chip1")
+        assert t.app.modal == "" && t.app.tool == "chip" && t.app.ic == 1
+        assert t.app.p.sheets.len() == 2 && t.app.p.sheets[1].name == "Half adder 2"
+    }
+}

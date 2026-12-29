@@ -7,11 +7,12 @@ priv fn mask_bits(bits: u64) -> u64 {
 priv fn default_part(kind: str, pt: Pt) -> Part {
     let bits: u64 = match kind {
         "matrix" => 64, "rgb" => 3, "seven" | "ram" | "rom" => 8
+        "signext" | "zeroext" | "bitselect" | "slice" | "ashr" | "barrel" => 8
         "odd" | "even" | "popcount" | "reverse" | "rotate" | "shiftreg" | "hex" | "counter" | "register" | "join" | "splitter" | "random" => 4
         _ => 1
     }
     let label = match kind { "text" => "Note", "tunnel" => "Bus", _ => "" }
-    Part { kind: kind.clone(), x: snap(pt.x), y: snap(pt.y), bits, label: move label }
+    Part { kind: kind.clone(), x: snap(pt.x), y: snap(pt.y), bits, ports:if kind is "signext" | "zeroext" | "slice" { 4 } else { 2 }, label: move label }
 }
 
 pub fn Studio.place(mut a: Studio, at: Pt, again: bool) {
@@ -34,13 +35,14 @@ pub fn Studio.place(mut a: Studio, at: Pt, again: bool) {
 pub fn Studio.connect(mut a: Studio, end: Port) {
     if a.link.id == NONE || end.id == NONE { return }
     if a.link.out == end.out {
+        a.branch=0.0
         a.link = end
         a.toast = "Choose the opposite end of the connection"
         return
     }
     let from = if end.out { end } else { a.link }
     let to = if end.out { a.link } else { end }
-    let w = Wire { src: from.id, pin: from.pin, dst: to.id, slot: to.pin }
+    let w = Wire { src: from.id, pin: from.pin, dst: to.id, slot: to.pin, bend:a.branch }
     let parts = a.p.sheets[a.sheet].parts
     let l = width(a.p,parts[w.src],true,w.pin)
     let r = width(a.p,parts[w.dst],false,w.slot)
@@ -49,6 +51,7 @@ pub fn Studio.connect(mut a: Studio, end: Port) {
         return
     }
     a.link = Port {}
+    a.branch = 0.0
     a.deselect()
     a.checkpoint()
     let wires: Vec<Wire> = []
@@ -77,6 +80,10 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
     let pt = a.world(loc)
     a.mouse = pt
     a.hover = a.find_pin(pt)
+    if a.link.id!=NONE && !a.link.out {
+        a.branch=0.0
+        if a.hover.id==NONE { a.hover=a.tap_wire(pt) }
+    }
     match e.kind {
         .Down { button, clicks } => {
             a.moved = false
@@ -90,11 +97,12 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
             if a.tool != "" { a.place(pt,e.mods.shift); return }
             if a.hover.id != NONE {
                 if a.link.id != NONE { a.connect(a.hover); return }
+                a.branch=0.0
                 a.link = a.hover
                 a.drag = .Route
                 return
             }
-            if a.link.id != NONE { a.link = Port {}; return }
+            if a.link.id != NONE { a.link = Port {}; a.branch=0.0; return }
             a.wire = NONE
             let id = a.find_part(pt)
             if id != NONE {
@@ -115,6 +123,15 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
                     a.drag = .Button
                 } else { a.drag = .Move }
                 return
+            }
+            if e.mods.shift {
+                let branch=a.tap_wire(pt)
+                if branch.id!=NONE {
+                    a.deselect()
+                    a.link=branch
+                    a.drag=.Route
+                    return
+                }
             }
             if !e.mods.shift { a.deselect() }
             a.wire = a.find_wire(pt)
@@ -186,7 +203,7 @@ pub fn Studio.release_buttons(mut a: Studio) {
 }
 
 priv fn subset(c: Circuit, keep: Vec<u64>, invert: bool) -> (Circuit, Vec<u64>) {
-    let out = Circuit { name: c.name.clone(), chip_title:c.chip_title.clone(), chip_color:c.chip_color }
+    let out = Circuit { name: c.name.clone(), chip_title:c.chip_title.clone(), chip_color:c.chip_color, marks:c.marks.clone() }
     let ids: Vec<u64> = []
     for i in 0..c.parts.len() {
         if keep.contains(i) != invert {
@@ -281,4 +298,28 @@ pub fn Studio.remove_parts(mut a: Studio) {
     }
     a.deselect()
     a.refresh()
+}
+
+// A wire carries its driver's identity. Branches therefore survive deleting
+// the original destination and never short two drivers at a crossing.
+pub fn Studio.tap_wire(mut a:Studio,pt:Pt) -> Port {
+    let tap=Port {}
+    let bend=0.0
+    let tol=std.num.clamp(6.0/a.scale,3.0,16.0)
+    let c=a.p.sheets[a.sheet]
+    for w in c.wires {
+        let r=wire_route(a.p,c,w)
+        for j in 1..r.count {
+            let u=r.points[j-1]
+            let v=r.points[j]
+            if !between(pt.x,u.x,v.x,tol) || !between(pt.y,u.y,v.y,tol) { continue }
+            let driver=Port { id:w.src,out:true,pin:w.pin }
+            if tap.id!=NONE && tap!=driver { return Port {} }
+            tap=driver
+            bend=if u.x==v.x { u.x } else if j==1 { snap(pt.x) } else { u.x }
+            break
+        }
+    }
+    a.branch=bend
+    tap
 }

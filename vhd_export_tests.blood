@@ -1,0 +1,65 @@
+namespace loom
+
+test "VHDL exports all built-in designs with child entities before parent instances" {
+    for i in 0..example_names().len() {
+        let p = example(i)
+        assert vhd_issues(p).is_empty()
+        let doc = vhd_export(p)
+        assert doc.starts_with("-- Bitloom | VHDL-2008")
+        assert doc.contains("entity top is")
+        assert doc.contains("architecture rtl of top is")
+        if i == 1 {
+            assert doc.find("entity chip_1 is")? < doc.find("entity top is")?
+            assert doc.split("entity work.chip_1(rtl)").len() == 3
+            assert doc.contains("p2_Cin : in std_logic")
+        }
+        if i == 7 {
+            assert doc.contains("type bank4 is array (0 to 15)")
+            assert doc.contains("rising_edge(i4_3(0))")
+        }
+    }
+}
+
+test "VHDL ports sanitize labels and preserve all 64 literal bits" {
+    let p = sim_board([
+        Part { kind:"input", x:0.0, y:0.0, label:"--A__B@@ß___" },
+        sim_component("constant",64,std.u64.MAX),
+        Part { kind:"output", x:0.0, y:0.0, label:"???", bits:64 },
+    ], [sim_link(1,2,0)])
+    let doc = vhd_export(p)
+    assert doc.contains("p0_A_B : in std_logic")
+    assert doc.contains("p2 : out std_logic_vector(63 downto 0)")
+    assert doc.contains("\"1111111111111111111111111111111111111111111111111111111111111111\"")
+}
+
+test "VHDL reports wiring errors instead of emitting a partial design" {
+    let p = sim_board([sim_component("input",4,0),sim_component("not",1,0)], [])
+    assert !vhd_issues(p).is_empty() && vhd_export(p).is_empty()
+    p.sheets[0].wires.push(sim_link(0,1,0))
+    assert !vhd_issues(p).is_empty() && vhd_export(p).is_empty()
+    p.sheets[0].parts[1].bits = 4
+    assert vhd_issues(p).is_empty() && !vhd_export(p).is_empty()
+}
+
+test "VHDL covers every catalog part with explicit assignments and custom clock stepping" {
+    let p = Project { sheets: [Circuit { name: "Catalog" }] }
+    for k in kinds() {
+        let a = Part { kind: k.clone(), x: 0.0, y: 0.0, label: "Bus", bits: 8, ports: 4, clock_high: 3 }
+        let id = p.sheets[0].parts.len()
+        p.sheets[0].parts.push(a.clone())
+        for j in 0..inputs(p,a) {
+            let source = p.sheets[0].parts.len()
+            let bits = width(p,a,false,j)
+            p.sheets[0].parts.push(Part { kind: "input", x: 0.0, y: 0.0, bits })
+            p.sheets[0].wires.push(Wire { src: source, dst: id, slot: j })
+        }
+    }
+    let doc = vhd_export(p)
+    assert doc.contains("rising_edge(tick)")
+    for i in 0..p.sheets[0].parts.len() {
+        for j in 0..outputs(p,p.sheets[0].parts[i]) {
+            let wire = io_hdl_wire(i,j)
+            assert doc.contains(" $wire <=") || doc.contains(" ${wire}(0) <= ") || doc.contains(" ${wire}(j) <= ")
+        }
+    }
+}

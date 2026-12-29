@@ -35,7 +35,7 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 | Gesture | Result |
 | --- | --- |
 | Drag a component from the library, or click it and then click the grid | Place it on a 16-point grid. Hold Shift on placement for another copy. |
-| ⌘K | Search all component groups. |
+| ⌘K / ⌘F | Search the parts library or find labels, chips and parts across every sheet. Press Return to jump to a match. |
 | Hover over a pin | See its name, direction, width and value. |
 | Drag pin to pin, or click both ends | Connect in either direction. Connecting to an occupied input replaces its previous source. |
 | Drag a wire | Adjust its bend. Select it to reset the bend or delete the connection. |
@@ -45,7 +45,9 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 | ⌘C / ⌘X / ⌘V | Copy, cut or paste a selection with its internal wires. |
 | ⌘Z / ⇧⌘Z | Undo or redo a design change. |
 | Trackpad scroll, Option-drag or hand tool | Pan. Use a mouse wheel, Command-scroll or the zoom controls to scale around the pointer or center. |
-| F | Fit the active sheet. |
+| F / T | Fit the sheet or arrange its parts from inputs to outputs. One Undo restores the previous positions and bends. |
+| Select two or more parts | Align a row or column. With three or more selected, use the spacing controls to distribute them evenly. |
+| Drag an input pin onto a wire, or Shift-click a wire and choose an input | Branch from the same signal. Pick a segment away from crossings. |
 | Space / S | Run or pause, or step one clock edge. On combinational designs with an input table, Run cycles the rows. |
 | Click the current sheet name or the + beside the tabs | Rename the sheet or add another circuit. |
 | ⌘G | Make a reusable chip. With nothing selected, use the whole sheet. |
@@ -57,11 +59,15 @@ The checkmark beside the simulation controls runs **Check circuit**. Select an i
 
 Open **Examples → Full adder** and select either half adder. **Appearance** previews the pin names and widths. Give the chip an eight-character title such as `HA` and choose a color. Both instances and the exported schematic share the same style. The **Label** property names just the selected instance.
 
+Choose **Draw symbol** to sketch a custom face with a pen, line or box. Undo a stroke before applying. **Inspect live instance** opens the selected chip with its actual running state. Change parent inputs or advance the clock. Double-click to descend into another instance and use Esc to return. **Project → Import chip** brings in a circuit and its dependencies from another file.
+
+![Inspecting one of the two half adders while driving the parent full adder](docs/images/live.png)
+
 Choose **Project → Circuits** or the list icon next to the tabs to duplicate, rename, reorder or delete a circuit. The house icon makes a circuit the first one to open. A chip must have zero instances before you can delete it. Undo restores a removed sheet and its connections.
 
 ## From a truth table to a working chip
 
-Choose **Project → Build from truth table** to set an output for every combination of up to five inputs. Try the half adder and switch the `11` row on. Watch the expression simplify to `A | B`. Press Return to lay out the new circuit on a separate sheet.
+Choose **Project → Build from truth table** to set up to four outputs for every combination of up to five inputs. Mark a cell X when either value will do. The compiler shares common gates across outputs. Try the half adder and switch the `11` row on. Watch the expression simplify to `A | B`. Press Return to lay out the new circuit on a separate sheet.
 
 | Edit the first output of a circuit | Label and color a reusable chip |
 | --- | --- |
@@ -75,7 +81,17 @@ Choose **Formula**, enter `Vote = (A & B) | (B & C) | (A & C)` and press Return.
 | --- | --- |
 | ![Karnaugh map of the sum and carry functions of a full adder](docs/images/map.png) | ![Tiny CPU timing trace with program counter, operand and accumulator buses](docs/images/trace.png) |
 
-**Trace** records settled samples, with hexadecimal values on buses. VCD export uses synthetic sample spacing. Use probes to watch specific internal pins. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
+**Trace** records settled samples, with hexadecimal values on buses. VCD export uses synthetic sample spacing. Select a component, pick a pin and choose **Watch**. In Trace, set **Pause at value** for a breakpoint. To look for a glitch between two steady states, open **Project → Gate timing**. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
+
+## Work with bytes and hardware
+
+Open **Project → Keyboard and terminal**, click **Add uppercase circuit**, then **Send line**. A ROM converts the keyboard bytes to uppercase. Close the terminal and edit the ROM to change how characters are translated. The [lab notes](docs/Examples.md) explain how to connect your own circuit.
+
+| Follow a pulse through gates | Connect a circuit to a board |
+| --- | --- |
+| ![Gate timing for a half adder](docs/images/timing.png) | ![Physical pin mapping for a full adder](docs/images/fpga.png) |
+
+**Project → HDL editor** lets you check Verilog or VHDL source and build editable logic. Try the **VHDL sample** to build a three-input voter. **FPGA export** packages your circuit, Verilog, board constraints and instructions for use with a separate synthesis toolchain.
 
 ## Five wiring puzzles
 
@@ -85,7 +101,7 @@ Fix a carry line, build XOR from four NAND gates, count votes, select a channel 
 
 ## Files
 
-The chevron next to **Bitloom** opens the project menu. Use **⌘S** to save a native `.bitloom` design. **⌘O** also opens individual Forge projects and supported `.circ` circuit XML as copies. A failed import leaves the current design intact. Save and recovery writes use atomic replacement.
+The chevron next to **Bitloom** opens the project menu. Use **⌘S** to save a native `.bitloom` design. **⌘O** also opens individual Forge projects, supported `.circ` circuit XML, binary `.pla` covers and combinational Verilog and VHDL subsets as copies. A failed import leaves the current design intact. Save and recovery writes use atomic replacement.
 
 Switching projects prompts you to save design edits. **Save as** keeps the new destination across undo and redo. Closing the window leaves recovery to the local copy.
 
@@ -103,14 +119,20 @@ The editor keeps one local recovery copy after design edits. Choose **Recover la
 ```
 
 - [Command line](docs/CLI.md) covers checks, vector replay, conversion and exports.
-- [Simulation](docs/Engine.md) lists the 55 built-in parts, pin conventions, solver behavior and reproducible benchmarks.
+- [Simulation](docs/Engine.md) lists the 66 built-in parts, pin conventions, solver behavior and reproducible benchmarks.
 - [Lab notes](docs/Examples.md) walk through all twelve examples, formulas, test vectors, maps and traces.
-- [File exchange](docs/Exchange.md) describes the supported Forge, XML and Verilog subsets.
+- [File exchange](docs/Exchange.md) describes web project migration, XML translation and Verilog export.
+- [Verilog](docs/HDL.md), [VHDL](docs/VHDL.md) and [PLA](docs/PLA.md) describe how to build editable circuits from text.
+- [VHDL export](docs/VHDL-export.md) covers the generated entities and simulation model.
+- [Gate timing](docs/Timing.md) explains the delay model and a glitch experiment.
+- [FPGA export](docs/FPGA.md) covers board mapping, generated files and validation.
+
+See the [validation guide](docs/Validation.md) for tested workflows, known limitations and ways to repeat the checks.
 
 ## Scope and license
 
 This is a separate native implementation of the circuit-design workflow. The application and its tests use Blood with the official Blood UI, desktop and data libraries. The macOS app icon was also generated in Blood. Its source is in [macos/icon](macos/icon).
 
-The existing MIT Bitloom project informed the workflows and interchange conventions. Development used original circuits and tests without consulting Logisim sources, binaries, assets or documentation. Full feature parity and external `.circ` compatibility have not been established. Import and export reject unsupported parts or attributes. There is no FPGA deployment flow, physical timing model, freeform chip drawing tool or HDL source editor. The web project's 3D board, processor courses, games, classroom tools and network collaboration remain in the original project.
+The existing MIT Bitloom project informed the workflows and interchange conventions. Development used original circuits and tests without consulting Logisim sources, binaries, assets or documentation. Full feature parity and external `.circ` compatibility have not been established. Interchange supports specific subsets. Gate timing uses illustrative delays. Hardware synthesis and programming use separate tools. The web project's 3D board, processor courses, games, classroom tools and network collaboration remain in the original project.
 
 [MIT license](LICENSE) · [Blood license and notices](notices/blood/THIRD-PARTY-NOTICES.md)

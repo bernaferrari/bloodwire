@@ -1,0 +1,484 @@
+namespace loom
+
+// Make alternatives visible to people opening the XML. Each replacement
+// is ordinary editable logic. No hidden copy of a native project is needed.
+pub fn circ_notices(p: Project) -> Vec<str> {
+    let found = Set.new<str>()
+    let notices: Vec<str> = []
+    for c in p.sheets {
+        for a in c.parts {
+            let note = match a.kind {
+                "matrix" => "Each pixel becomes an LED in an 8 × 8 bank.",
+                "rgb" => "Each RGB display becomes three labeled LEDs.",
+                "seven" => "The segment and dot signals become separate labeled LEDs.",
+                "ram" if !a.data.is_empty() => "Initialized RAM uses a ROM mask and two XOR gates over zeroed RAM.",
+                "decoder" if a.ports is 2 | 4 | 8 => "Decoders use demultiplexers tied high.",
+                "decoder" | "bitselect" | "priority" => "Address logic uses comparators, selectors and gates.",
+                "mux" | "demux" if !(a.ports is 2 | 4 | 8) => "Custom selectors use two-way multiplexers and address logic.",
+                "barrel" | "shift" | "rotate" | "ashr" => "Shifts and rotations use staged selectors and bus wiring.",
+                "tristate" | "invtri" | "nmos" | "pmos" | "cmos" => "Single-driver switches with pull resistors use selectors and gates.",
+                "tff" | "jkff" | "shiftreg" => "Flip-flops and shift registers use registers with feedback logic.",
+                "sub" | "neg" | "popcount" => "Subtraction, negation and bit counts use adders and wiring.",
+                _ if io_gate(a.kind) && a.ports > 8 => "Wide gates use groups of eight or fewer inputs.",
+                "odd" | "even" | "reverse" | "slice" | "signext" | "zeroext" => "Bit operations use splitters, joins and gates.",
+                _ => "",
+            }
+            if !note.is_empty() && found.insert(note.clone()) { notices.push(move note) }
+        }
+    }
+    move notices
+}
+
+priv fn io_bank(mut c: Circuit, i: u64, x: f64) {
+    let a = c.parts[i].clone()
+    let rgb = ["Red","Green","Blue"]
+    let segments = ["a","b","c","d","e","f","g","DP"]
+    let size: u64 = if a.kind == "matrix" { 64 } else if a.kind == "seven" { if a.bits == 7 { 7 } else { 8 } } else { 3 }
+    if a.bits != size { return }
+    c.parts[i] = Part {kind:"splitter",bits:size,label:a.label.clone(),x,y:a.y}
+    for j in 0..size {
+        let id = c.parts.len()
+        let label = if size == 3 { rgb[j].clone() } else if size <= 8 { segments[j].clone() } else { "" }
+        let col = if size == 64 { j % 8 } else { 0 }
+        let row = if size == 64 { j / 8 } else { j }
+        c.parts.push(Part {kind:"led",label:move label,x:x+224.0+col.to_f64()*144.0,y:a.y+(row.to_f64()-3.5)*112.0})
+        c.wires.push(Wire {src:i,pin:j,dst:id})
+    }
+}
+
+// A zeroed memory holds the difference from the desired address-dependent
+// startup image. XOR on the write and read sides cancels on every overwrite.
+priv fn io_initial_ram(mut c: Circuit, i: u64, x: f64) {
+    let id = c.parts.len()
+    let a = c.parts[i].clone()
+    let addr: Vec<Wire> = []
+    for w in mut c.wires {
+        if w.src == i { w.src = id+2 }
+        if w.dst == i && w.slot == 0 { addr.push(Wire {dst:id,..w}) }
+        if w.dst == i && w.slot == 1 { w.dst = id+1; w.slot = 0 }
+    }
+    for w in addr { c.wires.push(w) }
+    c.parts[i].data.clear()
+    c.parts[i].x = x+704.0
+    c.parts.push(Part {kind:"rom",x,y:a.y-288.0,label:"Initial words",bits:a.bits,ports:a.ports,data:move a.data})
+    c.parts.push(Part {kind:"xor",x:x+496.0,y:a.y,bits:a.bits,label:"Write mask"})
+    c.parts.push(Part {kind:"xor",x:x+1216.0,y:a.y,bits:a.bits,label:"Read mask"})
+    c.wires.push(Wire {src:id,dst:id+1,slot:1})
+    c.wires.push(Wire {src:id,dst:id+2,slot:1})
+    c.wires.push(Wire {src:id+1,dst:i,slot:1})
+    c.wires.push(Wire {src:i,dst:id+2})
+}
+
+priv fn io_bus_logic(mut c: Circuit, i: u64, x: f64) {
+    let a = c.parts[i].clone()
+    let n = if a.kind is "zeroext" | "signext" { a.ports } else { a.bits }
+    let m = if a.kind == "slice" { a.ports } else { a.bits }
+    let id = c.parts.len()
+    for w in mut c.wires { if w.src == i { w.src = id } }
+    c.parts[i] = Part {kind:"splitter",bits:n,x,y:a.y,label:a.label.clone()}
+    if a.kind is "odd" | "even" {
+        // Each gate accepts at most eight inputs in the exchange subset.
+        let invert = a.kind == "even"
+        let count = (n+7)/8
+        let final = if count > 1 { count } else { n }
+        let gate = if final == 1 { if invert { "not" } else { "buffer" } } else if invert { "xnor" } else { "xor" }
+        c.parts.push(Part {kind:move gate,ports:std.num.max(final,2),x:x+512.0,y:a.y})
+        if count > 1 {
+            for j in 0..count {
+                let inputs = std.num.min(8u64,n-8*j)
+                c.parts.push(Part {kind:if inputs==1 { "buffer" } else { "xor" },ports:std.num.max(inputs,2),x:x+256.0,y:a.y+j.to_f64()*192.0})
+                c.wires.push(Wire {src:id+1+j,dst:id,slot:j})
+            }
+        }
+        for j in 0..n {
+            c.wires.push(Wire {src:i,pin:j,dst:if count==1 { id } else { id+1+j/8 },slot:j%8})
+        }
+        return
+    }
+    c.parts.push(Part {kind:"join",bits:m,x:x+384.0,y:a.y})
+    let zero = false
+    for j in 0..m {
+        let bit = match a.kind {
+            "reverse" => n-j-1,
+            "slice" => j+a.value,
+            "signext" => std.num.min(j,n-1),
+            _ => j,
+        }
+        if bit >= n {
+            if !zero { c.parts.push(Part {kind:"ground",x:x+192.0,y:a.y+96.0}); zero = true }
+            c.wires.push(Wire {src:id+1,dst:id,slot:j})
+        } else { c.wires.push(Wire {src:i,pin:bit,dst:id,slot:j}) }
+    }
+}
+
+priv fn io_lower(p: Project) -> Project {
+    let out = p.clone()
+    for c in mut out.sheets { io_lower_sheet(mut c) }
+    move out
+}
+
+priv fn io_lower_sheet(mut c: Circuit) {
+    let x = 0.0
+    for a in c.parts { x = std.num.max(a.x,x) }
+    let count = c.parts.len()
+    for i in 0..count {
+        if c.parts.len() > 50000 || c.wires.len() > 100000 { break }
+        let k = c.parts[i].kind.clone()
+        if k is "tristate" | "invtri" | "nmos" | "pmos" | "cmos" {
+            let .Some(high) = io_pull_level(c,i) else { continue }
+            for w in c.wires {
+                if w.src == i { c.parts[w.dst].kind = "buffer" }
+            }
+            c.parts[i].value = if high { 1 } else { 0 }
+            let span = io_patch(mut c,i,x+512.0)
+            x += span+512.0
+            continue
+        }
+        if k is "matrix" | "rgb" | "seven" {
+            io_bank(mut c,i,x+512.0)
+            x += 1920.0
+        } else if k == "decoder" && (c.parts[i].ports is 2 | 4 | 8) {
+            let id = c.parts.len()
+            for w in mut c.wires { if w.dst == i { w.slot = 1 } }
+            c.parts[i].kind = "demux"
+            c.parts[i].bits = 1
+            c.parts[i].turn = 0
+            x += 512.0
+            let y = c.parts[i].y
+            c.parts.push(Part {kind:"power",x,y})
+            c.wires.push(Wire {src:id,dst:i})
+        } else if (k is "bitselect" | "priority" | "barrel" | "shift" | "rotate" | "ashr" | "sub" | "neg" | "popcount" | "decoder")
+            || (k is "mux" | "demux") && !(c.parts[i].ports is 2 | 4 | 8)
+            || io_gate(k) && c.parts[i].ports > 8
+            || (k is "jkff" | "tff" | "shiftreg") && c.parts[i].value == 0 {
+            let span = io_patch(mut c,i,x+512.0)
+            x += span+512.0
+        } else if k == "ram" && !c.parts[i].data.is_empty() {
+            io_initial_ram(mut c,i,x+512.0)
+            x += 1920.0
+        } else if k is "odd" | "even" | "reverse" | "slice" | "signext" | "zeroext" {
+            io_bus_logic(mut c,i,x+512.0)
+            x += 1216.0
+        }
+    }
+}
+
+// Build each replacement off to the side with explicit pin maps. The
+// initial node occupies the old part index. The other nodes are appended.
+// This keeps sheet interfaces and all unrelated part numbers stable.
+@derive(Copy)
+priv struct IoLeg { id:u64, pin:u64 = 0 }
+
+priv struct IoPatch {
+    original:u64
+    base:u64
+    left:f64
+    top:f64
+    gap:f64
+    parts:Vec<Part> = []
+    wires:Vec<Wire> = []
+    ins:Vec<IoLeg> = []
+    outs:Vec<IoLeg> = []
+}
+
+priv fn IoPatch.node(mut p: IoPatch,k: str,bits: u64) -> IoLeg {
+    let n = p.parts.len()
+    let id = if n == 0 { p.original } else { p.base+n-1 }
+    let x = p.left + (n%12).to_f64()*208.0
+    let y = p.top + (n/12).to_f64()*p.gap
+    p.parts.push(Part {kind:k.clone(),bits,x,y})
+    IoLeg {id}
+}
+
+priv fn IoPatch.link(mut p: IoPatch,s: IoLeg,d: IoLeg,slot:u64) {
+    p.wires.push(Wire {src:s.id,pin:s.pin,dst:d.id,slot})
+}
+
+priv fn IoPatch.port(mut p: IoPatch,bits:u64) -> IoLeg {
+    let src = p.node("buffer",bits)
+    p.ins.push(src)
+    src
+}
+
+priv fn IoPatch.unpack(mut p: IoPatch,data:IoLeg,bits:u64) -> IoLeg {
+    if bits == 1 { return data }
+    let bus = p.node("splitter",bits)
+    p.link(data,bus,0)
+    bus
+}
+
+priv fn IoPatch.literal(mut p:IoPatch,bits:u64,value:u64) -> IoLeg {
+    let src = p.node("constant",bits)
+    let j = p.parts.len()-1
+    p.parts[j].value = value
+    src
+}
+
+priv fn IoPatch.binary(mut p:IoPatch,k:str,bits:u64,a:IoLeg,b:IoLeg) -> IoLeg {
+    let dest = p.node(k,bits)
+    p.link(a,dest,0)
+    p.link(b,dest,1)
+    dest
+}
+
+priv fn IoPatch.invert(mut p:IoPatch,bits:u64,a:IoLeg) -> IoLeg {
+    let dest = p.node("not",bits)
+    p.link(a,dest,0)
+    dest
+}
+
+priv fn IoPatch.pick(mut p:IoPatch,bits:u64,a:IoLeg,b:IoLeg,sel:IoLeg) -> IoLeg {
+    let dest = p.binary("mux",bits,a,b)
+    p.link(sel,dest,2)
+    dest
+}
+
+// Low selector bits choose adjacent pairs first. Pad absent channels with
+// ground so a non-power-of-two selector has defined out-of-range behavior.
+priv fn IoPatch.tree(mut p:IoPatch,move data:Vec<IoLeg>,bits:u64,select:IoLeg) -> IoLeg {
+    let levels = sim_select(data.len())
+    let bus = p.unpack(select,levels)
+    if data.len() < (1u64<<levels) {
+        let zero = p.node("ground",bits)
+        data.reserve((1u64<<levels)-data.len())
+        while data.len() < (1u64<<levels) { data.push(zero) }
+    }
+    for j in 0..levels {
+        let next:Vec<IoLeg> = []
+        for i in 0..data.len()/2 {
+            next.push(p.pick(bits,data[i*2],data[i*2+1],IoLeg {id:bus.id,pin:j}))
+        }
+        data = move next
+    }
+    data[0]
+}
+
+priv fn io_select_patch(mut p:IoPatch,a:Part) {
+    let count = if a.kind == "bitselect" { a.bits } else { a.ports }
+    let controls = sim_select(count)
+    if a.kind == "mux" || a.kind == "bitselect" {
+        let data:Vec<IoLeg> = []
+        let bits = if a.kind=="bitselect" { 1u64 } else { a.bits }
+        if a.kind == "bitselect" {
+            let src = p.port(a.bits)
+            let bus = p.unpack(src,a.bits)
+            for j in 0..count { data.push(IoLeg {id:bus.id,pin:j}) }
+        } else {
+            for _ in 0..count { data.push(p.port(bits)) }
+        }
+        let sel = p.port(controls)
+        let y = p.tree(move data,bits,sel)
+        p.outs.push(y)
+        return
+    }
+    let words = a.kind == "demux"
+    let data = if words { p.port(a.bits) } else { IoLeg {id:0} }
+    let sel = p.port(controls)
+    let zero = if words { p.node("ground",a.bits) } else { IoLeg {id:0} }
+    for j in 0..count {
+        let lane = p.literal(controls,j)
+        let cmp = p.binary("compare",controls,sel,lane)
+        let eq = IoLeg {id:cmp.id,pin:1}
+        let out = if words { p.pick(a.bits,zero,data,eq) } else { eq }
+        p.outs.push(out)
+    }
+}
+
+// Each stage conditionally applies a fixed permutation. Compose powers
+// of two to handle all shift distances, including rotations of odd widths.
+priv fn io_permute(mut p:IoPatch,data:IoLeg,controls:IoLeg,zero:IoLeg,bits:u64,op:u64) -> IoLeg {
+    let word = data
+    for j in 0..sim_select(bits) {
+        let span = 1u64<<j
+        let bus = p.unpack(word,bits)
+        let shifted = if bits==1 { if op < 2 { zero } else { word } } else { p.node("join",bits) }
+        if bits > 1 {
+            for k in 0..bits {
+                let index = match op {
+                    0 => if k < span { bits } else { k-span },
+                    1 => k+span,
+                    2 => std.num.min(k+span,bits-1),
+                    3 => (k+bits-span%bits)%bits,
+                    _ => (k+span)%bits,
+                }
+                let src = if index >= bits { zero } else { IoLeg {id:bus.id,pin:index} }
+                p.link(src,shifted,k)
+            }
+        }
+        word = p.pick(bits,word,shifted,IoLeg {id:controls.id,pin:j})
+    }
+    word
+}
+
+priv fn io_shift_patch(mut p:IoPatch,a:Part) {
+    let data = p.port(a.bits)
+    let amount = p.port(sim_select(a.bits))
+    let sel = p.unpack(amount,sim_select(a.bits))
+    let zero = p.node("ground",1)
+    let first: u64 = match a.kind { "rotate" => 3, "ashr" => 2, _ => 0 }
+    let count: u64 = match a.kind { "barrel" => 5, "ashr" => 1, _ => 2 }
+    let results: Vec<IoLeg> = []
+    for op in first..first+count { results.push(io_permute(mut p,data,sel,zero,a.bits,op)) }
+    if a.kind=="barrel" {
+        let which = p.port(3)
+        let y = p.tree(move results,a.bits,which)
+        p.outs.push(y)
+    } else { p.outs = move results }
+}
+
+priv fn io_arith_patch(mut p:IoPatch,a:Part,borrow:bool) {
+    let first = p.port(a.bits)
+    if a.kind == "popcount" {
+        let bus = p.unpack(first,a.bits)
+        let bits = sim_select(a.bits+1)
+        let zero = p.node("ground",bits)
+        let word = zero
+        for i in 0..a.bits {
+            let increment = p.binary("add",bits,word,zero)
+            p.link(IoLeg {id:bus.id,pin:i},increment,2)
+            word = increment
+        }
+        p.outs.push(word)
+        return
+    }
+    let negative = a.kind == "neg"
+    let lhs = if negative { p.node("ground",a.bits) } else { first }
+    let rhs = if negative { first } else { p.port(a.bits) }
+    let inv = p.invert(a.bits,rhs)
+    let sum = p.binary("add",a.bits,lhs,inv)
+    let carry = if borrow {
+        let bin = p.port(1)
+        p.invert(1,bin)
+    } else { p.node("power",1) }
+    p.link(carry,sum,2)
+    p.outs.push(sum)
+    if !negative {
+        let bit = p.invert(1,IoLeg {id:sum.id,pin:1})
+        p.outs.push(bit)
+    }
+}
+
+priv fn io_gate_patch(mut p:IoPatch,a:Part) {
+    let op = match a.kind { "nand" => "and", "nor" => "or", "xnor" => "xor", _ => a.kind.clone() }
+    let branches:Vec<IoLeg> = []
+    for block in 0..(a.ports+7)/8 {
+        let lanes = std.num.min(8u64,a.ports-8*block)
+        let gate = p.node(if lanes == 1 { "buffer" } else { op },a.bits)
+        let index = p.parts.len()-1
+        p.parts[index].ports = std.num.max(2u64,lanes)
+        for j in 0..lanes { p.ins.push(IoLeg {id:gate.id,pin:j}) }
+        branches.push(gate)
+    }
+    let out = p.node(a.kind,a.bits)
+    let last = p.parts.len()-1
+    p.parts[last].ports = branches.len()
+    for j in 0..branches.len() { p.link(branches[j],out,j) }
+    p.outs.push(out)
+}
+
+priv fn io_priority_patch(mut p:IoPatch,a:Part) {
+    let bits = sim_select(a.ports)
+    let index = p.node("ground",bits)
+    let any = p.node("ground",1)
+    for j in 0..a.ports {
+        let lane = p.port(1)
+        let value = p.literal(bits,j)
+        index = p.pick(bits,index,value,lane)
+        any = p.binary("or",1,any,lane)
+    }
+    p.outs.push(index)
+    p.outs.push(any)
+}
+
+priv fn io_patch(mut c:Circuit,i:u64,x:f64) -> f64 {
+    let a = c.parts[i].clone()
+    let gap = std.num.max(192.0,a.bits.to_f64()*16.0+112.0)
+    let p = IoPatch {original:i,base:c.parts.len(),left:x,top:a.y,gap}
+    match a.kind {
+        "mux" | "demux" | "decoder" | "bitselect" => io_select_patch(mut p,a),
+        "barrel" | "shift" | "rotate" | "ashr" => io_shift_patch(mut p,a),
+        "sub" | "neg" | "popcount" => {
+            let borrow = for w in c.wires { if w.dst == i && w.slot == 2 { break true } } else { false }
+            io_arith_patch(mut p,a,borrow)
+        },
+        "priority" => io_priority_patch(mut p,a),
+        "jkff" | "tff" | "shiftreg" => io_register_patch(mut p,a),
+        "tristate" | "invtri" | "nmos" | "pmos" | "cmos" => io_switch_patch(mut p,a),
+        _ => io_gate_patch(mut p,a),
+    }
+    for w in mut c.wires {
+        if w.src == i {
+            let point = p.outs[w.pin]
+            w.src = point.id
+            w.pin = point.pin
+        }
+        if w.dst == i {
+            let point = p.ins[w.slot]
+            w.dst = point.id
+            w.slot = point.pin
+        }
+    }
+    let span = std.num.min(12u64,p.parts.len()).to_f64()*208.0
+    p.parts[0].label = a.label.clone()
+    c.parts[i] = p.parts[0].clone()
+    for id in 1..p.parts.len() { c.parts.push(p.parts[id].clone()) }
+    for w in p.wires { c.wires.push(w) }
+    span
+}
+
+priv fn io_register_patch(mut p:IoPatch,a:Part) {
+    let first = p.port(if a.kind=="shiftreg" { 1 } else { a.bits })
+    let store = p.node("register",a.bits)
+    p.outs.push(store)
+    let data = if a.kind=="shiftreg" {
+        let bus = p.unpack(store,a.bits)
+        p.outs.push(IoLeg {id:bus.id,pin:a.bits-1})
+        if a.bits==1 { first } else {
+            let input = p.node("join",a.bits)
+            p.link(first,input,0)
+            for k in 1..a.bits { p.link(IoLeg {id:bus.id,pin:k-1},input,k) }
+            input
+        }
+    } else if a.kind=="tff" { p.binary("xor",a.bits,store,first) }
+    else {
+        let second = p.port(a.bits)
+        let iq = p.invert(a.bits,store)
+        let ik = p.invert(a.bits,second)
+        let set = p.binary("and",a.bits,first,iq)
+        let hold = p.binary("and",a.bits,ik,store)
+        p.binary("or",a.bits,set,hold)
+    }
+    let clock = p.port(1)
+    p.link(data,store,0)
+    p.link(clock,store,1)
+}
+
+// A high-impedance state is observable on an unpulled bus. Only replace
+// switches whose entire fan-out resolves the same way while disabled.
+priv fn io_pull_level(c:Circuit,i:u64) -> Option<bool> {
+    let level:Option<bool> = .None
+    for w in c.wires {
+        if w.src != i { continue }
+        let k = c.parts[w.dst].kind
+        if !(k is "pullup" | "pulldown") { return .None }
+        let high = k=="pullup"
+        if level is .Some(prior) { if prior != high { return .None } }
+        level = .Some(high)
+    }
+    level
+}
+
+priv fn io_switch_patch(mut p:IoPatch,a:Part) {
+    let data = p.port(a.bits)
+    let gate = p.port(1)
+    let on = if a.kind=="pmos" { p.invert(1,gate) }
+        else if a.kind=="cmos" {
+            let complement = p.port(1)
+            let inverted = p.invert(1,complement)
+            p.binary("or",1,gate,inverted)
+        } else { gate }
+    let active = if a.kind=="invtri" { p.invert(a.bits,data) } else { data }
+    let idle = p.node(if a.value==1 { "power" } else { "ground" },a.bits)
+    let output = p.pick(a.bits,idle,active,on)
+    p.outs.push(output)
+}

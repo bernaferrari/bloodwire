@@ -1,0 +1,336 @@
+namespace loom
+
+// The left edge of a vector is the most significant bit, independently
+// of whether the user chose "to" or "downto" and of the declared origin.
+@derive(Copy)
+priv struct VhdlType {
+    bits:u64=1
+    vector:bool=false
+    boolean:bool=false
+    low:u64=0
+    ascending:bool=false
+}
+@derive(Copy)
+priv struct VhdlValue { id:u64=0, t:VhdlType=VhdlType {} }
+priv struct VhdlSource {
+    p:HdlParser=HdlParser {}
+    names:Vec<str>=[]
+    labels:Map<str,str>=Map.new()
+    types:Map<str,VhdlType>=Map.new()
+    m:HdlModule=HdlModule { name:"" }
+}
+
+priv fn looks_like_vhdl(raw:str) -> bool {
+    if raw.len()>262144 { return false }
+    for line in raw.lines() {
+        let start:u64=if line.starts_with("\u{feff}") { 3 } else { 0 }
+        let text=line[start..line.len()].trim()
+        if text=="" || text.starts_with("--") { continue }
+        let fields=std.text.split_whitespace(text)
+        if fields.is_empty() { continue }
+        return std.text.ascii_lower_str(fields[0]) is "library" | "use" | "entity"
+    }
+    false
+}
+
+priv fn vhdl_scan(src:str) -> VhdlSource {
+    let d=VhdlSource {}
+    let i:u64=if src.starts_with("\u{feff}") { 3 } else { 0 }
+    let line:u64=1
+    while i<src.len() {
+        let start=i
+        let ch=src.byte(i)
+        i+=1
+        if ch=='\n' { line+=1; continue }
+        if ch==' ' || ch=='\r' || ch=='\t' { continue }
+        if ch=='-' && i<src.len() && src.byte(i)=='-' {
+            while i<src.len() && src.byte(i)!='\n' { i+=1 }
+            continue
+        }
+        if d.names.len()>=32768 { d.p.error="Line $line · Limit VHDL to 32,768 tokens."; break }
+        if ch>127 { d.p.error="Line $line · Use ASCII identifiers and operators."; break }
+        if hdl_letter(ch) || hdl_digit(ch) {
+            while i<src.len() && (hdl_letter(src.byte(i)) || hdl_digit(src.byte(i))) { i+=1 }
+        } else if ch==39 || ch==34 {
+            while i<src.len() && src.byte(i)!=ch && src.byte(i)!='\n' { i+=1 }
+            if i>=src.len() || src.byte(i)!=ch { d.p.error="Line $line · Expected a complete quoted bit literal."; break }
+            i+=1
+        } else if i<src.len() && src.byte(i)<128 {
+            let pair=src[start..i+1]
+            if pair is "<=" | "/=" | "=>" | ":=" { i+=1 }
+        }
+        if i-start>128 { d.p.error="Line $line · Token exceeds 128 bytes."; break }
+        let original=src[start..i].clone()
+        d.p.tokens.push(HdlToken { text:std.text.ascii_lower_str(original),line })
+        d.names.push(move original)
+    }
+    d.names.push("")
+    d.p.tokens.push(HdlToken { text:"",line })
+    move d
+}
+
+priv fn vhdl_ident(mut p:HdlParser) -> str {
+    let s=p.peek()
+    if s=="" || !hdl_letter(s.byte(0)) || s.starts_with("_") || s.ends_with("_") || s.contains("__") ||
+       (s is "is" | "of" | "port" | "in" | "out" | "inout" | "buffer" | "signal" | "end" | "entity" | "architecture" | "begin" | "process" | "when" | "else" | "and" | "or" | "xor" | "nand" | "nor" | "xnor" | "not" | "with" | "select" | "others" | "to" | "downto") {
+        p.reject("Expected a VHDL identifier.")
+        return ""
+    }
+    p.pos+=1
+    move s
+}
+
+priv fn vhdl_context(mut p:HdlParser) {
+    while p.take("library") || p.take("use") {
+        loop {
+            let _=vhdl_ident(mut p)
+            while p.take(".") { let _=vhdl_ident(mut p) }
+            if !p.take(",") { break }
+        }
+        p.expect(";")
+    }
+}
+
+priv fn vhdl_end(mut p:HdlParser,kind:str,name:str) {
+    p.expect("end")
+    let _=p.take(kind)
+    if !p.take(";") { p.expect(name); p.expect(";") }
+}
+
+priv fn vhdl_index(mut p:HdlParser) -> u64 {
+    let n=std.num.parse_u64(p.peek()) ?? 65536
+    if n>65535 { p.reject("Use constant indices from 0 to 65,535."); return 0 }
+    p.pos+=1
+    n
+}
+
+priv fn vhdl_range(mut p:HdlParser,left:u64) -> VhdlType {
+    let ascending=p.take("to")
+    if !ascending { p.expect("downto") }
+    let right=vhdl_index(mut p)
+    let low=std.num.min(left,right)
+    let bits=std.num.max(left,right)-low+1
+    if (ascending && left>right) || (!ascending && left<right) || bits>64 {
+        p.reject("Use a nonempty vector of at most 64 bits.")
+    }
+    VhdlType { bits,low,ascending,vector:true }
+}
+
+priv fn vhdl_type(mut p:HdlParser) -> VhdlType {
+    if p.take("std_logic") { return VhdlType {} }
+    if !p.take("std_logic_vector") { p.reject("Use std_logic or std_logic_vector."); return VhdlType {} }
+    p.expect("(")
+    let left=vhdl_index(mut p)
+    let t=vhdl_range(mut p,left)
+    p.expect(")")
+    t
+}
+
+priv fn vhdl_decl(mut d:VhdlSource,port:bool) {
+    let ids:Vec<str>=[]
+    loop {
+        let name=d.names[d.p.pos].clone()
+        let id=vhdl_ident(mut d.p)
+        if d.p.error!="" { return }
+        d.labels.insert(id.clone(),move name)
+        ids.push(move id)
+        if !d.p.take(",") { break }
+    }
+    d.p.expect(":")
+    let kind=if !port { "wire" } else if d.p.take("out") { "output" } else { let _=d.p.take("in"); "input" }
+    let t=vhdl_type(mut d.p)
+    for id in ids {
+        if port && d.m.ports.len()>=128 { d.p.reject("Use at most 128 ports."); return }
+        hdl_declare(mut d.p,mut d.m,id,kind,t.bits,port)
+        d.types.insert(id.clone(),t)
+    }
+}
+
+priv fn vhdl_node(mut d:VhdlSource,t:VhdlType,move e:HdlExpr) -> VhdlValue {
+    let id=d.m.nodes.len()
+    d.m.nodes.push(move e)
+    VhdlValue { id,t }
+}
+
+priv fn vhdl_match(a:VhdlType,b:VhdlType) -> bool {
+    a.bits==b.bits && a.vector==b.vector && a.boolean==b.boolean
+}
+
+priv fn vhdl_literal(mut d:VhdlSource,radix:u8,digits:u64) -> VhdlValue {
+    let tok=d.p.peek()
+    let line=d.p.line()
+    let scalar=tok.starts_with("'")
+    if tok.len()<3 || (!scalar && !tok.starts_with("\"")) || (scalar && (tok.len()!=3 || digits!=1)) {
+        d.p.reject("Use a binary scalar or a quoted vector.")
+        return VhdlValue {}
+    }
+    let text=tok[1..tok.len()-1]
+    let bits=text.len()*digits
+    if bits>64 { d.p.reject("Use at most 64 bits per literal."); return VhdlValue {} }
+    let value=std.num.parse_u64_radix(text,radix) ?? { d.p.reject("Expected a known logic value."); return VhdlValue {} }
+    d.p.pos+=1
+    vhdl_node(mut d,VhdlType { bits,vector:!scalar },HdlExpr { op:"literal",line,bits,value })
+}
+
+priv fn vhdl_atom(mut d:VhdlSource,depth:u64) -> VhdlValue {
+    if d.p.error!="" || depth>=64 { d.p.reject("Reduce the expression nesting."); return VhdlValue {} }
+    let line=d.p.line()
+    if d.p.take("(") {
+        let v=vhdl_expr(mut d,1,depth+1)
+        d.p.expect(")")
+        return v
+    }
+    if d.p.take("not") {
+        let v=vhdl_atom(mut d,depth+1)
+        return vhdl_node(mut d,v.t,HdlExpr { op:"u~",line,bits:v.t.bits,args:[v.id] })
+    }
+    let token=d.p.peek()
+    if token.starts_with("'") || token.starts_with("\"") { return vhdl_literal(mut d,2,1) }
+    if (token is "x" | "b" | "o") && d.p.tokens[d.p.pos+1].text.starts_with("\"") {
+        d.p.pos+=1
+        if token=="x" { return vhdl_literal(mut d,16,4) }
+        if token=="o" { return vhdl_literal(mut d,8,3) }
+        return vhdl_literal(mut d,2,1)
+    }
+    let id=vhdl_ident(mut d.p)
+    let t=d.types.lookup(id) ?? { d.p.reject("Unknown signal '$id'."); return VhdlValue {} }
+    let net=vhdl_node(mut d,t,HdlExpr { op:"net",line,bits:t.bits,name:id.clone() })
+    if !d.p.take("(") { return net }
+    if !t.vector { d.p.reject("Only a vector can be indexed."); return net }
+    let left=vhdl_index(mut d.p)
+    let slice=if d.p.peek() is "to" | "downto" { vhdl_range(mut d.p,left) } else { VhdlType { low:left } }
+    d.p.expect(")")
+    if slice.low<t.low || slice.low+slice.bits>t.low+t.bits || (slice.vector && slice.ascending!=t.ascending) {
+        d.p.reject("Slice is outside the range or reverses the direction of '$id'.")
+        return net
+    }
+    let offset=if t.ascending { t.low+t.bits-slice.low-slice.bits } else { slice.low-t.low }
+    vhdl_node(mut d,slice,HdlExpr { op:"slice",line,bits:slice.bits,value:offset,args:[net.id] })
+}
+
+// VHDL logical operators share a precedence and cannot be freely mixed.
+// Reject ambiguous chains instead of applying Verilog precedence to them.
+priv fn vhdl_expr(mut d:VhdlSource,min:u64,depth:u64) -> VhdlValue {
+    let lhs=vhdl_atom(mut d,depth)
+    let logical=""
+    let compared=false
+    while d.p.error=="" {
+        let op=d.p.peek()
+        let line=d.p.line()
+        let prec:u64=match op {
+            "and" | "nand" | "or" | "nor" | "xor" | "xnor" => 1,
+            "=" | "/=" => 2, "&" => 3, _ => 0,
+        }
+        if prec<min { break }
+        if prec==1 {
+            if logical!="" && (logical!=op || op=="nand" || op=="nor") { d.p.reject("Parenthesize mixed logical operators."); break }
+            logical=op.clone()
+        }
+        if prec==2 && compared { d.p.reject("Use one comparison at a time."); break }
+        if prec==2 { compared=true }
+        d.p.pos+=1
+        let rhs=vhdl_expr(mut d,prec+1,depth+1)
+        if d.p.error!="" { break }
+        let t=lhs.t
+        if op=="&" {
+            let bits=lhs.t.bits+rhs.t.bits
+            if bits>64 || t.boolean || rhs.t.boolean { d.p.reject("Concatenate up to 64 logic bits."); break }
+            t=VhdlType { bits,vector:true }
+        } else if !vhdl_match(lhs.t,rhs.t) {
+            d.p.reject("Both sides of '$op' must have matching types and widths.")
+            break
+        } else if prec==2 { t=VhdlType { boolean:true } }
+        let gate=match op {
+            "and" | "nand" => "&", "or" | "nor" => "|", "xor" => "^", "xnor" => "~^",
+            "=" => "==", "/=" => "!=", _ => "concat",
+        }
+        lhs=vhdl_node(mut d,t,HdlExpr { op:gate.clone(),line,bits:t.bits,args:[lhs.id,rhs.id] })
+        if op=="nand" || op=="nor" {
+            lhs=vhdl_node(mut d,t,HdlExpr { op:"u~",line,bits:t.bits,args:[lhs.id] })
+        }
+    }
+    lhs
+}
+
+priv fn vhdl_rhs(mut d:VhdlSource,t:VhdlType,depth:u64) -> VhdlValue {
+    if depth>=48 { d.p.reject("Reduce the number of conditional branches."); return VhdlValue {} }
+    let line=d.p.line()
+    let value=if d.p.peek()=="(" && d.p.tokens[d.p.pos+1].text=="others" {
+        d.p.pos+=2
+        d.p.expect("=>")
+        let bit=vhdl_literal(mut d,2,1)
+        d.p.expect(")")
+        if d.p.error!="" { return VhdlValue {} }
+        if !t.vector || bit.t.vector { d.p.reject("Use (others => '0') or (others => '1') for vectors."); return VhdlValue {} }
+        let n=if d.m.nodes[bit.id].value==0 { 0 } else { io_mask(t.bits) }
+        vhdl_node(mut d,t,HdlExpr { op:"literal",line,bits:t.bits,value:n })
+    } else { vhdl_expr(mut d,1,0) }
+    if !vhdl_match(value.t,t) {
+        d.p.reject("Assignment must match its target type and ${t.bits}-bit width.")
+        return value
+    }
+    if !d.p.take("when") { return value }
+    let condition=vhdl_expr(mut d,1,0)
+    if condition.t.vector { d.p.reject("Use a scalar or a comparison after when."); return value }
+    d.p.expect("else")
+    if d.p.error!="" { return value }
+    let other=vhdl_rhs(mut d,t,depth+1)
+    vhdl_node(mut d,t,HdlExpr { op:"?",line,bits:t.bits,args:[condition.id,value.id,other.id] })
+}
+
+priv fn import_vhdl(raw:str) -> Import {
+    if raw.len()>262144 { return io_error("Line 1 · VHDL source exceeds 256 KiB.") }
+    let d=vhdl_scan(raw.replace("\r\n","\n").replace("\r","\n"))
+    vhdl_context(mut d.p)
+    d.p.expect("entity")
+    let title=d.names[d.p.pos].clone()
+    let name=vhdl_ident(mut d.p)
+    d.m.name=move title
+    d.p.expect("is")
+    d.p.expect("port")
+    d.p.expect("(")
+    loop {
+        vhdl_decl(mut d,true)
+        if !d.p.take(";") { break }
+    }
+    d.p.expect(")")
+    d.p.expect(";")
+    vhdl_end(mut d.p,"entity",name)
+    vhdl_context(mut d.p)
+    d.p.expect("architecture")
+    let arch=vhdl_ident(mut d.p)
+    d.p.expect("of")
+    d.p.expect(name)
+    d.p.expect("is")
+    while d.p.take("signal") { vhdl_decl(mut d,false); d.p.expect(";") }
+    d.p.expect("begin")
+    while d.p.error=="" && d.p.peek()!="end" {
+        if d.p.peek() is "process" | "generate" | "for" | "if" | "with" {
+            d.p.reject("Use concurrent assignments with optional when / else.")
+            break
+        }
+        let dest=vhdl_ident(mut d.p)
+        let t=d.types.lookup(dest) ?? { d.p.reject("Unknown assignment target '$dest'."); break }
+        d.p.expect("<=")
+        let result=vhdl_rhs(mut d,t,0)
+        hdl_bind(mut d.p,mut d.m,dest,result.id)
+        d.p.expect(";")
+    }
+    vhdl_end(mut d.p,"architecture",arch)
+    if d.p.peek()!="" { d.p.reject("Use one entity and one architecture per source.") }
+    if d.m.outputs.len()==0 { d.p.reject("Declare at least one output port.") }
+    if d.p.error!="" { return io_error(d.p.error) }
+    let mods:Vec<HdlModule>=[move d.m]
+    let g=hdl_sheet(mods,0,Map.new())
+    if g.error!="" { return io_error(g.error) }
+    for part in mut g.c.parts {
+        if part.kind=="input" || part.kind=="output" {
+            part.label=d.labels.lookup(part.label) ?? part.label.clone()
+        }
+    }
+    let project=Project { sheets:[move g.c] }
+    hdl_layout(mut project,0,g.levels)
+    let error=io_validate(project)
+    if error!="" { return io_error(error) }
+    Import { project:move project }
+}

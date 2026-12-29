@@ -1,0 +1,256 @@
+namespace loom
+
+// Logical high means pressed or illuminated. The wrapper handles active-low
+// pads. Ports stay scalar so constraints are independent of bus syntax.
+priv struct Pad {
+    port: str
+    label: str
+    output: bool
+    bit: u64
+    bits: u64
+    slot: u64
+}
+
+priv struct BoardPlan {
+    ice: bool = false
+    hz: u64 = 2
+    clock: bool = false
+    lanes: Vec<Pad> = []
+    issue: str = ""
+}
+
+priv fn board_pins(ice: bool, output: bool) -> Vec<str> {
+    if ice {
+        if output { return ["11","37","26","27","25","23","21"] }
+        return ["10","20","19","18"]
+    }
+    if output { return ["U16","E19","U19","V19","W18","U15","U14","V14","V13","V3","W3","U3","P3","N3","P1","L1"] }
+    ["V17","V16","W16","W17","W15","V15","W14","W13","V2","T3","T2","R3","W2","U1","T1","R2","U18","T18","W19","T17","U17"]
+}
+
+priv fn pad_name(ice: bool, output: bool, pin: u64) -> str {
+    if ice {
+        if output { return ["Red","Green","LED 1","LED 2","LED 3","LED 4","LED 5"][pin].clone() }
+        return if pin==0 { "User" } else { "Button $pin" }
+    }
+    if output { return "LED $pin" }
+    if pin<16 { return "Switch $pin" }
+    ["Center","Up","Left","Right","Down"][pin-16].clone()
+}
+
+priv fn board_plan(p:Project, ice:bool, hz:u64) -> BoardPlan {
+    let plan=BoardPlan { ice,hz:std.num.clamp(hz,1,32) }
+    let issues=hdl_issues(p)
+    if !issues.is_empty() { plan.issue=issues[0].clone(); return move plan }
+    for c in p.sheets {
+        let simple=for node in c.parts { if io_hdl_state(node.kind) || node.kind is "ram" | "chip" | "random" { break false } } else { true }
+        if simple && lab_feedback(c) {
+            plan.issue="Feedback needs explicit storage before FPGA export."
+            return move plan
+        }
+        let wires=Set.new<u64>()
+        let tunnels=Set.new<str>()
+        for w in c.wires {
+            let n=c.parts[w.dst]
+            if !wires.insert(io_hdl_key(w.dst,w.slot)) || (n.kind=="tunnel" && !tunnels.insert(n.label.clone())) {
+                plan.issue="Only one driver per net is supported on the board."
+                return move plan
+            }
+        }
+        for n in c.parts {
+            if n.kind=="clock" { plan.clock=true }
+            if n.kind is "pullup" | "pulldown" | "tristate" | "nmos" | "pmos" | "cmos" | "invtri" {
+                plan.issue="Replace internal pull or tri-state signals with explicit logic."
+                return move plan
+            }
+            if n.kind=="tunnel" && !tunnels.contains(n.label) {
+                plan.issue="Connect a source to tunnel '${n.label}'."
+                return move plan
+            }
+        }
+    }
+    for output in [false,true] {
+        let slot:u64=0
+        let cap=board_pins(ice,output).len()
+        let c=p.sheets[0]
+        for i in 0..c.parts.len() {
+            let n=c.parts[i]
+            if !(if output { lab_sink(n.kind) } else { lab_source(n.kind) }) { continue }
+            let port=io_hdl_port(n,i)
+            let title=lab_caption(n,i)
+            for bit in 0..n.bits {
+                if slot<cap {
+                    let label=if n.bits==1 { title.clone() } else { "$title[$bit]" }
+                    plan.lanes.push(Pad { port:port.clone(),label:move label,output,bit,bits:n.bits,slot })
+                }
+                slot+=1
+            }
+        }
+        if slot>cap {
+            let side=if output { "outputs" } else { "inputs" }
+            plan.issue="The sheet needs $slot $side. This board has $cap."
+            return move plan
+        }
+        if output && slot==0 { plan.issue="Add an output, probe or indicator to the active circuit." }
+    }
+    move plan
+}
+
+// Moving to an occupied pad swaps two signals instead of creating a short.
+priv fn swap_pad(mut plan:BoardPlan,i:u64,back:bool) {
+    if i>=plan.lanes.len() { return }
+    let our=plan.lanes[i]
+    let cap=board_pins(plan.ice,our.output).len()
+    let next=(our.slot+if back { cap-1 } else { 1 })%cap
+    let old=our.slot
+    let dir=our.output
+    for n in mut plan.lanes {
+        if n.output==dir && n.slot==next { n.slot=old; break }
+    }
+    plan.lanes[i].slot=next
+}
+
+priv fn pad_constraint(ice:bool, name:str, pin:str) -> str {
+    if ice { return "set_io $name $pin\n" }
+    "set_property PACKAGE_PIN $pin [get_ports {$name}]\nset_property IOSTANDARD LVCMOS33 [get_ports {$name}]\n"
+}
+
+priv fn board_constraints(plan:BoardPlan) -> str {
+    let s=""
+    if plan.clock {
+        s.push(pad_constraint(plan.ice,"osc",if plan.ice { "35" } else { "W5" }))
+        if !plan.ice { s.push("create_clock -name osc -period 10.000 [get_ports {osc}]\n") }
+    }
+    for i in 0..plan.lanes.len() {
+        let lane=plan.lanes[i]
+        let pin=board_pins(plan.ice,lane.output)[lane.slot]
+        s.push(pad_constraint(plan.ice,"pad$i",pin))
+    }
+    move s
+}
+
+priv fn board_rtl(p:Project,plan:BoardPlan) -> str {
+    let ports:Vec<str>=[]
+    let links:Vec<str>=[]
+    let body=""
+    if plan.clock {
+        ports.push("input wire osc")
+        let rate:u64=if plan.ice { 12000000 } else { 100000000 }
+        let edges=if step_clock(p) { 4u64 } else { 2u64 }
+        let limit=rate/(plan.hz*edges)-1
+        body.push("  reg [25:0] phase = 0;\n  reg tick = 0;\n  always @(posedge osc) begin\n")
+        body.push("    if (phase == $limit) begin phase <= 0; tick <= ~tick; end\n    else phase <= phase + 1;\n  end\n")
+        links.push(".tick(tick)")
+    }
+    for i in 0..plan.lanes.len() {
+        let lane=plan.lanes[i]
+        let way=if lane.output { "output" } else { "input" }
+        ports.push("$way wire pad$i")
+        let port=lane.port
+        if lane.bit==0 {
+            body.push("  wire ${io_hdl_range(lane.bits)}$port;\n")
+            links.push(".$port($port)")
+        }
+        let sig=if lane.bits==1 { port.clone() } else { "$port[${lane.bit}]" }
+        let inv=if plan.ice && lane.slot < (if lane.output { 2u64 } else { 1u64 }) { "~" } else { "" }
+        if lane.output { body.push("  assign pad$i = $inv$sig;\n") }
+        else { body.push("  assign $sig = ${inv}pad$i;\n") }
+    }
+    let rtl=verilog(p)
+    rtl.push("module board(\n  ${std.text.join(ports,",\n  ")}\n);\n")
+    rtl.push(body)
+    rtl.push("  top core(${std.text.join(links,", ")});\nendmodule\n")
+    move rtl
+}
+
+priv fn board_notes(plan:BoardPlan) -> str {
+    let doc=if plan.ice {
+        "iCEBreaker UP5K SG48 with the buttons and LEDs attached at PMOD2\n\nUse board as the top module. Build in this directory.\n\nyosys -p 'read_verilog design.v; synth_ice40 -top board -json routed.json'\nnextpnr-ice40 --up5k --package sg48 --freq 12 --json routed.json --pcf pins.pcf --asc board.asc\nicepack board.asc board.bin\n\nAfter checking the board, wiring and timing report, iceprog board.bin writes the flash.\n"
+    } else {
+        "Digilent Basys 3 rev B\n\nCreate a Basys 3 project in Vivado. Add design.v and pins.xdc. Set board as the top module. Run synthesis, implementation and timing analysis before generating a bitstream. Select the matching board in Hardware Manager to program it.\n"
+    }
+    if plan.clock { doc.push("\nThe wrapper divides the board oscillator to approximately ${plan.hz} Hz. Verify generated clocks and timing before use.\n") }
+    doc.push("\nSignal assignments, low bits first. The wrapper handles LED and button polarity.\n")
+    for i in 0..plan.lanes.len() {
+        let n=plan.lanes[i]
+        let pin=board_pins(plan.ice,n.output)[n.slot]
+        let pad=pad_name(plan.ice,n.output,n.slot)
+        let label=n.label.replace("\n"," ").replace("\r"," ")
+        doc.push("pad$i   $pad   pin $pin   $label\n")
+    }
+    move doc
+}
+
+priv fn board_zip(p:Project,plan:BoardPlan) -> Vec<u8> fails { zip.Error } {
+    let out=zip.Archive.new()
+    out.put("design.v",board_rtl(p,plan),.Deflated)?
+    out.put(if plan.ice { "pins.pcf" } else { "pins.xdc" },board_constraints(plan),.Deflated)?
+    out.put("README.txt",board_notes(plan),.Deflated)?
+    out.put("source.bitloom",write_project(p),.Deflated)?
+    zip.Archive.to_bytes(out)
+}
+
+priv fn fpga_open(mut a:Studio, ice:bool) {
+    a.halt()
+    a.dialog("FPGA export","")
+    a.fpga=board_plan(cli_extract(a.p,a.sheet),ice,a.hz)
+}
+
+priv fn fpga_view(a:Studio,mut v:ui.View<Msg>) {
+    let b=a.fpga
+    v.row("target",ui.Box { h:fixed(36.0),gap:7.0,align:.Center }) { mut v =>
+        action(mut v,"ice","iCEBreaker",b.ice,.Pick("FPGA board",1))
+        action(mut v,"basys","Basys 3",!b.ice,.Pick("FPGA board",0))
+        spring(mut v)
+        if b.clock { action(mut v,"freq","${b.hz} Hz",false,.Act("FPGA rate")) }
+        else { sub(mut v,"rate","Combinational I/O") }
+    }
+    sub(mut v,"spec",if b.ice { "UP5K · 12 MHz · Attach the button and LED panel at PMOD2." } else { "Artix-7 · 100 MHz · 16 switches, 5 buttons and 16 LEDs" })
+    rule(mut v,"line",false)
+    if !b.issue.is_empty() {
+        v.col("issue",ui.Box { h:.Fill,gap:10.0,pad:ui.Insets.xy(0.0,10.0) }) { mut v =>
+            heading(mut v,"title","Check this circuit")
+            v.text_box("why",b.issue,.Fill,.Hug,v.style(ui.Style { font:ui.Font.sized(13.0,ui.FACE_MEDIUM),color:.Some(color(ACCENT)) }))
+        }
+    } else {
+        v.scroll("assign",ui.Box { h:.Fill }) { mut v =>
+            v.col("rows",ui.Box { gap:4.0 }) { mut v =>
+                for i in 0..b.lanes.len() {
+                    let lane=b.lanes[i]
+                    let ink=if lane.output { HIGH } else { CYAN }
+                    let pin=board_pins(b.ice,lane.output)[lane.slot]
+                    v.row("pad$i",ui.Box { h:fixed(39.0),align:.Center,gap:7.0,pad:ui.Insets.xy(8.0,0.0),style:card(mut v,CANVAS,7.0,HAIR) }) { mut v =>
+                        symbol(mut v,if lane.output { "lightbulb" } else { "arrow.right.circle" },14.0,ink)
+                        text(mut v,"name",short(mut v,lane.label,150.0,13.0),INK)
+                        spring(mut v)
+                        sub(mut v,"pin",pin)
+                        icon(mut v,"back","chevron.left","Previous pin",false,.Pick("FPGA previous",i))
+                        v.row("box",ui.Box { w:fixed(82.0),align:.Center,justify:.Center }) { mut v =>
+                            text(mut v,"pad",pad_name(b.ice,lane.output,lane.slot),ink)
+                        }
+                        icon(mut v,"next","chevron.right","Next pin",false,.Pick("FPGA next",i))
+                    }
+                }
+            }
+        }
+        sub(mut v,"guide","Choosing a pin already in use swaps the assignments.")
+    }
+    rule(mut v,"divider",false)
+    v.row("save",ui.Box { h:fixed(34.0),align:.Center,gap:8.0 }) { mut v =>
+        sub(mut v,"format",if b.ice { "Verilog + PCF" } else { "Verilog + XDC" })
+        spring(mut v)
+        action(mut v,"cancel","Cancel",false,.Act("Escape"))
+        if b.issue.is_empty() { action(mut v,"export","Export ZIP",true,.Act("FPGA zip")) }
+    }
+}
+
+priv fn fpga_save(mut a:Studio) needs { ui.desktop.Host,std.sys.Fs } {
+    if !a.fpga.issue.is_empty() { return }
+    let opts=ui.desktop.SaveFileOptions { title:.Some("Export FPGA project"),default_name:.Some("Bitloom-board.zip"),allowed_extensions:["zip"] }
+    let .Ok(choice)=try ui.desktop.save_file(opts) else { a.report(["Cannot open the save panel."]); return }
+    let path=choice ?? return
+    let .Ok(data)=try board_zip(cli_extract(a.p,a.sheet),a.fpga) else { a.report(["Could not package the circuit."]); return }
+    if (try std.sys.Fs.write_atomic(path,data)).is_err() { a.report(["Could not write the archive."]); return }
+    a.modal=""
+    a.toast="FPGA project exported · See README.txt for the pin map and build steps"
+}

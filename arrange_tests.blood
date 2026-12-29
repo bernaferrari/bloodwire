@@ -1,0 +1,49 @@
+namespace loom
+
+test "arranging every example preserves ports, indexed wiring and simulation with single-step undo" {
+    for i in 0..example_names().len() {
+        let p=example(i)
+        let a=fresh(p.clone())
+        a.advance()
+        let ticks=a.sim.ticks
+        a.act("Tidy")
+        assert a.sim.ticks==ticks
+        let c=a.p.sheets[0]
+        for j in 0..c.parts.len() {
+            let n=c.parts[j]
+            assert n.label==p.sheets[0].parts[j].label
+            for k in 0..j {
+                if n.x==c.parts[k].x { assert (n.y-c.parts[k].y).abs()>=128.0 }
+            }
+        }
+        for j in 0..c.wires.len() {
+            let w=c.wires[j]
+            assert Wire { bend:p.sheets[0].wires[j].bend,..w }==p.sheets[0].wires[j]
+        }
+        assert io_validate(a.p)==""
+        a.act("Undo")
+        assert write_project(a.p)==write_project(p)
+    }
+}
+
+test "align and distribute use selected parts only and leave input order intact" {
+    let a=fresh(example(0))
+    a.selected=[0,2,5]
+    a.act("Align row")
+    assert a.p.sheets[0].parts[5].y==0.0
+    a.act("Space across")
+    assert a.p.sheets[0].parts[2].x==272.0
+    assert a.p.sheets[0].parts[3].x==304.0
+    assert a.table.headers[0]=="A"
+}
+
+test "twelve input bits still address the exact row without scanning the entire table" {
+    let p=example(10)
+    p.sheets[0].parts[0].bits=12
+    p.sheets[0].parts[1].bits=12
+    let a=fresh(move p)
+    assert a.table.rows.len()==4096
+    a.apply_row(3210)
+    assert a.current_row()==3210
+    assert a.page==401
+}

@@ -150,6 +150,9 @@ priv fn svg_symbol(mut doc: str, p: Project, a: Part, s: Signal, half: f64) {
         let edge: str = if k == "chip" && a.chip<p.sheets.len() { chip_print(p.sheets[a.chip].chip_color) } else { "#36495f" }
         doc.push("<rect x='-36' y='-$hi' width='72' height='$h' rx='7' stroke='$edge' fill='#f8fafd' stroke-width='2'/>")
         if k=="chip" {
+            for m in p.sheets[a.chip].marks {
+                doc.push("<line x1='${svg_number(m.x)}' y1='${svg_number(m.y)}' x2='${svg_number(m.u)}' y2='${svg_number(m.v)}' stroke='$edge' stroke-linecap='round' stroke-width='2.25'/>")
+            }
             let mark=svg_number(half-11.0)
             doc.push("<rect x='-35' y='-$hi' width='70' height='$h' rx='7' fill='$edge' fill-opacity='0.07'/><circle cx='-27' cy='-$mark' r='2.45' fill='$edge'/>")
         }
@@ -183,6 +186,7 @@ priv fn svg_caption(mut doc: str, p: Project, a: Part, s: Signal, half: f64) {
         if s.value != 0 { ink = "#fff" }
         if a.bits > 1 && s.known { code = if s.value == 0 { "O" } else { "I" } }
     } else if k == "chip" && a.chip<p.sheets.len() {
+        if !p.sheets[a.chip].marks.is_empty() { return }
         code = chip_code(p.sheets[a.chip].chip_title)
         ink = chip_print(p.sheets[a.chip].chip_color)
     } else if !(k is "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel") && s.known {

@@ -47,7 +47,7 @@ priv fn sim_arithmetic(mut node: SimNode, kind: str, bits: u64, mask: u64) {
             sim_fill(mut node, sim_fault())
             return
         }
-        if !node.ins[i].known && !(i == 2 && node.drivers[i].is_empty()) { valid = false }
+        if !node.ins[i].known && !(i == 2 && node.drivers[i].node == std.u64.MAX) { valid = false }
     }
     if !valid {
         sim_fill(mut node, sim_x())
@@ -85,16 +85,7 @@ priv fn sim_arithmetic(mut node: SimNode, kind: str, bits: u64, mask: u64) {
             sim_drive(mut node, 1, sim_bool(x == y))
             sim_drive(mut node, 2, sim_bool(x < y))
         },
-        "rotate" => {
-            let amount = y % bits
-            let other = (bits - amount) % bits
-            sim_drive(mut node, 0, sim_word(((x << amount) | (x >> other)) & mask))
-            sim_drive(mut node, 1, sim_word(((x >> amount) | (x << other)) & mask))
-        },
-        _ => {
-            sim_drive(mut node, 0, sim_word((x << y) & mask))
-            sim_drive(mut node, 1, sim_word(x >> y))
-        },
+        _ => sim_fill(mut node, sim_fault()),
     }
 }
 
@@ -127,6 +118,38 @@ priv fn sim_encode(kind: str, mut node: SimNode) {
     }
 }
 
+// Ideal, directional switches pass the entire word without modeling drive
+// strength. For CMOS either transistor is sufficient to conduct.
+priv fn sim_switch(kind: str, ins: Vec<Signal>, mask: u64) -> Signal {
+    let data = ins[0]
+    let gate = ins[1]
+    if gate.fault { return sim_fault() }
+    let active: u64 = if kind == "pmos" { 0 } else { 1 }
+    let on = gate.known && gate.value == active
+    let uncertain = !gate.known
+    if kind == "cmos" {
+        let p = ins[2]
+        if p.fault { return sim_fault() }
+        on = on || (p.known && p.value == 0)
+        uncertain = uncertain || !p.known
+    }
+    if !on && !uncertain { return sim_z() }
+    if data.floating && kind != "invtri" { return sim_z() }
+    if !on { return sim_x() }
+    if kind == "invtri" && !data.fault { return sim_partial(~data.value, sim_unknown(data), mask) }
+    data
+}
+
+priv fn sim_latch(q: Signal, d: Signal, en: Signal, mask: u64) -> Signal {
+    if en.fault { return sim_fault() }
+    if en.known && en.value == 0 { return q }
+    let next = sim_state_value(d)
+    if en.known { return next }
+    // With an uncertain enable, only lanes agreeing in both possible
+    // states (open and closed) are determinate.
+    sim_agree(q, next, mask)
+}
+
 priv fn sim_eval(mut n: SimNode, a: Part, ticks: u64) {
     n.changed = false
     let k = a.kind
@@ -140,7 +163,7 @@ priv fn sim_eval(mut n: SimNode, a: Part, ticks: u64) {
         "constant" | "button" => sim_drive(mut n, 0, sim_word(a.value & mask)),
         "ground" => sim_drive(mut n, 0, sim_word(0)),
         "power" => sim_drive(mut n, 0, sim_word(mask)),
-        "clock" => sim_drive(mut n, 0, sim_word((a.value ^ ticks) & 1)),
+        "clock" => sim_drive(mut n, 0, sim_word(clock_level(a, ticks))),
         "output" | "led" | "probe" | "hex" | "seven" | "rgb" | "matrix" | "tunnel" => sim_drive(mut n, 0, x),
         "chip" => {
             let nin = n.ins.len() - n.visible
@@ -156,8 +179,12 @@ priv fn sim_eval(mut n: SimNode, a: Part, ticks: u64) {
             let v = sim_logic_gate(k, n.ins, mask)
             sim_drive(mut n, 0, v)
         },
-        "tristate" => {
-            let val = if !y.known { sim_state_value(y) } else if y.value == 0 { sim_z() } else { x }
+        "nmos" | "pmos" | "cmos" | "tristate" | "invtri" => {
+            let val = sim_switch(k, n.ins, mask)
+            sim_drive(mut n, 0, val)
+        },
+        "dlatch" => {
+            let val = sim_latch(n.stored, x, y, mask)
             sim_drive(mut n, 0, val)
         },
         "odd" | "even" | "popcount" => {
@@ -198,23 +225,15 @@ priv fn sim_eval(mut n: SimNode, a: Part, ticks: u64) {
             sim_drive(mut n, 0, sim_partial(val, unknown, mask))
         },
         "mux" => {
-            let sel = n.ins[2]
-            let result = if sel.fault { sim_fault() } else if sel.known { n.ins[sel.value] } else if x == y { x } else { sim_x() }
+            let result = sim_mux(n.ins, mask)
             sim_drive(mut n, 0, result)
         },
-        "demux" => {
-            for j in 0..2 {
-                let result = if !y.known { sim_state_value(y) } else if y.value == j { x } else { sim_word(0) }
-                sim_drive(mut n, j, result)
-            }
-        },
-        "decoder" => {
-            for j in 0..n.outs.len() {
-                sim_drive(mut n, j, if x.known { sim_bool(x.value == j) } else { sim_state_value(x) })
-            }
-        },
+        "demux" => sim_demux(mut n, x, y, mask),
+        "decoder" => sim_demux(mut n, sim_word(1), x, 1),
         "encoder" | "priority" => sim_encode(k, mut n),
-        "add" | "sub" | "mult" | "div" | "compare" | "shift" | "rotate" => sim_arithmetic(mut n, k, bits, mask),
+        "add" | "sub" | "mult" | "div" | "compare" => sim_arithmetic(mut n, k, bits, mask),
+        "ashr" | "bitselect" | "barrel" | "shift" | "rotate" => sim_shifter(mut n, k, bits),
+        "zeroext" | "signext" | "slice" => sim_drive(mut n, 0, sim_resize(a, x)),
         "shiftreg" => {
             let v = n.stored
             sim_drive(mut n, 0, v)
@@ -238,6 +257,10 @@ priv fn sim_eval(mut n: SimNode, a: Part, ticks: u64) {
 }
 
 priv fn sim_capture(mut n: SimNode, a: Part) -> bool {
+    if n.transparent {
+        n.stored = n.outs[0]
+        return false
+    }
     let now = n.ins[n.ins.len() - 1]
     let rising = n.last_clock.known && n.last_clock.value == 0 && now.known && now.value == 1
     n.last_clock = now

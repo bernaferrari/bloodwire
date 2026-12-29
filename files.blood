@@ -41,7 +41,7 @@ pub fn Studio.read_file(mut a: Studio, path: str, action: str) needs { std.sys.F
         a.report(move lines)
         return
     }
-    let opened=read_project(raw)
+    let opened=read_design(raw,path)
     if opened.error!="" { a.report([opened.error.clone()]); return }
     let native=opened.native && action!="Restore" && path.ends_with(".bitloom")
     a.replace_project(move opened.project)
@@ -54,17 +54,18 @@ pub fn Studio.read_file(mut a: Studio, path: str, action: str) needs { std.sys.F
 
 pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, std.sys.Fs } {
     let ext=match action {
-        "Verilog" => "v", "Circuit XML" => "circ", "VCD" => "vcd", "SVG" => "svg", "CSV" => "csv", _ => "bitloom"
+        "VHDL" => "vhd", "Verilog" => "v", "Circuit XML" => "circ", "VCD" => "vcd", "SVG" => "svg", "CSV" => "csv", _ => "bitloom"
     }
     let native=ext=="bitloom"
     let err=io_validate(a.p)
     if err!="" { a.report([err.clone()]); return }
     let issues: Vec<str>=match action {
-        "Verilog" => hdl_issues(a.p), "Circuit XML" => circ_issues(a.p), _ => []
+        "VHDL" => vhd_issues(a.p), "Verilog" => hdl_issues(a.p), "Circuit XML" => circ_issues(a.p), _ => []
     }
     if !issues.is_empty() { a.report(move issues); return }
     let content=match action {
         "Verilog" => verilog(a.p),
+        "VHDL" => vhd_export(a.p),
         "Circuit XML" => to_circ(a.p),
         "SVG" => schematic_svg(a.p,a.sheet,a.sim),
         "CSV" => table_csv(a.table),
@@ -92,6 +93,10 @@ pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, s
         a.dirty=false
         a.recovery=false
     }
+    if action=="Circuit XML" {
+        let notes=circ_notices(a.p)
+        if !notes.is_empty() { a.report(move notes) }
+    }
     let leaf=std.path.file_name(path) ?? "file"
     a.toast=if native { "Saved $leaf" } else { "Exported $leaf" }
 }
@@ -99,6 +104,9 @@ pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, s
 pub fn Studio.file_request(mut a: Studio, folder: str) needs { ui.desktop.Host, std.sys.Fs } {
     let action=std.mem.replace(mut a.request,"")
     if action=="" { return }
+    if action=="HDL open" || action=="HDL save" { hdl_io(mut a,action=="HDL open"); return }
+    if action=="Import chip" { import_chip(mut a); return }
+    if action=="FPGA zip" { fpga_save(mut a); return }
     if action=="Save and continue" {
         a.export_file("Save")
         if !a.dirty { a.switch_project() }

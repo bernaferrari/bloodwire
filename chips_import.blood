@@ -1,0 +1,147 @@
+namespace loom
+
+// Import the transitive closure of the chosen definition, independently
+// of similarly named definitions already in the open document.
+priv fn chip_local_name(mut names: Set<str>, source: str) -> str {
+    let clean = source.trim()
+    let base = if clean.is_empty() { "Circuit" } else { clean.clone() }
+    let count: u64 = 1
+    loop {
+        let tag = if count == 1 { "" } else { " $count" }
+        let end = base.floor_char_boundary(std.num.min(base.len(),128 - tag.len()))
+        let candidate = "${base[0..end]}$tag"
+        if names.insert(candidate.clone()) { return candidate }
+        count += 1
+    }
+}
+
+priv fn chip_display(kind: str) -> bool {
+    kind is "probe" | "led" | "hex" | "seven" | "rgb" | "matrix"
+}
+
+@derive(Copy)
+priv struct ChipPorts { ins:u64 = 0, outs:u64 = 0, displays:u64 = 0 }
+
+priv fn chip_ports(c: Circuit) -> ChipPorts {
+    let pins = ChipPorts {}
+    for n in c.parts {
+        if n.kind == "input" { pins.ins += 1 }
+        if n.kind == "output" { pins.outs += 1 }
+        if chip_display(n.kind) { pins.displays += 1 }
+    }
+    pins
+}
+
+// When an example has only lamps, preserve those displays inside the
+// definition. Its parent can observe each signal through a parallel output.
+priv fn chip_taps(mut c: Circuit) {
+    let n = c.parts.len()
+    let taps = Map.new<u64,u64>()
+    let x = c.parts[0].x
+    let y = c.parts[0].y
+    for part in c.parts { x = std.num.max(x,part.x); y = std.num.min(y,part.y) }
+    for i in 0..n {
+        if !chip_display(c.parts[i].kind) { continue }
+        let a = c.parts[i].clone()
+        let index = taps.len()
+        let label = if a.label.is_empty() { "Out ${index+1}" } else { a.label.clone() }
+        taps.insert(i,c.parts.len())
+        c.parts.push(Part {kind:"output",bits:a.bits,label:move label,x:x+192.0,y:y+index.to_f64()*112.0})
+    }
+    let count = c.wires.len()
+    for j in 0..count {
+        let wire = c.wires[j]
+        if taps.lookup(wire.dst) is .Some(dst) {
+            c.wires.push(Wire {src:wire.src,pin:wire.pin,dst})
+        }
+    }
+}
+
+priv fn chip_merge(mut a: Studio, source: Project, selected: u64) -> str {
+    if selected >= source.sheets.len() { return "This circuit is unavailable. Open the chip file again." }
+    let error = io_validate(source)
+    if !error.is_empty() { return error }
+    let ports = chip_ports(source.sheets[selected])
+    if ports.outs == 0 && ports.displays == 0 { return "Add an Output pin or a display to the source circuit first." }
+    let first = a.p.sheets.len()
+    let bundle = cli_extract(source,selected)
+    if first + bundle.sheets.len() > 256 { return "This chip and its dependencies would exceed the limit of 256 circuits." }
+    if ports.outs == 0 { chip_taps(mut bundle.sheets[0]) }
+    let names = Set.new<str>()
+    for c in a.p.sheets { let _ = names.insert(c.name.clone()) }
+    let next = a.p.clone()
+    for i in 0..bundle.sheets.len() {
+        let c = std.mem.replace(mut bundle.sheets[i],Circuit {name:""})
+        c.name = chip_local_name(mut names,c.name)
+        for n in mut c.parts { if n.kind == "chip" { n.chip += first } }
+        next.sheets.push(move c)
+    }
+    let issue = io_validate(next)
+    if !issue.is_empty() { return issue }
+    if write_project(next).len() > MAX_DOCUMENT { return "Adding this chip would exceed the 16 MiB project limit." }
+    a.halt()
+    a.checkpoint()
+    a.p = move next
+    a.clear_tool()
+    a.deselect()
+    a.ic = first
+    a.tool = "chip"
+    a.modal = ""
+    a.toast = "Click to place ${a.p.sheets[first].name} · Esc keeps it in the library"
+    ""
+}
+
+priv fn choose_chip(mut a: Studio, i: u64) {
+    let incoming = std.mem.replace(mut a.importing,.None)
+    if a.modal != "Choose a chip" { return }
+    a.draft = ""
+    let .Some(opened) = incoming else { a.report(["Choose a chip file again."]); return }
+    let problem = chip_merge(mut a,opened.project,i)
+    if !problem.is_empty() { a.report([move problem]) }
+}
+
+priv fn import_chip(mut a: Studio) needs { ui.desktop.Host, std.sys.Fs } {
+    a.importing = .None
+    a.draft = ""
+    a.problem = ""
+    a.modal = ""
+    let options = ui.desktop.OpenFileOptions {title:.Some("Import a reusable chip")}
+    let .Ok(reply) = try ui.desktop.open_files(options) else { a.report(["The chip file dialog is unavailable."]); return }
+    let paths = reply ?? return
+    if paths.is_empty() { return }
+    let path = paths[0]
+    let .Ok(stat) = try std.sys.Fs.stat(path) else { a.report(["Cannot open the selected chip file."]); return }
+    if stat.len > MAX_DOCUMENT { a.report(["Choose a chip file up to 16 MiB."]); return }
+    let raw = std.sys.Fs.read_text(path) ?? { a.report(["Could not read this chip file as UTF-8 text."]); return }
+    let loaded = read_design(raw,path)
+    if !loaded.error.is_empty() { a.report([loaded.error.clone()]); return }
+    if loaded.project.sheets.is_empty() { a.report(["The selected file contains no circuits."]); return }
+    let single = loaded.project.sheets.len() == 1 && loaded.warnings.is_empty() && chip_ports(loaded.project.sheets[0]).outs > 0
+    a.dialog("Choose a chip","")
+    a.importing = .Some(move loaded)
+    if single { choose_chip(mut a,0) }
+}
+
+priv fn chip_choices(a: Studio,mut v: ui.View<Msg>) {
+    let .Some(staged) = a.importing else { sub(mut v,"missing","Choose a file to import a chip."); return }
+    sub(mut v,"copy","Copy one circuit and the chips it uses into this project.")
+    sub(mut v,"original","Edits stay local. The original file remains separate.")
+    rule(mut v,"first",false)
+    let has_taps = false
+    for i in 0..staged.project.sheets.len() {
+        let c = staged.project.sheets[i]
+        let pins = chip_ports(c)
+        let hint = if pins.outs > 0 { "${pins.ins} in  ·  ${pins.outs} out" }
+            else if pins.displays > 0 { has_taps = true; "${pins.ins} in  ·  ${pins.displays} display taps" }
+            else { "Needs output" }
+        let name = if c.name.is_empty() { "Circuit ${i+1}" } else { short(mut v,c.name,218.0,13.0) }
+        item(mut v,"chip$i",MenuEntry {glyph:if i==0 { "house" } else { "cpu" }, label:move name,hint:move hint},.Pick("Import choice",i))
+    }
+    if has_taps { sub(mut v,"taps","Display taps add output pins alongside the existing displays.") }
+    if !staged.warnings.is_empty() {
+        rule(mut v,"divider",false)
+        for i in 0..staged.warnings.len() {
+            v.text_box("warning$i",staged.warnings[i],.Fill,.Hug,v.style(ui.Style { font:ui.Font.sized(12.0,ui.FACE_MEDIUM),color:.Some(color(ACCENT)),pad:ui.Insets.xy(0.0,4.0) }))
+        }
+    }
+}

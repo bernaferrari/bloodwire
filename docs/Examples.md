@@ -19,7 +19,7 @@ Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights 
 | Parity check | Compare Word = 7 with Word = 15. | Three set bits give odd parity. Four set bits give even parity. |
 | Majority vote | Toggle any two inputs high. | Each pair feeds one AND gate. A three-input OR combines the votes. |
 
-A clock step changes the clock level once. Every two steps include one rising edge. The memory and display examples use rising edges, so a single step can leave the output unchanged.
+In these examples a clock changes level once per step. Two steps include one rising edge. Select a clock to set independent low and high durations or an initial phase. The memory and display examples use rising edges, so a single step can leave the output unchanged.
 
 ### Reprogram Tiny CPU
 
@@ -40,14 +40,17 @@ Try changing the operand at address 0 to two. After the fourth rising edge the a
 
 ## Build gates from a truth table
 
-Open **Project → Build from truth table**. In Half adder, the starting column is Sum. Click `11` to make the output high whenever either input is high. The preview reduces to `A | B`. Press Enter or **Build circuit** to create a new sheet. Undo removes that sheet and returns to the original.
+Open **Project → Build from truth table** in Half adder. The first two columns are Sum (`Y0`) and Carry (`Y1`). Click `Y0` in row `11`. Its expression reduces to `A | B` and the Carry column stays unchanged. Press Enter or **Build circuit** to create one sheet with both outputs. Undo returns to the original.
 
-For a majority voter, select three inputs, click **Clear**, then turn on `011`, `101`, `110` and `111`. The resulting circuit shares signals and combines three pairs of votes with a single OR gate.
+For a majority voter, choose three inputs and one output, click **Clear Y**, then switch on `011`, `101`, `110` and `111`. The generated circuit combines three pairs of votes with a single OR gate.
 
-- The builder copies the first output when the source has one to five single-bit inputs and a fully known single-bit first output. Otherwise it starts with two inputs and a low output.
-- Inputs are named A through E in table order, with A on the left. Adding an input duplicates each row for both new values. Removing it keeps the rows where it was zero.
-- **Invert** flips every output. **Use current** reloads the source column. Escape discards edits.
-- The reduced expression uses a sum of products. The generated sheet retains all chosen inputs, including any that never affect Y. A constant function connects Y to power or ground.
+Try a don’t-care cell with two inputs and one output. Clear the column, switch on `11`, then select **X Don’t care** and click `10`. The expression simplifies from `A & B` to `A`. You have allowed either value at `10`, so the circuit can skip the AND gate. Marking a cell X lets the builder choose a definite 0 or 1. An entirely unconstrained output goes low.
+
+- Choose one to five single-bit inputs and one to four outputs. The builder copies consecutive fully known, one-bit outputs from the source in table order. If the source is incompatible, it starts with two inputs and a low output.
+- Click an output heading to inspect its expression. In **0 / 1** mode, click a cell to toggle it or click the input pattern to edit the selected output. **Invert** flips the selected column’s defined bits. **Clear** resets just that column.
+- In **X Don’t care** mode, click the same cell again to restore its previous value. Switching to **0 / 1** and clicking an X sets it high.
+- Inputs are named A through E, with A on the left. Adding an input duplicates each row for both new values. Removing one keeps the rows where it was zero. Reducing the number of outputs temporarily hides the extra columns and preserves their edits.
+- The generated sheet retains the full input interface and shares repeated inverters, products and identical functions. **Use current** reloads the source table. Escape discards edits.
 
 ## Build gates from a formula
 
@@ -68,7 +71,7 @@ Different = A ^ B
 
 Use parentheses to group terms. The four operator words also work in lowercase. Names start with an ASCII letter or underscore and may include digits. Constants are `0` and `1`. Use an explicit operator between terms. The parser accepts up to 2,048 bytes and 256 tokens, with a depth limit of 48.
 
-Truth tables enumerate at most eight input bits. Each bus gets one column and the first input changes slowest. Memory, feedback and clocks need a trace or a sequence of test vectors. Boolean reduction covers up to six single-bit inputs. It prefers essential terms and then combines remaining rows greedily, so it can produce more than the minimum possible number of gates.
+Truth tables enumerate at most twelve input bits, subject to the size of the circuit and its results. Click the page number to jump to a zero-based row by decimal, binary or hexadecimal value. Each bus gets one column and the first input changes slowest. Memory, feedback and clocks need a trace or a sequence of test vectors. Boolean reduction covers up to six single-bit inputs. It prefers essential terms and then combines remaining rows greedily, so it can produce more than the minimum possible number of gates.
 
 ## Test vectors
 
@@ -115,7 +118,7 @@ Address,Data,Write,Pulse,Read
 
 Choose **Export schematic** to save the active sheet as a standalone SVG. It captures the current signal levels and clock tick, including any components outside the viewport. Wider strokes show buses. Hover a pin in an SVG viewer that supports tooltips to see the pin name, width and value.
 
-Save a native project for further editing. The native format retains the layout, chip definitions and ROM contents of all twelve examples. Half adder, Full adder, One-bit memory, Parity check and Majority vote also pass the app’s own `.circ` export and reimport tests. That format redraws connections and starts inputs at zero. Other examples use displays, a decoder or initialized memory that the exporter flags as unsupported.
+Save a native project for further editing. The native format retains the layout, chip definitions and ROM contents of all twelve examples. All twelve also pass the app’s own `.circ` export and reimport tests. That format redraws connections and starts inputs at zero. Some devices become equivalent circuits made from simpler parts. See [File exchange](Exchange.md) for details.
 
 ## Read a Karnaugh map
 
@@ -129,6 +132,18 @@ The map takes two to six single-bit inputs. With five or six inputs, the leading
 
 Open **Tiny CPU**, select **Trace**, and step the clock. Read each single-bit signal as a square wave. A bus shows the hexadecimal word between transitions. Orange marks changes, and the value at the right of each name is the last value in the visible window. Click the signal to inspect the component. Use the arrows to move through earlier and later samples. Browsing pauses playback. New events return the view to the latest sample.
 
-Each sample records a settled circuit state. Manual changes and clock steps each add samples, regardless of how long you wait between them. Editing the circuit or switching sheets starts a new history. The trace retains the last 128 samples of the first 128 parts. Each component contributes its first output, or its observed input for displays and output pins. Add a probe to show another output.
+Each sample records a settled circuit state. Manual changes and clock steps each add samples, regardless of how long you wait between them. Editing the circuit or switching sheets starts a new history. The trace retains the last 128 samples of the first 128 parts. Each component contributes its first output, or its observed input for displays and output pins.
+
+For a custom list, select any component, choose a pin in the inspector and click **Watch**. Pick up to 128 signals from anywhere on the sheet. Move an important signal to the top of Trace and use **Pause at value** to stop playback on a specific known word. Run again to continue. The trigger rearms after the value changes. Reset keeps these settings. Switching sheets or deleting parts clears the list.
 
 **Save VCD** writes the retained history, including samples outside the visible window. Sample numbers start at zero in the exported window. One synthetic nanosecond separates successive samples so a waveform viewer can display them. Those intervals carry no physical timing information. Faults export as `x`, floating signals as `z`, and partly unknown words preserve the unknown bit positions.
+
+## Connect a keyboard and terminal
+
+Open **Project → Keyboard and terminal**. Click **Add uppercase circuit** to create a sheet with a keyboard input, a 256-word ROM and a display output. Press Return to send the prefilled text through the circuit. The terminal prints `HELLO, BITLOOM!` and stops. Close the panel and inspect the ROM at address `0x61`. Its value of `0x41` converts a lowercase a to a capital A. Try changing it and sending another line.
+
+![The built-in terminal displays the result of typing text through the uppercase circuit](images/terminal.png)
+
+Click each connection to cycle through the matching pins and the disconnected option. The keyboard drives an ordinary 7- or 8-bit Input. The display reads a 7- or 8-bit output, probe or indicator. With **Every tick**, one character travels per simulator tick. Select a Clock to send and sample only on its rising edges. A one-bit output or probe can serve as a write enable. It controls printing, while the keyboard continues to send.
+
+Each submitted ASCII line includes a final line feed. The queue holds 4,096 bytes. Each byte reaches its input before the edge and the display reads the settled value afterward. **Run** can also monitor a circuit without sending a line. **Step** advances one simulator tick. The screen retains eight lines and handles line feed, form feed and backspace. Other nonprinting values appear in hex, except for zero and carriage return which are ignored. Closing pauses the session. Changing the circuit or switching sheets clears the peripheral state.

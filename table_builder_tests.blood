@@ -52,3 +52,66 @@ test "table builder declines sequential, bus and unknown source tables" {
     t.rows[0][t.nin].known = false
     assert table_seed(t) is .None
 }
+
+test "table builder shares products and uses free cells to simplify four outputs" {
+    let b=TableBuilder { outputs:4,high:8,extra:[8,8,0],free:[4,0,0,15] }
+    assert builder_formula(b)=="A"
+    let c=builder_circuit(b)
+    let products:u64=0
+    let inputs:u64=0
+    for p in c.parts {
+        if p.kind=="and" { products+=1 }
+        if p.kind=="input" { inputs+=1 }
+    }
+    assert products==1 && inputs==2
+    let t=truth(Project { sheets:[move c] },0)
+    assert t.error=="" && t.headers.len()==6
+    assert kmap_ones(t,2)==12
+    assert kmap_ones(t,3)==8 && kmap_ones(t,4)==8
+    assert kmap_ones(t,5)==0
+}
+
+test "table builder preserves every specified bit across four different don't-care masks" {
+    for n in 1..=5u64 {
+        let rows=1u64<<n
+        let mask=(1u64<<rows)-1
+        let b=TableBuilder { n,outputs:4,high:0x96696996,extra:[0x00ffda7e,0x555555ab,0xda3287a3],free:[0,0x20029f80,0xfffc0033,0x69844522] }
+        for j in 0..4u64 {
+            let bits=table_ones(b,j) & mask
+            table_set(mut b,j,bits)
+            b.free[j]&=mask.to_u32()
+        }
+        let p=Project { sheets:[builder_circuit(b)] }
+        assert io_validate(p)==""
+        let t=truth(p,0)
+        assert t.nin==b.n && t.rows.len()==rows
+        for j in 0..4u64 {
+            let diff=kmap_ones(t,n+j) ^ table_ones(b,j)
+            assert (diff & ~b.free[j].to_u64())==0
+        }
+    }
+}
+
+test "table builder scene edits individual cells and inspects output columns" {
+    let t=scene_session(example(0),1024.0,660.0)
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/titlebar/build")
+    assert t.app.builder.outputs==2
+    assert table_ones(t.app.builder,1)==8
+    hdl_press(mut t,"controls/m4")
+    hdl_press(mut t,"table/grid/group0/bit1/y3")
+    assert t.app.builder.active==3 && table_ones(t.app.builder,3)==2
+    hdl_press(mut t,"tools/free")
+    hdl_press(mut t,"table/grid/group0/bit3/y3")
+    assert t.app.builder.free[3]==8
+    assert builder_formula(t.app.builder)=="B"
+    hdl_press(mut t,"table/grid/group0/head/col1")
+    assert t.app.builder.active==1
+    hdl_press(mut t,"controls/n5")
+    hdl_press(mut t,"table/grid/group3/bit31/y2")
+    assert t.app.builder.free[2].to_u64()==1u64<<31
+    hdl_press(mut t,"controls/n2")
+    hdl_press(mut t,"buttons/build")
+    assert t.app.sheet==1
+    assert kmap_ones(t.app.table,2)==6 && kmap_ones(t.app.table,3)==8
+    assert kmap_ones(t.app.table,4)==0 && kmap_ones(t.app.table,5)==10
+}

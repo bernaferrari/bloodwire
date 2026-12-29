@@ -29,7 +29,7 @@ To check a later edit against a known result, save the original truth table. Mak
 
 ## Choose a source and a sheet
 
-Supply one project path, `--example N`, `--formula '…'` or `-` for a project on standard input. The reader accepts native files, individual Forge web projects and supported circuit XML. Use `--` before a path beginning with a dash. For vector checks, only one of the two inputs can come from stdin. Project files may contain up to 16 MiB and vector files up to 1 MiB of UTF-8 text.
+Supply one project path, `--example N`, `--formula '…'` or `-` for a project on standard input. The reader accepts native files, individual Forge web projects, supported circuit XML, [Verilog](HDL.md), [VHDL](VHDL.md) and [PLA covers](PLA.md). Use `--` before a path beginning with a dash. For vector checks, only one of the two inputs can come from stdin. Project files may contain up to 16 MiB and vector files up to 1 MiB of UTF-8 text.
 
 Use `--sheet` with a zero-based index or exact, unique name. For example, Full adder uses two instances of Half adder. These commands inspect the shared definition and then export a standalone copy.
 
@@ -41,23 +41,29 @@ Use `--sheet` with a zero-based index or exact, unique name. For example, Full a
 | Action | Result |
 | --- | --- |
 | `--check` | Check all sheets or the selected sheet. Report undriven required inputs, initial simulation faults and structural errors. Unknown values and floating tri-state signals can be intentional. |
-| `--truth` | CSV for up to eight combinational input bits, with the first input varying slowest. |
-| `--trace N` | CSV for step zero plus N clock transitions, up to 4,096. The columns follow inputs, clocks, outputs and displays in part order. |
+| `--truth` | CSV for up to twelve combinational input bits, with the first input varying slowest. |
+| `--trace N` | CSV for step zero plus N simulator ticks, up to 4,096. The columns follow inputs, clocks, outputs and displays in part order. |
 | `--vectors FILE` | Replay rows in sequence. Report the number of passing rows, checks and up to eight mismatches. |
 | `--svg` | Draw the selected sheet in its initial state. |
 | `--convert` | Emit a native JSON project. |
 | `--verilog` | Emit Verilog-2005 with `top` as entry module. |
+| `--vhdl` | Emit VHDL-2008 with `top` as the entry entity. |
 | `--to-circ` | Emit circuit XML for the supported exchange subset. |
+| `--fpga BOARD` | Emit a binary ZIP for `basys3` or `icebreaker`. Always redirect it to a file. |
 
-Truth tables, traces, vectors and drawings use the first sheet by default. The last three project exports retain every sheet by default. Selecting a sheet makes it the root and includes only the chip definitions it uses, recursively.
+Truth tables, traces, vectors and drawings use the first sheet by default. Native, Verilog, VHDL and XML project exports retain every sheet by default. FPGA export always selects the active sheet and its dependencies. Selecting a sheet makes it the root and includes only the chip definitions it uses, recursively.
 
 For a clocked example, trace the CPU through eight rising edges. Two steps make one clock cycle.
 
 ```sh
 ./out/Bitloom --trace 16 --example 8 > cpu.csv
 ./out/Bitloom --verilog --example 8 > cpu.v
+./out/Bitloom --vhdl --example 1 > adder.vhd
 ./out/Bitloom --to-circ --example 1 > full.circ
 ./out/Bitloom --convert full.circ > full.bitloom
+./out/Bitloom --fpga icebreaker --example 1 > adder-ice.zip
+./out/Bitloom --convert example.v > gates.bitloom
+./out/Bitloom --truth adder.pla > adder.csv
 ```
 
 ## Automation

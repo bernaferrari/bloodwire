@@ -1,0 +1,144 @@
+namespace loom
+
+// Keep the entity interface conventional while representing all internal
+// signals as vectors. In particular, a one-bit slice stays a vector.
+priv fn vhd_port(a: Part, i: u64) -> str {
+    let name = "p$i"
+    let gap = true
+    for j in 0..std.num.min(48u64, a.label.len()) {
+        let b = a.label.byte(j)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+            if gap { name.push("_"); gap = false }
+            name.push(a.label[j..j + 1])
+        } else { gap = true }
+    }
+    move name
+}
+
+priv fn vhd_type(w: u64) -> str { "std_logic_vector(${w - 1} downto 0)" }
+priv fn vhd_port_type(w: u64) -> str { if w == 1 { "std_logic" } else { vhd_type(w) } }
+priv fn vhd_ref(name: str, w: u64) -> str { if w == 1 { "${name}(0)" } else { name.clone() } }
+
+priv fn vhd_word(w: u64, value: u64) -> str {
+    let bits: str = "\""
+    for j in 0..w { bits.push(if value & (1u64 << (w - 1 - j)) == 0 { "0" } else { "1" }) }
+    bits.push("\"")
+    move bits
+}
+
+priv fn vhd_issues(p: Project) -> Vec<str> {
+    let issues = hdl_issues(p)
+    for msg in mut issues { msg = msg.replace("Verilog", "VHDL") }
+    if !issues.is_empty() { return move issues }
+    for c in p.sheets {
+        let tunnels = Map.new<str, u64>()
+        for a in c.parts {
+            if a.kind != "tunnel" { continue }
+            if tunnels.lookup(a.label) is .Some(w) {
+                if w != a.bits { return ["${c.name} has tunnels of different widths named ${a.label}."] }
+            } else { tunnels.insert(a.label.clone(), a.bits) }
+        }
+    }
+    []
+}
+
+priv fn vhd_instance(mut body: str, p: Project, a: Part, i: u64, clocked: bool) {
+    let links: Vec<str> = []
+    if clocked { links.push("tick => tick") }
+    let j: u64 = 0
+    let k: u64 = 0
+    for h in 0..p.sheets[a.chip].parts.len() {
+        let port = p.sheets[a.chip].parts[h]
+        if port.kind == "input" {
+            links.push("${vhd_port(port,h)} => ${vhd_ref(io_hdl_in(i,j),port.bits)}")
+            j += 1
+        } else if port.kind == "output" {
+            links.push("${vhd_port(port,h)} => ${vhd_ref(io_hdl_wire(i,k),port.bits)}")
+            k += 1
+        }
+    }
+    body.push("  u$i : entity work.${io_hdl_module(a.chip)}(rtl)")
+    if !links.is_empty() { body.push(" port map (${std.text.join(links,", ")})") }
+    body.push(";\n")
+}
+
+priv fn vhd_sheet(mut doc: str, p: Project, sheet: u64, clocked: bool, stepped: bool, mut done: Vec<bool>) {
+    if done[sheet] { return }
+    done[sheet] = true
+    let c = p.sheets[sheet]
+    for a in c.parts {
+        if a.kind == "chip" { vhd_sheet(mut doc, p, a.chip, clocked, stepped, mut done) }
+    }
+    let ports: Vec<str> = []
+    let decl: str = ""
+    let body: str = ""
+    let tunnels = Map.new<str, u64>()
+    let wired = Set.new<u64>()
+    if clocked { ports.push("tick : in std_logic") }
+    for w in c.wires {
+        let _ = wired.insert(io_hdl_key(w.dst,w.slot))
+        body.push("  ${io_hdl_in(w.dst,w.slot)} <= ${io_hdl_wire(w.src,w.pin)};\n")
+    }
+    for i in 0..c.parts.len() {
+        let a = c.parts[i]
+        let k = a.kind
+        let y = io_hdl_wire(i,0)
+        let ins: Vec<str> = []
+        for j in 0..inputs(p,a) {
+            let name = io_hdl_in(i,j)
+            let w = width(p,a,false,j)
+            decl.push("  signal $name : ${vhd_type(w)}")
+            if !wired.contains(io_hdl_key(i,j)) {
+                decl.push(if k is "add" | "sub" { " := (others => '0')" } else { " := (others => 'Z')" })
+            }
+            decl.push(";\n")
+            ins.push(move name)
+        }
+        for j in 0..outputs(p,a) {
+            decl.push("  signal ${io_hdl_wire(i,j)} : ${vhd_type(width(p,a,true,j))}")
+            if j == 0 && (io_hdl_state(k) || k == "random") { decl.push(" := ${vhd_word(a.bits,a.value)}") }
+            decl.push(";\n")
+        }
+        let port = vhd_port(a,i)
+        let w = a.bits
+        if k == "input" || (k == "button" && sheet == 0) {
+            ports.push("$port : in ${vhd_port_type(w)}")
+            body.push("  ${vhd_ref(y,w)} <= $port;\n")
+        } else if k == "output" || (io_hdl_observer(k) && sheet == 0) {
+            ports.push("$port : out ${vhd_port_type(w)}")
+            body.push("  $port <= ${vhd_ref(ins[0],w)};\n")
+        } else if k == "tunnel" {
+            if !tunnels.contains(a.label) {
+                tunnels.insert(a.label.clone(), i)
+                decl.push("  signal net$i : ${vhd_type(w)} := (others => 'Z');\n")
+            }
+            let net = tunnels.lookup(a.label) ?? i
+            if wired.contains(io_hdl_key(i,0)) { body.push("  net$net <= ${ins[0]};\n") }
+            body.push("  $y <= net$net;\n")
+        } else if k == "chip" {
+            vhd_instance(mut body,p,a,i,clocked)
+        } else if outputs(p,a) != 0 {
+            vhd_logic(mut decl, mut body, a, i, ins, stepped)
+        }
+    }
+    let name = io_hdl_module(sheet)
+    doc.push("library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity $name is\n")
+    if !ports.is_empty() { doc.push("  port (\n    ${std.text.join(ports,";\n    ")}\n  );\n") }
+    doc.push("end entity $name;\n\narchitecture rtl of $name is\n")
+    doc.push(decl)
+    doc.push("begin\n")
+    doc.push(body)
+    doc.push("end architecture rtl;\n\n")
+}
+
+priv fn vhd_export(p: Project) -> str {
+    if !vhd_issues(p).is_empty() { return "" }
+    let doc: str = "-- Bitloom | VHDL-2008\n"
+    let clocked = false
+    for c in p.sheets { for a in c.parts { if a.kind == "clock" { clocked = true } } }
+    let stepped = step_clock(p)
+    if stepped { doc.push("-- Each rising edge of tick advances all clocks one simulation step.\n") }
+    let done = Vec.filled<bool>(p.sheets.len(), false)
+    for i in 0..p.sheets.len() { vhd_sheet(mut doc, p, i, clocked, stepped, mut done) }
+    move doc
+}

@@ -89,6 +89,7 @@ priv fn field(mut v: ui.View<Msg>, id: str, hint: str, value: str, search: bool)
 }
 priv fn kind_title(k: str) -> str {
     match k {
+        "nmos" => "N transistor", "pmos" => "P transistor", "cmos" => "Transmission gate", "invtri" => "Controlled NOT", "dlatch" => "D latch"
         "input" => "Input", "button" => "Button", "constant" => "Constant", "clock" => "Clock"
         "output" => "Output", "probe" => "Probe", "text" => "Text", "ground" => "Ground", "power" => "Power"
         "tunnel" => "Tunnel", "splitter" => "Splitter", "join" => "Join", "buffer" => "Buffer", "tristate" => "Tri-state"
@@ -97,6 +98,8 @@ priv fn kind_title(k: str) -> str {
         "dff" => "D flip-flop", "tff" => "T flip-flop", "jkff" => "JK flip-flop", "srff" => "SR flip-flop"
         "add" => "Adder", "sub" => "Subtractor", "mult" => "Multiplier", "div" => "Divider", "neg" => "Negate"
         "shift" => "Shifter", "compare" => "Comparator", "hex" => "Hex digit", "seven" => "7-segment"
+        "slice" => "Bus slice", "signext" => "Sign extend", "zeroext" => "Zero extend", "bitselect" => "Bit selector"
+        "ashr" => "Arithmetic shift", "barrel" => "Barrel shifter", "popcount" => "Bit count", "shiftreg" => "Shift register"
         "matrix" => "LED matrix", "rgb" => "RGB LED", "chip" => "Chip"
         _ => std.text.ascii_upper_str(k)
     }

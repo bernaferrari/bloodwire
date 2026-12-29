@@ -15,6 +15,8 @@ priv struct IoForgeProps {
     op: str = "Add"
     mode: str = "Left"
     enable: bool = false
+    to: u64 = 32
+    fields: str = "OP=31:26 RS=25:21 RT=20:16 RD=15:11 SH=10:6 FN=5:0"
 }
 
 @derive(std.Json)
@@ -30,8 +32,10 @@ priv struct IoForgePart {
 
 @derive(std.Json)
 priv struct IoForgeEnd { part: str, pin: str }
+@derive(std.Json, Copy)
+priv struct IoCorner { x:f64, y:f64 }
 @derive(std.Json)
-priv struct IoForgeWire { r#from: IoForgeEnd, to: IoForgeEnd }
+priv struct IoForgeWire { r#from: IoForgeEnd, to: IoForgeEnd, via:Vec<IoCorner> = [] }
 @derive(std.Json)
 priv struct IoForgeNote { x: f64, y: f64, text: str }
 @derive(std.Json)
@@ -40,6 +44,8 @@ priv struct IoForgeSheet {
     parts: Vec<IoForgePart>
     wires: Vec<IoForgeWire>
     notes: Vec<IoForgeNote> = []
+    color: str = ""
+    glyph: str = ""
 }
 
 @derive(std.Json)
@@ -52,6 +58,8 @@ priv fn io_old_kind(item: IoForgePart, top: bool) -> str {
         "led" | "probe" => if top { item.kind.clone() } else { "output" },
         "clock" | "hex" | "not" | "and" | "or" | "xor" | "nand" | "nor" | "xnor" |
         "mux" | "demux" | "add" | "decoder" | "dff" | "counter" | "ram" | "rom" | "chip" => item.kind.clone(),
+        "fields" => "buffer", "seg7" => "join",
+        "extend" => if item.props.mode == "Sign" { "signext" } else { "zeroext" },
         "tag-send" | "tag-recv" => "tunnel",
         "buf" => "buffer", "const" => "constant", "tri" => "tristate",
         "reg" => "register", "cmp" => "compare", "encoder" => "priority",
@@ -59,7 +67,7 @@ priv fn io_old_kind(item: IoForgePart, top: bool) -> str {
         "multiply" => "mult", "divide" => "div",
         "shift" => match item.props.mode {
             "Rotate left" | "Rotate right" => "rotate",
-            "Left" | "Right" => "shift", _ => "",
+            "Arithmetic right" => "ashr", "Left" | "Right" => "shift", _ => "",
         },
         "word-op" => match item.props.op {
             "AND" => "and", "OR" => "or", "XOR" => "xor", "Add" => "add", "Subtract" => "sub", _ => "",
@@ -73,7 +81,7 @@ priv fn io_old_width(item: IoForgePart) -> u64 {
     match item.kind {
         "number" | "probe" | "add" | "cmp" | "counter" | "split" | "merge" | "hex" => 4,
         "reg" | "rom" | "ram" | "multiply" | "divide" | "shift" | "tri" | "word-op" => 8,
-        "encoder" => 2,
+        "encoder" => 2, "extend" => 8, "seg7" => 7, "fields" => 32,
         _ => 1,
     }
 }
@@ -88,17 +96,27 @@ priv fn io_old_part(item: IoForgePart, top: bool, ids: Map<str,u64>, mut c: Circ
         x:item.x * 16.0, y:item.y * 16.0,
         value: if k == "constant" { item.props.value & io_mask(bits) } else { 0 },
     }
-    if io_gate(k) { a.ports = item.props.inputs }
+    if io_gate(k) {
+        if item.props.inputs < 2 || item.props.inputs > 32 { return "Invalid gate input count." }
+        a.ports = item.props.inputs
+        a.value = item.props.negate
+    }
+    if item.kind == "extend" {
+        if !(item.props.mode is "Zero" | "Sign" | "Left") || item.props.to == 0 || item.props.to > 64 { return "Invalid bit extender." }
+        a.ports = bits
+        a.bits = item.props.to
+    }
     if k == "chip" {
         let .Some(index) = ids.lookup(item.props.circuit) else { return "Missing chip '${item.props.circuit}'." }
         a.chip = index
     }
     if k == "mux" || k == "demux" {
-        if item.props.sel > 1 || item.props.enable { return "Use two-way selectors without enable." }
+        if item.props.sel > 3 || (k == "demux" && item.props.enable) { return "Use 2, 4 or 8 selector channels." }
+        a.ports = 1u64 << std.num.max(1u64,item.props.sel)
     }
     if k == "decoder" || k == "priority" {
         let size = if k == "priority" { bits } else if item.props.sel == 0 { 2 } else { item.props.sel }
-        if size > 3 { return "Encoders and decoders support up to eight lines." }
+        if size > 4 { return "Encoders and decoders support up to sixteen lines." }
         a.ports = 1u64 << size
     }
     if k == "rom" || k == "ram" {
@@ -146,7 +164,8 @@ priv fn io_old_pin(file: IoForgeFile, part: IoForgePart, pin: str, output: bool)
     match k {
         "and" | "nand" | "or" | "nor" | "xor" | "xnor" | "not" | "buf" => io_indexed_pin(pin,"i"),
         "merge" => io_indexed_pin(pin,"b"),
-        "mux" => match pin { "d0" => 0, "d1" => 1, "s" => 2, _ => invalid },
+        "mux" => if pin == "s" { 1u64 << std.num.max(1u64,part.props.sel) } else { io_indexed_pin(pin,"d") },
+        "seg7" => "abcdefg".find(pin) ?? invalid,
         "demux" => match pin { "i" => 0, "s" => 1, _ => invalid },
         "encoder" => io_indexed_pin(pin,"d"),
         "decoder" => if pin == "s" { 0 } else { invalid },
@@ -166,24 +185,31 @@ priv fn io_old_wires(file: IoForgeFile, old: IoForgeSheet, mut c: Circuit) -> st
         if item.id == "" || ids.contains(item.id) { return "Missing or repeated web part ID." }
         ids.insert(item.id.clone(),i)
     }
+    let extra = Map.new<str,u64>()
+    let problem = io_web_outputs(old,mut c,mut extra)
+    if !problem.is_empty() { return problem }
+    let enables = Map.new<u64,Wire>()
     for w in old.wires {
         let .Some(src) = ids.lookup(w.r#from.part) else { return "Wire has a missing source." }
         let .Some(dst) = ids.lookup(w.to.part) else { return "Wire has a missing destination." }
         let pin = io_old_pin(file,old.parts[src],w.r#from.pin,true)
+        if extra.lookup("$src:${w.r#from.pin}") is .Some(node) { src = node; pin = 0 }
         let slot = io_old_pin(file,old.parts[dst],w.to.pin,false)
         if pin == std.u64.MAX { return "Unsupported ${old.parts[src].kind} output '${w.r#from.pin}'." }
-        if slot == std.u64.MAX { return "Unsupported ${old.parts[dst].kind} input '${w.to.pin}'." }
-        if io_gate(old.parts[dst].kind) && slot < 8 && (old.parts[dst].props.negate & (1u64 << slot)) != 0 {
-            let j = c.parts.len()
-            let a = c.parts[dst]
-            let inv = Part { kind:"not", bits:a.bits, x:a.x-128.0, y:a.y+slot.to_f64()*64.0 }
-            c.parts.push(move inv)
-            c.wires.push(Wire {src,pin,dst:j})
-            c.wires.push(Wire {src:j,dst,slot})
-        } else {
-            c.wires.push(Wire {src,pin,dst,slot})
+        if (old.parts[dst].kind is "reg" | "counter") && w.to.pin == "clr" && c.parts[src].kind == "constant" && c.parts[src].value == 0 { continue }
+        if w.to.pin == "en" && ((old.parts[dst].kind is "reg" | "counter") || old.parts[dst].kind == "mux" && old.parts[dst].props.enable) {
+            if enables.contains(dst) { return "More than one driver for an enable input." }
+            enables.insert(dst,Wire {src,pin,dst})
+            continue
         }
+        if slot == std.u64.MAX { return "Unsupported ${old.parts[dst].kind} input '${w.to.pin}'." }
+        let bend = if w.via.len() == 2 && w.via[0].x == w.via[1].x { w.via[0].x * 16.0 } else { 0.0 }
+        c.wires.push(Wire {src,pin,dst,slot,bend})
     }
+    let list: Vec<Wire> = []
+    for i in enables.keys_view() { list.push(enables.lookup(i) ?? continue) }
+    io_enables(mut c,list)
+    io_bubbles(mut c)
     ""
 }
 
@@ -204,7 +230,7 @@ priv fn io_import_forge(src: str) -> Import {
     let p = Project {sheets: []}
     for i in 0..names.len() {
         let .Some(old) = file.circuits.get_view(names[i]) else { return io_error("Missing circuit.") }
-        let c = Circuit {name:old.name.clone()}
+        let c = Circuit {name:old.name.clone(),chip_color:io_chip_color(old.color),chip_title:io_web_title(old.glyph)}
         for item in old.parts {
             let error = io_old_part(item,i == 0,ids,mut c)
             if !error.is_empty() { return io_error("${old.name} · $error") }

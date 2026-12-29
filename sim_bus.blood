@@ -1,0 +1,104 @@
+namespace loom
+
+// Apply the same permutation to value and uncertainty. For a signed
+// extension, an unknown sign makes just the new upper bits unknown.
+priv fn sim_extend(word: u64, bits: u64, signed: bool) -> u64 {
+    let mask = sim_mask(bits)
+    if signed && word & (1u64 << (bits - 1)) != 0 { word | ~mask } else { word & mask }
+}
+
+priv fn sim_resize(a: Part, x: Signal) -> Signal {
+    if x.fault { return x }
+    if a.kind == "slice" {
+        let offset = std.num.min(a.value, 63u64)
+        let unknown = sim_unknown(x) & sim_mask(sim_bits(a))
+        return sim_partial(x.value >> offset, unknown >> offset, sim_mask(sim_bus_width(a)))
+    }
+    let bits = sim_bus_width(a)
+    let signed = a.kind == "signext"
+    sim_partial(sim_extend(x.value, bits, signed), sim_extend(sim_unknown(x), bits, signed), sim_mask(sim_bits(a)))
+}
+
+priv fn sim_permute(word: u64, bits: u64, amount: u64, op: u64) -> u64 {
+    let x = word & sim_mask(bits)
+    match op {
+        0 => x << amount,
+        1 => x >> amount,
+        2 => {
+            let low = if amount < bits { bits - amount } else { 0 }
+            let fill = if x >> (bits - 1) == 0 { 0 } else { ~sim_mask(low) }
+            (x >> amount) | fill
+        },
+        3 | 4 => {
+            let n = amount % bits
+            if n == 0 { return x }
+            if op == 3 { (x << n) | (x >> (bits - n)) } else { (x >> n) | (x << (bits - n)) }
+        },
+        _ => 0,
+    }
+}
+
+priv fn sim_shift(x: Signal, bits: u64, amount: u64, op: u64) -> Signal {
+    if op > 4 { return sim_word(0) }
+    if x.fault { return x }
+    let value = sim_permute(x.value, bits, amount, op)
+    let unknown = if x.known { 0 } else { sim_permute(sim_unknown(x), bits, amount, op) }
+    sim_partial(value, unknown, sim_mask(bits))
+}
+
+priv fn sim_shifter(mut n: SimNode, kind: str, bits: u64) {
+    let x = n.ins[0]
+    let amount = n.ins[1]
+    let op = if kind == "barrel" { n.ins[2] } else { sim_word(2) }
+    if x.fault || amount.fault || op.fault { sim_fill(mut n, sim_fault()); return }
+    if !amount.known || !op.known { sim_fill(mut n, sim_x()); return }
+    let by = amount.value & 63
+    match kind {
+        "bitselect" => {
+            let unknown = sim_unknown(x) & sim_mask(bits)
+            sim_drive(mut n, 0, sim_partial(x.value >> by, unknown >> by, 1))
+        },
+        "shift" | "rotate" => {
+            let first: u64 = if kind == "rotate" { 3 } else { 0 }
+            sim_drive(mut n, 0, sim_shift(x, bits, by, first))
+            sim_drive(mut n, 1, sim_shift(x, bits, by, first + 1))
+        },
+        _ => sim_drive(mut n, 0, sim_shift(x, bits, by, op.value)),
+    }
+}
+
+// A partially known selector narrows the set of possible data inputs.
+// A lane survives whenever every possible choice agrees on it.
+priv fn sim_agree(a: Signal, b: Signal, mask: u64) -> Signal {
+    if a == b { return a }
+    sim_partial(a.value, sim_unknown(a) | sim_unknown(b) | (a.value ^ b.value), mask)
+}
+
+priv fn sim_mux(ins: Vec<Signal>, mask: u64) -> Signal {
+    let count = ins.len() - 1
+    let sel = ins[count]
+    if sel.fault { return sim_fault() }
+    if sel.known { return if sel.value < count { ins[sel.value] } else { sim_word(0) } }
+    let possible = 1u64 << sim_select(count)
+    let constrained = ~sim_unknown(sel)
+    let result = sim_x()
+    let first = true
+    for i in 0..possible {
+        if (i & constrained) != sel.value { continue }
+        let next = if i < count { ins[i] } else { sim_word(0) }
+        result = if first { next } else { sim_agree(result, next, mask) }
+        first = false
+    }
+    result
+}
+
+priv fn sim_demux(mut n: SimNode, data: Signal, sel: Signal, mask: u64) {
+    for j in 0..n.outs.len() {
+        let v = sim_word(0)
+        if sel.fault { v = sim_fault() }
+        else if (j & ~sim_unknown(sel)) == sel.value {
+            v = if sel.known { data } else { sim_agree(data, v, mask) }
+        }
+        sim_drive(mut n, j, v)
+    }
+}

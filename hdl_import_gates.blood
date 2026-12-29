@@ -1,0 +1,349 @@
+namespace loom
+
+@derive(Copy)
+priv struct HdlNet { part:u64=0, pin:u64=0, bits:u64=1 }
+
+priv struct HdlGraph {
+    c:Circuit
+    error:str=""
+    levels:Vec<u64>=[]
+    nets:Map<str,HdlNet>=Map.new()
+    constants:Map<str,HdlNet>=Map.new()
+    splits:Map<u64,HdlNet>=Map.new()
+    packed:Map<u64,HdlNet>=Map.new()
+    visiting:Set<str>=Set.new()
+    drivers:Map<str,u64>=Map.new()
+    children:Vec<u64>=[]
+}
+
+priv fn HdlGraph.fail_at(mut g:HdlGraph,line:u64,msg:str) -> HdlNet {
+    if g.error=="" { g.error="Line $line · $msg" }
+    HdlNet {}
+}
+
+priv fn HdlGraph.add(mut g:HdlGraph,move part:Part,src:Vec<HdlNet>) -> HdlNet {
+    if g.error!="" { return HdlNet {} }
+    if g.c.parts.len()>=8192 || g.c.wires.len()+src.len()>32768 {
+        return g.fail_at(1,"Split this module into smaller chips.")
+    }
+    let i=g.c.parts.len()
+    let bits=part.bits
+    let level:u64=0
+    for k in 0..src.len() {
+        let signal=src[k]
+        level=std.num.max(level,g.levels[signal.part]+1)
+        g.c.wires.push(Wire { src:signal.part,pin:signal.pin,dst:i,slot:k })
+    }
+    g.levels.push(level)
+    g.c.parts.push(move part)
+    HdlNet { part:i,bits }
+}
+priv fn HdlGraph.gate(mut g:HdlGraph,kind:str,bits:u64,src:Vec<HdlNet>) -> HdlNet {
+    let out=g.add(Part { kind:kind.clone(),bits,x:0.0,y:0.0 },src)
+    if kind is "odd" | "even" | "compare" { out.bits=1 }
+    out
+}
+priv fn HdlGraph.literal(mut g:HdlGraph,bits:u64,value:u64) -> HdlNet {
+    let key="$bits/$value"
+    if g.constants.lookup(key) is .Some(existing) { return existing }
+    let n=g.add(Part { kind:"constant",x:0.0,y:0.0,bits,value:value & io_mask(bits) },[])
+    g.constants.insert(move key,n)
+    n
+}
+priv fn HdlGraph.bit(mut g:HdlGraph,net:HdlNet,index:u64) -> HdlNet {
+    if net.bits==1 { return net }
+    let key=net.part*256+net.pin
+    let bus=g.splits.lookup(key) ?? {
+        let b=g.gate("splitter",net.bits,[net])
+        g.splits.insert(key,b)
+        b
+    }
+    HdlNet { part:bus.part,pin:index }
+}
+priv fn HdlGraph.join(mut g:HdlGraph,signals:Vec<HdlNet>) -> HdlNet {
+    if signals.len()==1 { return signals[0] }
+    g.gate("join",signals.len(),signals)
+}
+priv fn HdlGraph.resize(mut g:HdlGraph,net:HdlNet,offset:u64,bits:u64) -> HdlNet {
+    if g.error!="" { return HdlNet {} }
+    if offset==0 && bits==net.bits { return net }
+    if g.c.parts[net.part].kind=="constant" {
+        let value=g.c.parts[net.part].value
+        return g.literal(bits,(value >> offset) & io_mask(bits))
+    }
+    let vec:Vec<HdlNet>=[]
+    for j in 0..bits {
+        if j+offset<net.bits { vec.push(g.bit(net,j+offset)) }
+        else { vec.push(g.literal(1,0)) }
+    }
+    g.join(vec)
+}
+priv fn HdlGraph.truthy(mut g:HdlGraph,signal:HdlNet) -> HdlNet {
+    if signal.bits==1 { return signal }
+    let zero=g.literal(signal.bits,0)
+    g.gate("compare",signal.bits,[signal,zero])
+}
+
+// Resolve every name lazily, including forward assignments and chip outputs.
+// A visit to an unresolved ancestor means this is a combinational loop.
+priv fn hdl_signal(mut g:HdlGraph,mods:Vec<HdlModule>,sheet:u64,name:str,line:u64,depth:u64) -> HdlNet {
+    if g.error!="" { return HdlNet {} }
+    if g.nets.lookup(name) is .Some(s) { return s }
+    if depth>96 { return g.fail_at(line,"Too many nested expressions.") }
+    if !g.visiting.insert(name.clone()) { return g.fail_at(line,"Combinational loop at '$name'.") }
+    let m=mods[sheet]
+    if m.drivers.lookup(name) is .Some(id) {
+        let bits=m.widths.lookup(name) ?? 1
+        let result=hdl_emit(mut g,mods,sheet,id,bits,depth+1)
+        let out=g.resize(result,0,bits)
+        g.nets.insert(name.clone(),out)
+        return out
+    }
+    let index=g.drivers.lookup(name) ?? return g.fail_at(line,"No driver for '$name'.")
+    let inst=m.instances[index]
+    let child=g.children[index]
+    let def=mods[child]
+    let pins:Vec<HdlNet>=[]
+    for port in def.ports {
+        if !def.inputs.contains(port) { continue }
+        let id=inst.pins.lookup(port) ?? return g.fail_at(inst.line,"Missing input '$port'.")
+        let bits=def.widths.lookup(port) ?? 1
+        let result=hdl_emit(mut g,mods,sheet,id,bits,depth+1)
+        pins.push(g.resize(result,0,bits))
+    }
+    if g.error!="" { return HdlNet {} }
+    let chip=g.add(Part { kind:"chip",label:inst.name.clone(),chip:child,x:0.0,y:0.0 },pins)
+    let pin:u64=0
+    for port in def.ports {
+        if !def.outputs.contains(port) { continue }
+        let id=inst.pins.lookup(port) ?? return g.fail_at(inst.line,"Missing output '$port'.")
+        let bits=def.widths.lookup(port) ?? 1
+        let target=m.nodes[id].name
+        let val=g.resize(HdlNet { part:chip.part,pin,bits },0,m.nodes[id].bits)
+        g.nets.insert(target.clone(),val)
+        pin+=1
+    }
+    g.nets.lookup(name) ?? HdlNet {}
+}
+
+priv fn hdl_emit(mut g:HdlGraph,mods:Vec<HdlModule>,sheet:u64,id:u64,goal:u64,depth:u64) -> HdlNet {
+    if g.error!="" { return HdlNet {} }
+    let m=mods[sheet]
+    let e=m.nodes[id]
+    if depth>=96 { return g.fail_at(e.line,"Reduce expression depth or split the module.") }
+    let op=e.op
+    if op=="net" { return hdl_signal(mut g,mods,sheet,e.name,e.line,depth+1) }
+    if op=="literal" { return g.literal(if goal==0 { e.bits } else { goal },e.value) }
+    if op=="concat" {
+        let pieces:Vec<HdlNet>=[]
+        for i in 0..e.args.len() {
+            let n=hdl_emit(mut g,mods,sheet,e.args[e.args.len()-1-i],0,depth+1)
+            for j in 0..n.bits { pieces.push(g.bit(n,j)) }
+        }
+        return g.join(pieces)
+    }
+    let l=e.args[0]
+    if op=="slice" {
+        let n=hdl_emit(mut g,mods,sheet,l,0,depth+1)
+        return g.resize(n,e.value,e.bits)
+    }
+    if op=="unpack" {
+        let n=g.packed.lookup(l) ?? {
+            let raw=hdl_emit(mut g,mods,sheet,l,e.args[1],depth+1)
+            let signal=g.resize(raw,0,e.args[1])
+            g.packed.insert(l,signal)
+            signal
+        }
+        return g.resize(n,e.value,e.bits)
+    }
+    if op is "u!" | "u^" | "u~^" | "u^~" | "u&" | "u|" | "u~&" | "u~|" {
+        let n=hdl_emit(mut g,mods,sheet,l,0,depth+1)
+        if op=="u^" { return g.gate("odd",n.bits,[n]) }
+        if op=="u~^" || op=="u^~" { return g.gate("even",n.bits,[n]) }
+        let result=if op=="u&" || op=="u~&" {
+            let ones=g.literal(n.bits,io_mask(n.bits))
+            let out=g.gate("compare",n.bits,[n,ones])
+            out.pin=1
+            out
+        } else { g.truthy(n) }
+        if op is "u!" | "u~&" | "u~|" { return g.gate("not",1,[result]) }
+        return result
+    }
+    let width=std.num.max(e.bits,goal)
+    if op is "u+" | "u-" | "u~" {
+        let n=hdl_emit(mut g,mods,sheet,l,width,depth+1)
+        let a=g.resize(n,0,width)
+        if op=="u+" { return a }
+        return g.gate(if op=="u~" { "not" } else { "neg" },width,[a])
+    }
+    let r=e.args[1]
+    if op=="?" {
+        let cond=hdl_emit(mut g,mods,sheet,l,0,depth+1)
+        let select=g.truthy(cond)
+        let yes=hdl_emit(mut g,mods,sheet,r,width,depth+1)
+        let no=hdl_emit(mut g,mods,sheet,e.args[2],width,depth+1)
+        let a=g.resize(no,0,width)
+        let b=g.resize(yes,0,width)
+        return g.gate("mux",width,[a,b,select])
+    }
+    if op=="&&" || op=="||" {
+        let lhs=hdl_emit(mut g,mods,sheet,l,0,depth+1)
+        let rhs=hdl_emit(mut g,mods,sheet,r,0,depth+1)
+        let a=g.truthy(lhs)
+        let b=g.truthy(rhs)
+        return g.gate(if op=="&&" { "and" } else { "or" },1,[a,b])
+    }
+    let compare=hdl_precedence(op)==7 || hdl_precedence(op)==8
+    let bits=if compare { std.num.max(m.nodes[l].bits,m.nodes[r].bits) } else { width }
+    let lhs=hdl_emit(mut g,mods,sheet,l,bits,depth+1)
+    let a=g.resize(lhs,0,bits)
+    if op=="<<" || op==">>" {
+        let rhs=hdl_emit(mut g,mods,sheet,r,0,depth+1)
+        if g.error!="" { return HdlNet {} }
+        if g.c.parts[rhs.part].kind=="constant" && g.c.parts[rhs.part].value>=bits { return g.literal(bits,0) }
+        let b=g.resize(rhs,0,sim_select(bits))
+        let shift=g.gate("shift",bits,[a,b])
+        if op==">>" { shift.pin=1 }
+        if rhs.bits<=sim_select(bits) || g.c.parts[rhs.part].kind=="constant" { return shift }
+        let limit=g.literal(rhs.bits,bits)
+        let check=g.gate("compare",rhs.bits,[rhs,limit])
+        check.pin=2
+        let zero=g.literal(bits,0)
+        return g.gate("mux",bits,[zero,shift,check])
+    }
+    let rhs=hdl_emit(mut g,mods,sheet,r,bits,depth+1)
+    let b=g.resize(rhs,0,bits)
+    if compare {
+        let n=g.gate("compare",bits,[a,b])
+        n.pin=match op { ">" | "<=" => 0, "<" | ">=" => 2, _ => 1 }
+        if op is "!=" | "<=" | ">=" { return g.gate("not",1,[n]) }
+        return n
+    }
+    let kind=match op {
+        "+" => "add", "-" => "sub", "*" => "mult", "/" | "%" => "div",
+        "&" => "and", "|" => "or", "^" => "xor", _ => "xnor",
+    }
+    let n=g.gate(kind,bits,[a,b])
+    if op=="%" { n.pin=1 }
+    n
+}
+
+priv fn hdl_sheet(mods:Vec<HdlModule>,sheet:u64,library:Map<str,u64>) -> HdlGraph {
+    let m=mods[sheet]
+    let g=HdlGraph { c:Circuit { name:m.name.clone() } }
+    let seen=Set.new<str>()
+    for i in 0..m.instances.len() {
+        let inst=m.instances[i]
+        if !seen.insert(inst.name.clone()) || m.widths.contains(inst.name) {
+            g.error="Line ${inst.line} · Duplicate instance '${inst.name}'."
+            return g
+        }
+        let chip=library.lookup(inst.kind) ?? { g.error="Line ${inst.line} · Unknown module '${inst.kind}'."; return g }
+        g.children.push(chip)
+        let def=mods[chip]
+        for port in def.ports {
+            let id=inst.pins.lookup(port) ?? { g.error="Line ${inst.line} · Missing pin '$port' on ${inst.name}."; return g }
+            if !def.outputs.contains(port) { continue }
+            let name=m.nodes[id].name
+            if m.nodes[id].op!="net" || m.inputs.contains(name) {
+                g.error="Line ${inst.line} · Connect output '$port' to a wire or output name."
+                return g
+            }
+            if m.drivers.contains(name) || g.drivers.contains(name) {
+                g.error="Line ${inst.line} · Multiple drivers for '$name'."
+                return g
+            }
+            g.drivers.insert(name.clone(),i)
+        }
+        if inst.pins.len()!=def.ports.len() { g.error="Line ${inst.line} · Unknown pin on ${inst.name}."; return g }
+    }
+    for port in m.ports {
+        if m.inputs.contains(port) {
+            let bits=m.widths.lookup(port) ?? 1
+            let n=g.add(Part { kind:"input",bits,label:port.clone(),x:0.0,y:0.0 },[])
+            g.nets.insert(port.clone(),n)
+        }
+    }
+    for port in m.ports {
+        if !m.outputs.contains(port) { continue }
+        let n=hdl_signal(mut g,mods,sheet,port,1,0)
+        if g.error!="" { return g }
+        let _=g.add(Part { kind:"output",bits:n.bits,label:port.clone(),x:0.0,y:0.0 },[n])
+    }
+    // Also validate unused assignments and disconnected chip outputs.
+    for name in m.widths.keys_view() {
+        if m.drivers.contains(name) || g.drivers.contains(name) { let _=hdl_signal(mut g,mods,sheet,name,1,0) }
+    }
+    move g
+}
+
+priv fn hdl_layout(mut p:Project,i:u64,levels:Vec<u64>) {
+    let max:u64=0
+    for n in levels { max=std.num.max(max,n) }
+    let sizes=Vec.filled<f64>(max+1,0.0)
+    let heights:Vec<f64>=[]
+    for j in 0..levels.len() {
+        let n=p.sheets[i].parts[j]
+        let col=if n.kind=="output" { max } else { levels[j] }
+        let h=body_height(p,n)+96.0
+        heights.push(h)
+        sizes[col]+=h
+    }
+    let y=Vec.filled<f64>(max+1,0.0)
+    for j in 0..levels.len() {
+        let n=p.sheets[i].parts[j]
+        let col=if n.kind=="output" { max } else { levels[j] }
+        p.sheets[i].parts[j].x=col.to_f64()*288.0
+        p.sheets[i].parts[j].y=((y[col]+(heights[j]-sizes[col])*0.5)/16.0).round()*16.0
+        y[col]+=heights[j]
+    }
+    for wire in mut p.sheets[i].wires {
+        let x=levels[wire.src].to_f64()*288.0
+        wire.bend=x+96.0+16.0*((wire.src+wire.pin)%7).to_f64()
+    }
+}
+
+/// Import combinational Verilog as an editable, validated circuit hierarchy.
+/// Sheet zero is the first module not instantiated by another module.
+pub fn import_verilog(source:str) -> Import {
+    if source.len()>262144 { return io_error("Verilog source exceeds 256 KiB.") }
+    let p=hdl_scan(source)
+    let mods:Vec<HdlModule>=[]
+    let library=Map.new<str,u64>()
+    let used=Set.new<str>()
+    while p.error=="" && p.peek()!="" {
+        if p.take("\u{60}") {
+            p.expect("default_nettype")
+            if !p.take("none") && !p.take("wire") { p.reject("Expected none or wire.") }
+            continue
+        }
+        if mods.len()>=64 { p.reject("Use at most 64 modules."); break }
+        let m=hdl_module(mut p)
+        if library.contains(m.name) { p.reject("Duplicate module '${m.name}'.") }
+        for inst in m.instances { let _=used.insert(inst.kind.clone()) }
+        library.insert(m.name.clone(),mods.len())
+        mods.push(move m)
+    }
+    if p.error!="" { return io_error(p.error) }
+    if mods.is_empty() { return io_error("Line 1 · Enter a module declaration.") }
+    for j in 0..mods.len() {
+        if !used.contains(mods[j].name) {
+            mods.swap(0,j)
+            library.insert(mods[0].name.clone(),0)
+            library.insert(mods[j].name.clone(),j)
+            break
+        }
+    }
+    let out=Project { sheets:[] }
+    let cols:Vec<Vec<u64>>=[]
+    for i in 0..mods.len() {
+        let g=hdl_sheet(mods,i,library)
+        if g.error!="" { return io_error(g.error) }
+        out.sheets.push(move g.c)
+        cols.push(move g.levels)
+    }
+    let err=io_validate(out)
+    if err!="" { return io_error(err) }
+    for i in 0..mods.len() { hdl_layout(mut out,i,cols[i]) }
+    Import { project:move out }
+}

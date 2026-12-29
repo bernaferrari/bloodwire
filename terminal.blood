@@ -1,0 +1,191 @@
+namespace loom
+
+// Session peripherals attach to ordinary ports. The same circuit therefore
+// works with test vectors, Verilog and physical switches.
+priv struct Terminal {
+    targets:Vec<u64> = [NONE,NONE,NONE,NONE]
+    lines:Vec<str> = [""]
+    queue:str = ""
+    next:u64 = 0
+    sent:u64 = 0
+    received:u64 = 0
+    focus:bool = false
+    ready:bool = false
+}
+
+priv fn terminal_accept(part:Part,which:u64) -> bool {
+    if which==2 { return part.kind=="clock" }
+    if which==3 { return lab_sink(part.kind) && part.bits==1 }
+    if part.bits!=7 && part.bits!=8 { return false }
+    if which==0 { part.kind=="input" } else { lab_sink(part.kind) }
+}
+
+priv fn terminal_next(c:Circuit,which:u64,current:u64) -> u64 {
+    let first=if current==NONE { 0u64 } else { current+1 }
+    for i in first..c.parts.len() { if terminal_accept(c.parts[i],which) { return i } }
+    NONE
+}
+
+priv fn terminal_open(mut a:Studio) {
+    a.halt()
+    a.dialog("Terminal","")
+    if !a.console.ready {
+        for j in 0..3u64 { a.console.targets[j]=terminal_next(a.p.sheets[a.sheet],j,NONE) }
+        a.console.ready=true
+    }
+}
+
+priv fn terminal_line(mut t:Terminal) {
+    if t.lines.len()>=8 { let _=t.lines.remove(0) ?? "" }
+    t.lines.push("")
+}
+
+priv fn terminal_print(mut t:Terminal,s:Signal) {
+    t.received+=1
+    let i=t.lines.len()-1
+    if s.known {
+        if s.value==0 || s.value==13 { return }
+        if s.value==10 { terminal_line(mut t); return }
+        if s.value==12 { t.lines=[""]; return }
+        if s.value==8 {
+            let line=t.lines[i]
+            if line!="" { t.lines[i]=line[0..line.len()-1].clone() }
+            return
+        }
+    }
+    let token=""
+    if !s.known { token="[${formatted(s,16)}]" }
+    else if s.value<32 || s.value>126 { token="<${std.text.fmt_hex_u64_upper(s.value,2)}>" }
+    else {
+        let b=std.bytes.Bytes.new()
+        b.push_byte(s.value.to_u8())
+        token=b.to_str() ?? "?"
+    }
+    if t.lines[i].len()+token.len()>69 { terminal_line(mut t) }
+    let j=t.lines.len()-1
+    t.lines[j].push(token)
+}
+
+// Drive before the sampling edge and print the settled value after it.
+priv fn terminal_tick(mut a:Studio) {
+    let clock=a.console.targets[2]
+    let capture=clock==NONE || (clock_level(a.p.sheets[a.sheet].parts[clock],a.sim.ticks)==0 &&
+        clock_level(a.p.sheets[a.sheet].parts[clock],a.sim.ticks+1)==1)
+    let input=a.console.targets[0]
+    let dest=a.console.targets[1]
+    let enable=a.console.targets[3]
+    let sending=capture && input!=NONE && a.console.next<a.console.queue.len()
+    if sending {
+        let b=a.console.queue.byte(a.console.next)
+        a.p.sheets[a.sheet].parts[input].value=b.to_u64()
+        settle(a.p,a.sheet,mut a.sim)
+        a.console.sent+=1
+        a.console.next+=1
+    }
+    tick(a.p,a.sheet,mut a.sim)
+    a.record()
+    if !capture { return }
+    if dest!=NONE {
+        let gate=if enable==NONE { Signal { value:1 } } else { incoming(a.sim,enable,0) }
+        if gate.known && gate.value==1 { terminal_print(mut a.console,incoming(a.sim,dest,0)) }
+    }
+    if sending && a.console.next==a.console.queue.len() {
+        a.console.queue=""
+        a.console.next=0
+        a.halt()
+    }
+}
+
+priv fn terminal_sample(mut a:Studio) {
+    if a.p.sheets.len()>=256 { a.problem="This project already has 256 circuits."; return }
+    let name="Uppercase"
+    let i:u64=1
+    while (for c in a.p.sheets { if c.name==name { break true } } else { false }) {
+        i+=1
+        name="Uppercase $i"
+    }
+    let rom=lab_part("rom","Uppercase",256.0,0.0,8,0)
+    rom.ports=8
+    for j in 0..256u64 { rom.data.push(if j>=97 && j<=122 { j-32 } else { j }) }
+    let c=Circuit { name:move name,parts:[lab_part("input","Keyboard",0.0,0.0,8,97),move rom,lab_part("output","Display",512.0,0.0,8,0)],
+        wires:[lab_wire(0,1,0),lab_wire(1,2,0)] }
+    a.checkpoint()
+    a.p.sheets.push(move c)
+    let index=a.p.sheets.len()-1
+    a.show_sheet(index)
+    terminal_open(mut a)
+    a.draft="Hello, Bitloom!"
+    a.console.focus=true
+}
+
+priv fn terminal_action(mut a:Studio,j:u64) {
+    if a.modal!="Terminal" { return }
+    if j<4 {
+        a.halt()
+        let id=a.console.targets[j]
+        a.console.targets[j]=terminal_next(a.p.sheets[a.sheet],j,id)
+        if j==0 { a.console.queue=""; a.console.next=0 }
+        a.problem=""
+    } else if j==4 {
+        if a.console.targets[0]==NONE { a.problem="Choose a 7- or 8-bit Input for the keyboard."; return }
+        let current=a.console.queue.len()-a.console.next
+        if a.draft.len()+current>=4096 { a.problem="The keyboard queue holds 4,096 bytes."; return }
+        for i in 0..a.draft.len() {
+            if a.draft.byte(i)>127 { a.problem="Use ASCII text with this keyboard."; return }
+        }
+        let q=a.console.queue[a.console.next..a.console.queue.len()].clone()
+        q.push(a.draft)
+        q.push("\n")
+        a.console.queue=move q
+        a.console.next=0
+        a.draft=""
+        a.problem=""
+        a.console.focus=true
+        a.playing=true
+    } else if j==5 { a.playing=!a.playing }
+    else if j==6 { a.halt(); terminal_tick(mut a) }
+    else if j==7 { terminal_sample(mut a) }
+    else if j==8 { a.console.lines=[""]; a.console.received=0; a.console.sent=0 }
+    else if j==9 { a.halt(); a.console.next=0; a.console.queue="" }
+}
+
+priv fn terminal_view(a:Studio,mut v:ui.View<Msg>) {
+    let t=a.console
+    for row in 0..2u64 {
+        v.row("attach$row",ui.Box { h:fixed(34.0),gap:10.0,align:.Center }) { mut v =>
+            for j in row*2..row*2+2 {
+                let i=t.targets[j]
+                let n=if i==NONE { ["Off","Off","Every tick","Always"][j].clone() } else { lab_caption(a.p.sheets[a.sheet].parts[i],i) }
+                v.row("port$j",ui.Box { w:.Fill,h:.Fill,align:.Center,gap:6.0,pad:ui.Insets.xy(9.0,0.0),style:hot(mut v,false) }) { mut v =>
+                    text(mut v,"what",["Keyboard","Display","Rising edge","Write enable"][j],SOFT)
+                    spring(mut v)
+                    text(mut v,"port",short(mut v,n,148.0,13.0),if i==NONE { MUTED } else { ACCENT })
+                    symbol(mut v,"arrow.triangle.2.circlepath",12.0,MUTED)
+                }
+                v.on_click(.Pick("Terminal",j))
+            }
+        }
+    }
+    v.col("screen",ui.Box { h:.Fill,gap:4.0,pad:ui.Insets.all(13.0),style:card(mut v,0x0b1217,9.0,HAIR) }) { mut v =>
+        for j in 0..t.lines.len() {
+            let cursor=if j+1==t.lines.len() { "_" } else { "" }
+            word(mut v,"line$j","${t.lines[j]}$cursor",13.0,HIGH,ui.FACE_MONO)
+        }
+        spring(mut v)
+        sub(mut v,"io","${t.sent} sent     ${t.received} received     ${t.queue.len()-t.next} queued     ·     Tick ${a.sim.ticks}")
+    }
+    v.row("type",ui.Box { h:fixed(34.0),gap:9.0,align:.Center }) { mut v =>
+        field(mut v,"data","Type ASCII text and press Return",a.draft,false)
+        action(mut v,"send","Send line",true,.Pick("Terminal",4))
+    }
+    word(mut v,"tips",if a.problem!="" { a.problem } else { "Click a port to cycle through connections. Use 7- or 8-bit inputs and outputs." },12.5,if a.problem!="" { BAD } else { MUTED },ui.FACE_MEDIUM)
+    v.row("controls",ui.Box { h:fixed(32.0),align:.Center,gap:8.0 }) { mut v =>
+        action(mut v,"play",if a.playing { "Pause" } else { "Run" },false,.Pick("Terminal",5))
+        action(mut v,"step","Step",false,.Pick("Terminal",6))
+        action(mut v,"hz","${a.hz} Hz",false,.Act("Speed"))
+        action(mut v,"clear","Clear",false,.Pick("Terminal",8))
+        if t.queue!="" { action(mut v,"stop","Discard queue",false,.Pick("Terminal",9)) }
+        spring(mut v)
+        action(mut v,"demo","Add uppercase circuit",false,.Pick("Terminal",7))
+    }
+}

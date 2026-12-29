@@ -1,0 +1,82 @@
+namespace loom
+
+priv const VHDL_HALF:str="-- Half adder\nLIBRARY ieee; use ieee.std_logic_1164.all;\nentity HalfAdd is port(A, B: in std_logic; Sum, Carry: out std_logic); end entity halfadd;\narchitecture combinational of HALFADD is\nsignal either : std_logic;\nbegin\n  sum <= either;\n  EITHER <= a xor b;\n  carry <= a and B; -- retain pin spelling\nend architecture Combinational;"
+
+test "VHDL preserves entity and pin names, case-insensitive references and forward signal assignments" {
+    assert looks_like_vhdl(VHDL_HALF)
+    assert !looks_like_vhdl(HDL_SAMPLE)
+    let r=import_vhdl(VHDL_HALF)
+    assert r.error==""
+    assert r.project.sheets[0].name=="HalfAdd"
+    let t=truth(r.project,0)
+    assert table_csv(t)=="A,B,Sum,Carry\r\n0,0,0,0\r\n0,1,1,0\r\n1,0,1,0\r\n1,1,0,1\r\n"
+    assert hdl_issues(r.project).is_empty()
+    assert io_validate(r.project)==""
+}
+
+test "VHDL descending and ascending vector slices preserve position through concatenation" {
+    let r=import_vhdl("entity reverse4 is port(d: in std_logic_vector(4 to 7); q: out std_logic_vector(7 downto 4); lo:out std_logic); end; architecture rtl of reverse4 is signal n:std_logic_vector(9 downto 6); begin n<=d; q<=d(6 to 7) & n(9 downto 8); lo<=d(7); end rtl;")
+    assert r.error==""
+    let t=truth(r.project,0)
+    assert t.rows.len()==16
+    for i in 0..16u64 {
+        assert t.rows[i][1].value==((i%4)*4 + i/4)
+        assert t.rows[i][2].value==i%2
+    }
+}
+
+test "VHDL conditional assignment builds nested multiplexers and accepts vector literals" {
+    let r=import_vhdl("entity route is port(data:in std_logic_vector(3 downto 0); mode:in std_logic_vector(1 downto 0); q:out std_logic_vector(3 downto 0)); end route; architecture rtl of route is begin q <= data when mode = \"00\" else not data when mode = \"01\" else X\"A\" when mode(0)='0' else (others => '1'); end;")
+    assert r.error==""
+    let t=truth(r.project,0)
+    assert t.rows.len()==64
+    for row in t.rows {
+        let x=row[0].value
+        let y=match row[1].value { 0=>x,1=>15-x,2=>10,_=>15 }
+        assert row[2].known && row[2].value==y
+    }
+}
+
+test "VHDL scalar logic, equality, inequality and boolean expressions" {
+    let r=import_vhdl("entity testgate is port(a,b: in std_logic; p,q,r,s:out std_logic); end; architecture rtl of testgate is begin p<=a nand b; q<=a nor b; r<=a xnor b; s<='1' when a /= '0' and b = '0' else '0'; end;")
+    assert r.error==""
+    let t=truth(r.project,0)
+    assert kmap_ones(t,2)==7
+    assert kmap_ones(t,3)==1
+    assert kmap_ones(t,4)==9
+    assert kmap_ones(t,5)==4
+}
+
+test "VHDL rejects width and type mismatches, bad ranges and unsupported constructs atomically" {
+    let pre="entity demo is port(a:in std_logic; b:in std_logic_vector(1 downto 0); y:out std_logic); end demo;\narchitecture rtl of demo is begin\n"
+    let errors=["y <= b;", "y <= b(1 downto 1);", "y <= b(2);", "y <= b(0 to 1);", "y <= a(0);", "y <= 'X';", "y <= \"1\";", "y <= a and b;", "y <= a or a and a;", "y <= a = '1';", "y <= '0' when b else a;", "y <= missing;", "y <= a; y <= '0';", "a <= '1'; y <= a;", "y <= not y;", "y <= a when a='1';", "process(a) begin y <= a; end process;"]
+    for s in errors {
+        let r=import_vhdl("$pre$s\nend rtl;")
+        assert r.error.starts_with("Line ")
+        assert r.project.sheets.is_empty()
+    }
+    for source in ["", "entity", "entity broken is", "entity a is port(x: in unsigned(3 downto 0)); end;", "entity test is port(y:out std_logic_vector(64 downto 0)); end;", "$pre y <= '0'; end different;"] {
+        assert import_vhdl(source).error!=""
+    }
+}
+
+test "VHDL source works in the editor, CLI and file dispatch" {
+    let a=fresh(example(0))
+    a.act("HDL editor")
+    a.choose("HDL",11)
+    assert looks_like_vhdl(hdl_text(a.hdl))
+    a.choose("HDL",6)
+    assert a.sheet==1
+    assert kmap_ones(a.table,3)==232
+    a.restore(false)
+    assert a.sheet==0 && a.p.sheets.len()==1
+    provide { std.sys.MemFs,std.sys.Stdio.Capture } {
+        std.sys.write_text("half.VHD",VHDL_HALF)?
+        assert cli_run(["--truth","half.VHD"])==.Some(0)
+        let csv=std.sys.Stdio.Capture.stdout_text()?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(VHDL_HALF)
+        assert cli_run(["--truth","-"])==.Some(0)
+        assert std.sys.Stdio.Capture.stdout_text()?==csv
+    }
+}

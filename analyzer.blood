@@ -13,7 +13,7 @@ priv fn property(mut v: ui.View<Msg>,id: str,label: str,value: str,ink: u32,move
     v.describe_click_label("$label  $value")
 }
 priv fn shows_ports(k: str) -> bool {
-    match k { "and" | "or" | "xor" | "nand" | "nor" | "xnor" | "decoder" | "encoder" | "priority" | "ram" | "rom" => true, _ => false }
+    match k { "and" | "or" | "xor" | "nand" | "nor" | "xnor" | "decoder" | "encoder" | "priority" | "ram" | "rom" | "mux" | "demux" | "signext" | "zeroext" | "slice" => true, _ => false }
 }
 priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
     let n=a.p.sheets[a.sheet].parts[id]
@@ -21,18 +21,26 @@ priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
     let memory=k=="ram" || k=="rom"
     heading(mut v,"title",kind_title(k))
     property(mut v,"label","Label",if n.label=="" { "Add label" } else { n.label },ACCENT,.Act("Label"))
+    watch_inspector(a,mut v,id)
     if k=="chip" {
         let chip=a.p.sheets[n.chip]
+        action(mut v,"inspect","Inspect live instance",true,.Pick("Inspect",id))
         property(mut v,"open","Edit circuit",chip.name,LILAC,.Pick("Sheet",n.chip))
         property(mut v,"style","Appearance",chip_color_name(chip.chip_color),chip_ink(chip.chip_color),.Act("Chip appearance"))
     }
     if k!="chip" && k!="clock" && k!="text" {
-        property(mut v,"bits","Data bits","${n.bits}",ACCENT,.Act("Data bits"))
+        property(mut v,"bits",if k=="slice" { "Input bits" } else if k is "signext" | "zeroext" { "Output bits" } else { "Data bits" },"${n.bits}",ACCENT,.Act("Data bits"))
     }
-    if shows_ports(k) { property(mut v,"ports",if memory { "Address bits" } else { "Ports" },"${n.ports}",ACCENT,.Act("Ports")) }
+    if k=="clock" {
+        property(mut v,"periodL","Low ticks","${n.clock_low}",ACCENT,.Act("Low ticks"))
+        property(mut v,"periodH","High ticks","${n.clock_high}",ACCENT,.Act("High ticks"))
+        property(mut v,"phase","Phase","${n.clock_phase}",ACCENT,.Act("Clock phase"))
+    }
+    if shows_ports(k) { property(mut v,"ports",if memory { "Address bits" } else if k=="slice" { "Output bits" } else if k is "signext" | "zeroext" { "Input bits" } else if k is "mux" | "demux" { "Channels" } else { "Ports" },"${n.ports}",ACCENT,.Act("Ports")) }
+    if k=="slice" { property(mut v,"offset","First bit","${n.value}",ACCENT,.Act("Value")) }
     if memory {
         property(mut v,"memory","Memory","${1u64<<n.ports} × ${n.bits} bits",ACCENT,.Act("Memory viewer"))
-    } else if inputs(a.p,n)==0 || k=="counter" || k=="register" || k.ends_with("ff") || k=="shiftreg" {
+    } else if inputs(a.p,n)==0 || k=="counter" || k=="register" || k=="dlatch" || k.ends_with("ff") || k=="shiftreg" {
         if k!="text" && k!="ground" && k!="power" { property(mut v,"initial","Value","${n.value}",ACCENT,.Act("Value")) }
     }
     property(mut v,"turn","Rotation","${n.turn*90}°",ACCENT,.Act("Rotate"))
@@ -73,6 +81,7 @@ priv fn properties(a: Studio,mut v: ui.View<Msg>) {
     } else if a.selected.len()==1 { inspector_part(a,mut v,a.selected[0]) }
     else {
         heading(mut v,"title","${a.selected.len()} components")
+        arrange_buttons(a,mut v)
         action(mut v,"make","Create chip",true,.Act("Create chip"))
     }
     rule(mut v,"data",false)
@@ -94,11 +103,12 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
         return
     }
     let here=a.current_row()
-    let limit=std.num.min(6u64,t.headers.len())
+    let start_col=a.column*6
+    let limit=std.num.min(6u64,t.headers.len()-start_col)
     let cell=(LAB-43.0)/limit.to_f32()
     v.col("truth",ui.Box { style:card(mut v,CANVAS,9.0,HAIR),pad:ui.Insets.all(4.0),gap:1.0 }) { mut v =>
         v.row("header",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
-            for j in 0..limit {
+            for j in start_col..start_col+limit {
                 v.row("h$j",ui.Box { w:fixed(cell),h:.Fill,align:.Center,justify:.Center }) { mut v =>
                     word(mut v,"name",short(mut v,t.headers[j],cell-3.0,12.0),12.0,if j<t.nin { MUTED } else { CYAN },ui.FACE_SEMIBOLD)
                 }
@@ -109,7 +119,7 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
         for i in start..std.num.min(start+8,t.rows.len()) {
             let st=v.style(ui.Style { radius:5.0,bg:.Some(if i==here { tint(HIGH,0.115) } else { ui.Color.clear() }),hover_bg:.Some(color(RAISED)),border_w:if i==here { 1.0 } else { 0.0 },border:.Some(tint(HIGH,0.34)) })
             v.row("row$i",ui.Box { h:fixed(35.0),align:.Center,style:st }) { mut v =>
-                for j in 0..limit {
+                for j in start_col..start_col+limit {
                     let val=t.rows[i][j]
                     v.row("c$j",ui.Box { w:fixed(cell),h:.Fill,align:.Center,justify:.Center }) { mut v =>
                         word(mut v,"digit",short(mut v,formatted(val,a.radix),cell-3.0,13.0),14.0,if val.known && val.value==0 { MUTED } else { ink_for(val) },ui.FACE_MONO)
@@ -120,13 +130,24 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
             v.describe_click_label("Set inputs to row ${i+1}")
         }
     }
-    if t.headers.len()>limit { sub(mut v,"more","First 6 signals shown. CSV includes all.") }
+    if t.headers.len()>6 {
+        v.row("cols",ui.Box { h:fixed(32.0),align:.Center,gap:5.0 }) { mut v =>
+            icon(mut v,"prev","chevron.left","Previous signals",false,.Act("Previous signals"))
+            sub(mut v,"range","Signals ${start_col+1}–${start_col+limit} of ${t.headers.len()}")
+            spring(mut v)
+            icon(mut v,"next","chevron.right","Next signals",false,.Act("Next signals"))
+        }
+    }
     v.row("actions",ui.Box { h:fixed(38.0),gap:5.0,align:.Center }) { mut v =>
         action(mut v,"play",if a.cycling { "Pause rows" } else { "Play all rows" },false,.Act("Cycle"))
         spring(mut v)
         if t.rows.len()>8 {
             icon(mut v,"prev","chevron.left","Previous page",false,.Act("Prev"))
-            sub(mut v,"number","${a.page+1}/${(t.rows.len()+7)/8}")
+            v.row("jump",ui.Box { w:.Hug,h:fixed(30.0),align:.Center,style:hot(mut v,false) }) { mut v =>
+                word(mut v,"number","${a.page+1}/${(t.rows.len()+7)/8}",12.0,ACCENT,ui.FACE_MEDIUM)
+            }
+            v.on_click(.Act("Go to truth row"))
+            v.describe_click_label("Go to truth row")
             icon(mut v,"next","chevron.right","Next page",false,.Act("Next"))
         } else { sub(mut v,"count","${t.rows.len()} cases") }
     }

@@ -1,40 +1,63 @@
 namespace loom
 
 priv fn file_menu(a: Studio,mut v: ui.View<Msg>) {
-    item(mut v,"new",MenuEntry { glyph:"doc.badge.plus", label:"New project", hint:"⌘N" },.Act("New project"))
-    item(mut v,"open",MenuEntry { glyph:"folder", label:"Open project or import", hint:"⌘O" },.Act("Open"))
-    item(mut v,"save",MenuEntry { glyph:"square.and.arrow.down", label:"Save", hint:"⌘S" },.Act("Save"))
-    item(mut v,"as",MenuEntry { glyph:"doc.on.doc", label:"Save as…", hint:"⇧⌘S" },.Act("Save as"))
-    item(mut v,"recover",MenuEntry { glyph:"clock.arrow.circlepath", label:"Recover last workspace" },.Act("Restore"))
-    rule(mut v,"mid",false)
-    item(mut v,"formula",MenuEntry { glyph:"function", label:"Build from formula" },.Act("Formula"))
-    item(mut v,"builder",MenuEntry { glyph:"tablecells", label:"Build from truth table" },.Act("Build from table"))
-    item(mut v,"sheets",MenuEntry { glyph:"square.stack", label:"Circuits", hint:"${a.p.sheets.len()}" },.Act("Circuits"))
-    item(mut v,"grid",MenuEntry { glyph:"grid", label:"Snap grid", hint:if a.grid { "Hide dots" } else { "Show dots" } },.Act("Grid"))
-    rule(mut v,"export",false)
-    item(mut v,"svg",MenuEntry { glyph:"photo", label:"Export schematic", hint:".svg" },.Act("SVG"))
-    item(mut v,"circ",MenuEntry { glyph:"arrow.up.document", label:"Export circuit XML", hint:".circ" },.Act("Circuit XML"))
-    item(mut v,"hdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export Verilog", hint:".v" },.Act("Verilog"))
+    v.row("fileGrid",ui.Box { h:fixed(443.0),gap:14.0 }) { mut v =>
+        v.col("files",ui.Box { w:.Fill,gap:3.0 }) { mut v =>
+            sub(mut v,"FILES","FILES")
+            item(mut v,"new",MenuEntry { glyph:"doc.badge.plus", label:"New project", hint:"⌘N" },.Act("New project"))
+            item(mut v,"open",MenuEntry { glyph:"folder", label:"Open project or import", hint:"⌘O" },.Act("Open"))
+            item(mut v,"save",MenuEntry { glyph:"square.and.arrow.down", label:"Save", hint:"⌘S" },.Act("Save"))
+            item(mut v,"as",MenuEntry { glyph:"doc.on.doc", label:"Save as…", hint:"⇧⌘S" },.Act("Save as"))
+            item(mut v,"recover",MenuEntry { glyph:"clock.arrow.circlepath", label:"Recover last workspace" },.Act("Restore"))
+            rule(mut v,"line",false)
+            sub(mut v,"CIRCUITS","CIRCUITS")
+            item(mut v,"sheets",MenuEntry { glyph:"square.stack", label:"Circuits", hint:"${a.p.sheets.len()}" },.Act("Circuits"))
+            item(mut v,"importChip",MenuEntry { glyph:"square.and.arrow.down.on.square", label:"Import chip" },.Act("Import chip"))
+            item(mut v,"tidy",MenuEntry { glyph:"wand.and.stars",label:"Arrange circuit",hint:"T" },.Act("Tidy"))
+            item(mut v,"terminal",MenuEntry { glyph:"terminal", label:"Keyboard and terminal" },.Act("Terminal"))
+            item(mut v,"grid",MenuEntry { glyph:"grid", label:"Snap grid", hint:if a.grid { "Hide dots" } else { "Show dots" } },.Act("Grid"))
+        }
+        rule(mut v,"columns",true)
+        v.col("tools",ui.Box { w:.Fill,gap:3.0 }) { mut v =>
+            sub(mut v,"BUILD AND TEST","BUILD AND TEST")
+            item(mut v,"formula",MenuEntry { glyph:"function", label:"Build from formula" },.Act("Formula"))
+            item(mut v,"builder",MenuEntry { glyph:"tablecells", label:"Build from truth table" },.Act("Build from table"))
+            item(mut v,"verilog",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"HDL editor", hint:"Verilog · VHDL" },.Act("HDL editor"))
+            item(mut v,"timing",MenuEntry { glyph:"waveform.path.ecg", label:"Gate timing" },.Act("Gate timing"))
+            item(mut v,"vectors",MenuEntry { glyph:"checkmark.circle", label:"Run test vectors", hint:".csv" },.Act("Vectors"))
+            rule(mut v,"divider",false)
+            sub(mut v,"EXPORT","EXPORT")
+            item(mut v,"svg",MenuEntry { glyph:"photo", label:"Export schematic", hint:".svg" },.Act("SVG"))
+            item(mut v,"circ",MenuEntry { glyph:"arrow.up.document", label:"Export circuit XML", hint:".circ" },.Act("Circuit XML"))
+            item(mut v,"hdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export Verilog", hint:".v" },.Act("Verilog"))
+            item(mut v,"vhdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export VHDL", hint:".vhd" },.Act("VHDL"))
+            item(mut v,"fpga",MenuEntry { glyph:"cpu", label:"FPGA export", hint:".zip" },.Act("FPGA export"))
+        }
+    }
 }
 priv fn explain(k: str) -> str {
     match k {
         "Formula" => "Use !, &, ^, | and parentheses. Creates a new circuit."
         "Create chip" => "Keep the inputs and outputs. Package the gates between them."
         "Data bits" => "Choose 1–64. Narrowing drops high bits and unused pins."
+        "High ticks" | "Low ticks" => "Duration of this clock level in ticks, from 1 to 65535."
+        "Pause at value" => "Pause when this signal reaches a number. Use decimal, 0x or 0b."
+        "Clock phase" => "Advance the clock by 0 to 65535 ticks at startup."
         "Value" => "Decimal, hexadecimal (0xFF) or binary (0b1010)."
         "Edit word" => "Set the startup word. Applying resets the simulation."
+        "Go to truth row" => "Drive the inputs by row number, starting at 0. Use decimal, 0x or 0b."
         "Go to address" => "Use decimal, hexadecimal (0x) or binary (0b)."
         "Memory" => "Words in address order, separated by spaces. Hex uses 0x."
-        "Ports" => "Use 2–8 ports or 1–16 address bits for RAM and ROM."
+        "Ports" => "Use 2–32 ports, 1–64 bus bits or 1–16 address bits."
         "New circuit" => "Inputs and outputs become the pins of this reusable circuit."
         "Label" => "Name this component. Tunnels with the same label connect."
         _ => "Enter a unique name for the circuit."
     }
 }
 priv fn help_rows(mut v: ui.View<Msg>) {
-    let left=["Select more","Select area","Pan canvas","Connect pins","Place repeatedly","Select input without toggling","Edit chip definition","Rename a circuit","Step / run","Search components","Rotate / fit circuit","Make a chip","Undo / redo","Cancel"]
-    let right=["Shift-click","Drag on grid","⌥ drag or scroll","Click twice or drag","Shift-click grid","Shift-click","Double-click","Click active tab","S  /  Space","⌘K","R  /  F","⌘G","⌘Z  /  ⇧⌘Z","Esc"]
-    for j in 0..14u64 {
+    let left=["Select more","Select area","Pan canvas","Connect pins","Place repeatedly","Select input without toggling","Edit chip definition","Rename a circuit","Step / run","Find part / Search library","Rotate / fit circuit","Arrange circuit","Make a chip","Undo / redo","Cancel"]
+    let right=["Shift-click","Drag on grid","⌥ drag or scroll","Click twice or drag","Shift-click grid","Shift-click","Double-click","Click active tab","S  /  Space","⌘F  /  ⌘K","R  /  F","T","⌘G","⌘Z  /  ⇧⌘Z","Esc"]
+    for j in 0..left.len() {
         v.row("help$j",ui.Box { h:fixed(27.0),align:.Center }) { mut v =>
             text(mut v,"what",left[j],SOFT)
             spring(mut v)
@@ -45,22 +68,34 @@ priv fn help_rows(mut v: ui.View<Msg>) {
 priv fn popup(a: Studio,mut v: ui.View<Msg>) {
     let k=a.modal
     let edit=editable(k)
-    let w=if edit { 504.0f32 } else { 468.0f32 }
+    let w=if k=="Terminal" { 646.0f32 } else if k=="Build from table" { 764.0f32 } else if k=="Gate timing" { 744.0f32 } else if k=="File" { 672.0f32 } else if k=="HDL editor" { std.num.min(780.0f32,v.vp().w-54.0) } else if edit || k=="Draw symbol" { 504.0f32 } else { 468.0f32 }
     let glass=v.style(ui.Style { bg:.Some(tint(0x02040b,0.62)),overlay:true,blocks_input:true })
     v.row("overlay",ui.Box { h:.Fill,align:.Center,justify:.Center,style:glass }) { mut v =>
         v.key(.Escape,ui.Mods {},.Act("Escape"))
+        if k=="Draw symbol" {
+            v.key(.Char { ch:'z' },ui.Mods { cmd:true },.Pick("Sketch",4))
+            v.key(.Char { ch:'z' },ui.Mods { cmd:true,shift:true },.Pick("Sketch",5))
+            v.key(.Enter,ui.Mods {},.Act("Preview symbol"))
+        }
+        if k=="Terminal" { v.key(.Enter,ui.Mods {},.Pick("Terminal",4)) }
         if edit { v.key(.Enter,ui.Mods {},.Act("Apply")) }
         if k=="Build from table" { v.key(.Enter,ui.Mods {},.Pick("Table edit",50)) }
         if k=="Unsaved changes" { v.key(.Enter,ui.Mods {},.Act("Save and continue")) }
         let card_style=v.style(ui.Style { bg:.Some(color(PANEL)),border:.Some(color(EDGE)),border_w:1.0,radius:16.0,shadow_blur:42.0,shadow_alpha:0.45,shadow_dy:12.0,clip_children:true })
-        let h=if k=="Chip appearance" { 416.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
+        let h=if k=="Build from table" { std.num.min(592.0f32,v.vp().h-48.0) } else if k=="Gate timing" { 520.0f32 } else if k=="File" { 532.0f32 } else if k=="HDL editor" { std.num.min(646.0f32,v.vp().h-52.0) } else if k=="Chip appearance" { 440.0f32 } else if k=="Draw symbol" { 522.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
         v.col("dialog",ui.Box { w:fixed(w),h:fixed(h),pad:ui.Insets.all(18.0),gap:10.0,style:card_style }) { mut v =>
             v.row("title",ui.Box { h:fixed(34.0),align:.Center }) { mut v =>
                 word(mut v,"heading",if k=="Help" { "Controls" } else if k=="File" { "Project" } else { k },18.0,INK,ui.FACE_BOLD)
                 spring(mut v)
                 icon(mut v,"close","xmark","Close",false,.Act("Escape"))
             }
-            if k=="Build from table" { table_builder(a,mut v) }
+            if k=="Find in project" { find_view(a,mut v) }
+            else if k=="Terminal" { terminal_view(a,mut v) }
+            else if k=="Gate timing" { delay_view(a,mut v) }
+            else if k=="HDL editor" { hdl_editor(a,mut v) }
+            else if k=="FPGA export" { fpga_view(a,mut v) }
+            else if k=="Build from table" { table_builder(a,mut v) }
+            else if k=="Draw symbol" { face_editor(a,mut v) }
             else if k=="Chip appearance" { chip_style(a,mut v) }
             else if k=="Unsaved changes" {
                 text(mut v,"prompt","Save this project before switching?",SOFT)
@@ -83,6 +118,7 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
                 v.scroll("choices",ui.Box { h:.Fill }) { mut v =>
                     v.col("content",ui.Box { gap:4.0 }) { mut v =>
                         if k=="File" { file_menu(a,mut v) }
+                        else if k=="Choose a chip" { chip_choices(a,mut v) }
                         else if k=="Memory viewer" { memory_browser(a,mut v) }
                         else if k=="Check circuit" { checks_view(a,mut v) }
                         else if k=="Puzzles" {

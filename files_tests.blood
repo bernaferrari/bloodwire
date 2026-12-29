@@ -53,10 +53,11 @@ test "four exports and vector replay use the active design without changing its 
         a.file_request("/state")
         assert a.modal=="Report" && a.info[0].contains("4")
         a.replace_project(example(5))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/heart.circ"))
         a.act("Circuit XML")
         a.file_request("/state")
         assert a.modal=="Report" && !a.info.is_empty()
-        assert ui.desktop.MemoryDesktopCtrl.save_calls().len()==4
+        assert ui.desktop.MemoryDesktopCtrl.save_calls().len()==5
     }
 }
 test "recovery is an independent atomic copy" {

@@ -10,8 +10,8 @@ priv fn trace_bits(p: Project, n: Part) -> u64 {
 }
 
 priv fn trace_count(a: Studio) -> u64 {
-    if a.traces.is_empty() || a.sheet >= a.p.sheets.len() { return 0 }
-    let count = std.num.min(128u64, a.p.sheets[a.sheet].parts.len())
+    if a.traces.is_empty() || a.root_sheet() >= a.p.sheets.len() { return 0 }
+    let count = if a.watch.items.is_empty() { std.num.min(128u64, a.p.sheets[a.root_sheet()].parts.len()) } else { a.watch.items.len() }
     for row in a.traces { count = std.num.min(count, row.len()) }
     count
 }
@@ -24,7 +24,7 @@ priv fn trace_name(n: Part, id: u64) -> str {
 priv fn trace_capacity(a: Studio) -> u64 {
     let largest: u64 = 1
     for i in 0..trace_count(a) {
-        largest = std.num.max(largest, trace_bits(a.p, a.p.sheets[a.sheet].parts[i]))
+        largest = std.num.max(largest, watch_width(a,watch_port(a,i)))
     }
     if largest == 1 { return 24 }
     // Allow space for every hexadecimal digit, even on adjacent transitions.
@@ -136,8 +136,8 @@ priv fn trace_graph(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: Tr
 }
 
 priv fn trace_lane(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: TraceWindow) {
-    let n = a.p.sheets[a.sheet].parts[id]
-    let name = trace_name(n, id)
+    let pt = watch_port(a,id)
+    let name = watch_name(a,id)
     let s = a.traces[view.end - 1][id]
     let changed = view.end > 1 && a.traces[view.end - 2][id] != s
     let value = trace_value(s)
@@ -156,7 +156,8 @@ priv fn trace_lane(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: Tra
         }
         trace_graph(mut v, a, id, bits, view)
     }
-    v.on_click(.Pick("Part", id))
+    if a.watch.items.is_empty() { v.on_click(.Pick("Part", pt.id)) }
+    else { v.on_click(.Pick("Trace pin",id)) }
     v.describe_click_label("Inspect $name, $bits bits, hexadecimal $value")
 }
 
@@ -167,7 +168,7 @@ priv fn trace_view(a: Studio, mut v: ui.View<Msg>) {
     let buses = false
     let available = false
     for i in 0..count {
-        let bits = trace_bits(a.p, a.p.sheets[a.sheet].parts[i])
+        let bits = watch_width(a,watch_port(a,i))
         lanes.push(bits)
         if bits != 0 { available = true }
         if bits > 1 { buses = true }
@@ -181,6 +182,14 @@ priv fn trace_view(a: Studio, mut v: ui.View<Msg>) {
         sub(mut v, "empty", "Add a component to record its signal.")
         return
     }
+    if !a.watch.items.is_empty() {
+        v.row("watchList",ui.Box {h:fixed(32.0),align:.Center}) { mut v =>
+            text(mut v,"count",if a.watch.hit && !a.playing && !a.cycling { "Breakpoint hit" } else { "Watching $count" },if a.watch.hit { ACCENT } else { LILAC })
+            spring(mut v)
+            action(mut v,"auto","Automatic",false,.Pick("Trace clear",0))
+        }
+    }
+    if a.table.rows.len()>1 { action(mut v,"gateTiming","Analyze gate delays",false,.Act("Gate timing")) }
     sub(mut v, "legend", if buses { "Event order  ·  buses in hex" } else { "Event order  ·  newest at right" })
     v.row("tracePages", ui.Box { align: .Center, h: fixed(28.0) }) { mut v =>
         let range = if view.end == view.first + 1 { "Sample #${view.first}" }
@@ -192,9 +201,15 @@ priv fn trace_view(a: Studio, mut v: ui.View<Msg>) {
         else if view.first > 0 { v.spacer("next", fixed(32.0), fixed(1.0)) }
     }
     for i in 0..count {
-        if lanes[i] > 0 { trace_lane(mut v, a, i, lanes[i], view) }
+        if lanes[i] > 0 {
+            trace_lane(mut v, a, i, lanes[i], view)
+            if !a.watch.items.is_empty() { watch_controls(a,mut v,i) }
+        }
     }
-    if a.p.sheets[a.sheet].parts.len() > count { sub(mut v, "limit", "Recording the first $count parts.") }
+    if a.watch.items.is_empty() {
+        if a.p.sheets[a.root_sheet()].parts.len() > count { sub(mut v, "limit", "Recording the first $count parts.") }
+        sub(mut v,"watchTip","Select any part and choose Watch.")
+    }
     sub(mut v, "info", "Orange marks the latest changes.")
 }
 
@@ -234,12 +249,13 @@ pub fn trace_vcd(a: Studio) -> str {
     let widths: Vec<u64> = []
     let available = false
     for i in 0..count {
-        let part = a.p.sheets[a.sheet].parts[i]
-        let bits = trace_bits(a.p, part)
+        let pt = watch_port(a,i)
+        let bits = watch_width(a,pt)
         widths.push(bits)
         if bits == 0 { continue }
         available = true
-        let refname = vcd_name(trace_name(part, i), i)
+        let base = vcd_name(watch_name(a,i),pt.id)
+        let refname = if a.watch.items.is_empty() { base.clone() } else { "${base}_pin${pt.pin}" }
         let range = if bits > 1 { " [${bits - 1}:0]" } else { "" }
         out.push_str("${mark}var wire $bits v$i $refname$range ${mark}end\n")
     }

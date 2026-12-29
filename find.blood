@@ -1,0 +1,93 @@
+namespace loom
+
+@derive(Copy)
+priv struct MatchPart { sheet:u64,part:u64=NONE }
+
+priv struct Finder {
+    hits:Vec<MatchPart>=[]
+    cursor:u64=0
+}
+
+// Build results on query changes. Drawing, scrolling and advancing clocks
+// should never cause another pass over the project.
+priv fn find_collect(mut a:Studio) {
+    let needle=std.text.lower(a.draft.trim())
+    let f=Finder {}
+    let p=a.p
+    for delta in 0..p.sheets.len() {
+        let sheet=(a.sheet+delta)%p.sheets.len()
+        let c=p.sheets[sheet]
+        if needle=="" || std.text.lower(c.name).contains(needle) {
+            f.hits.push(MatchPart { sheet })
+        }
+        if needle=="" { continue }
+        for i in 0..c.parts.len() {
+            let n=c.parts[i]
+            if n.kind.contains(needle) || (!n.label.is_empty() && std.text.lower(n.label).contains(needle)) ||
+               std.text.lower(kind_title(n.kind)).contains(needle) ||
+               (n.kind=="chip" && std.text.lower(p.sheets[n.chip].name).contains(needle)) {
+                f.hits.push(MatchPart { sheet,part:i })
+            }
+        }
+    }
+    a.finder=move f
+}
+
+priv fn find_pick(mut a:Studio,index:u64) {
+    if a.modal!="Find in project" || index>=a.finder.hits.len() { return }
+    let hit=a.finder.hits[index]
+    a.modal=""
+    a.finder=Finder {}
+    if hit.sheet!=a.sheet { a.show_sheet(hit.sheet) }
+    if hit.part==NONE {
+        a.deselect()
+        a.fit()
+    } else {
+        a.choose("Locate",hit.part)
+        a.inspector=true
+    }
+}
+
+priv fn find_view(a:Studio,mut v:ui.View<Msg>) {
+    let f=a.finder
+    let total=f.hits.len()
+    let start=(f.cursor/7)*7
+    v.key(.Enter,ui.Mods {},.Pick("Find result",f.cursor))
+    field(mut v,"value","Search labels, chips, part types and circuits",a.draft,false)
+    v.on_key(.Down,ui.Mods {},.Act("Find next"))
+    v.on_key(.Up,ui.Mods {},.Act("Find previous"))
+    v.row("info",ui.Box {h:fixed(32.0),align:.Center,gap:7.0}) { mut v =>
+        if total==0 { sub(mut v,"empty","No matches. Try a shorter name or a component type.") }
+        else {
+            sub(mut v,"count","${start+1}–${std.num.min(total,start+7)} of $total")
+            spring(mut v)
+            sub(mut v,"hint","↑ ↓   Select     ↩   Go to")
+            if total>7 {
+                icon(mut v,"prev","chevron.left","Previous results",false,.Act("Find back"))
+                icon(mut v,"next","chevron.right","More results",false,.Act("Find more"))
+            }
+        }
+    }
+    v.col("hits",ui.Box { h:.Fill,gap:3.0 }) { mut v =>
+        for i in start..std.num.min(start+7,total) {
+            let hit=f.hits[i]
+            let c=a.p.sheets[hit.sheet]
+            let sheet=hit.part==NONE
+            let k=if sheet { "Circuit" } else { kind_title(c.parts[hit.part].kind) }
+            let name=if sheet { c.name.clone() } else if c.parts[hit.part].label!="" { c.parts[hit.part].label.clone() }
+                else if c.parts[hit.part].kind=="chip" { a.p.sheets[c.parts[hit.part].chip].name.clone() }
+                else { "$k ${hit.part+1}" }
+            let info=if sheet { "${c.parts.len()} parts" } else { "$k  #${hit.part+1}   ·   ${c.name}" }
+            v.row("hit$i",ui.Box { h:fixed(49.0),align:.Center,gap:10.0,pad:ui.Insets.xy(12.0,0.0),style:hot(mut v,i==f.cursor) }) { mut v =>
+                symbol(mut v,if sheet { "square.stack" } else { "scope" },15.0,if sheet { LILAC } else { CYAN })
+                v.col("name",ui.Box { w:.Fill,gap:4.0 }) { mut v =>
+                    word(mut v,"main",short(mut v,name,338.0,13.0),13.0,if i==f.cursor { ACCENT } else { INK },ui.FACE_SEMIBOLD)
+                    sub(mut v,"detail",short(mut v,info,338.0,12.0))
+                }
+                symbol(mut v,"chevron.right",12.0,MUTED)
+            }
+            v.on_click(.Pick("Find result",i))
+            v.describe_click_label("Locate $name")
+        }
+    }
+}

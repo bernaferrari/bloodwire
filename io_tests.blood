@@ -136,12 +136,12 @@ test "web projects migrate by part ID across chips and preserve gate inversions"
 
 test "control wires cannot be silently dropped during migration" {
     let xml = r#"<project source="2.7.1"><circuit name="Timing">
-      <comp lib="0" name="Pin" loc="(100,50)"/>
+      <comp lib="0" name="Pin" loc="(100,60)"/>
       <comp lib="4" name="Register" loc="(200,40)"/>
-      <wire from="(100,50)" to="(170,50)"/>
+      <wire from="(100,60)" to="(190,60)"/>
     </circuit></project>"#
     assert read_project(xml).error.contains("unsupported control")
-    assert read_project(xml.replace("Pin","Constant")).error == ""
+    assert read_project(xml.replace("Pin","Ground")).error == ""
 }
 
 test "a ROM reads packed hexadecimal words and rejects excessive runs" {
@@ -210,5 +210,173 @@ test "HDL covers the catalog with an explicit expression per driven port" {
             let wire = io_hdl_wire(i,j)
             assert doc.contains(" $wire = ") || doc.contains("{$wire,") || doc.contains(", $wire,") || doc.contains(", $wire} = ") || doc.contains("{$wire} = ")
         }
+    }
+}
+
+test "each built-in design can be exchanged and simulated without losing a driven net" {
+    for i in 0..example_names().len() {
+        let p = example(i)
+        let problems = circ_issues(p)
+        assert problems.is_empty()
+        let file = to_circ(p)
+        let imported = read_project(file)
+        assert imported.error == ""
+        assert imported.warnings.len() == 1
+        let s = Sim {}
+        settle(imported.project,0,mut s)
+        assert s.error == ""
+    }
+}
+
+test "RAM startup mask survives first read, a write and an address change through XML" {
+    let loaded = read_project(to_circ(example(7)))
+    assert loaded.error == ""
+    let p = loaded.project
+    let s = Sim {}
+    settle(p,0,mut s)
+    assert signal(s,5,0).value == 10
+    p.sheets[0].parts[1].value = 7
+    p.sheets[0].parts[2].value = 1
+    settle(p,0,mut s)
+    tick(p,0,mut s)
+    assert signal(s,5,0).value == 7
+    p.sheets[0].parts[0].value = 1
+    settle(p,0,mut s)
+    assert signal(s,5,0).value == 11
+    p.sheets[0].parts[0].value = 0
+    settle(p,0,mut s)
+    assert signal(s,5,0).value == 7
+}
+
+test "LED banks and expanded decoders retain the example waveforms" {
+    for index in [4u64,5,6,9] {
+        let p = example(index)
+        let q = read_project(to_circ(p)).project
+        assert q.sheets.len() == 1 && circ_notices(p).len() == 1
+        let a = Sim {}
+        let b = Sim {}
+        settle(p,0,mut a)
+        settle(q,0,mut b)
+        for _ in 0..16 {
+            if index == 4 {
+                for i in 3..7 { assert signal(a,i,0) == signal(b,i,0) }
+            } else {
+                for j in 0..p.sheets[0].parts[3].bits {
+                    assert signal(b,q.sheets[0].parts.len()-p.sheets[0].parts[3].bits+j,0).value == (signal(a,3,0).value>>j)&1
+                }
+            }
+            tick(p,0,mut a)
+            tick(q,0,mut b)
+        }
+    }
+}
+
+test "XML inversion bubbles move the input terminal and become explicit NOT gates" {
+    let doc = read_project(r#"<project><circuit name="Logic">
+    <comp lib="0" name="Ground" loc="(40,80)"/>
+    <comp lib="0" name="Power" loc="(50,120)"/>
+    <comp lib="1" name="AND Gate" loc="(100,100)"><a name="negate0" val="true"/></comp>
+    </circuit></project>"#)
+    assert doc.error == "" && doc.project.sheets[0].parts.len() == 4
+    let s = Sim {}
+    settle(doc.project,0,mut s)
+    assert signal(s,2,0).known && signal(s,2,0).value == 1
+}
+
+test "reordered passive splitter branches and the receiving side before the driver" {
+    let doc = read_project(r#"<project><circuit name="Flip">
+    <comp lib="0" name="Splitter" loc="(160,60)"><a name="bit0" val="2"/><a name="bit1" val="1"/></comp>
+    <comp lib="0" name="Splitter" loc="(60,60)"/>
+    <comp lib="0" name="Power" loc="(80,40)"/>
+    <comp lib="0" name="Ground" loc="(80,50)"/>
+    <comp lib="5" name="LED" loc="(180,40)"/>
+    <comp lib="5" name="LED" loc="(180,50)"/>
+    <wire from="(160,60)" to="(60,60)"/>
+    </circuit></project>"#)
+    assert doc.error == ""
+    let s = Sim {}
+    settle(doc.project,0,mut s)
+    assert signal(s,4,0).known && signal(s,4,0).value == 0
+    assert signal(s,5,0).known && signal(s,5,0).value == 1
+}
+
+test "web named fields, sign extension, chip lettering and manual bends migrate" {
+    let doc = read_project(r##"{"main":"m","circuits":{"m":{"name":"Fields","glyph":"Long chip label","color":"#60a5fa","parts":[
+    {"id":"d","kind":"const","props":{"bits":8,"value":176},"x":0,"y":0},
+    {"id":"f","kind":"fields","props":{"bits":8,"fields":"HI=7:4 LO=3:0"},"x":10,"y":0},
+    {"id":"e","kind":"extend","props":{"bits":4,"to":8,"mode":"Sign"},"x":24,"y":0},
+    {"id":"o","kind":"probe","props":{"bits":8},"x":40,"y":0}],
+    "wires":[{"from":{"part":"d","pin":"o"},"to":{"part":"f","pin":"i"},"via":[{"x":4,"y":0},{"x":4,"y":3}]},
+    {"from":{"part":"f","pin":"HI"},"to":{"part":"e","pin":"i"}},
+    {"from":{"part":"e","pin":"o"},"to":{"part":"o","pin":"i"}}]}}}"##)
+    assert doc.error == ""
+    let c = doc.project.sheets[0]
+    assert c.chip_title == "Long chi" && c.chip_color == 1
+    let s = Sim {}
+    settle(doc.project,0,mut s)
+    assert signal(s,3,0).known && signal(s,3,0).value == 251
+    assert c.wires[2].bend == 64.0
+}
+
+test "web counter enable holds on rising edges and max output works" {
+    let doc = read_project(r#"{"main":"m","circuits":{"m":{"name":"Count","parts":[
+    {"id":"a","kind":"switch","x":0,"y":0},
+    {"id":"t","kind":"clock","x":0,"y":5},
+    {"id":"i","kind":"counter","props":{"bits":2},"x":20,"y":0},
+    {"id":"o","kind":"led","x":40,"y":0}],
+    "wires":[{"from":{"part":"a","pin":"o"},"to":{"part":"i","pin":"en"}},
+    {"from":{"part":"t","pin":"o"},"to":{"part":"i","pin":"clk"}},
+    {"from":{"part":"i","pin":"c"},"to":{"part":"o","pin":"i"}}]}}}"#)
+    assert doc.error == ""
+    let s = Sim {}
+    settle(doc.project,0,mut s)
+    for _ in 0..6 { tick(doc.project,0,mut s) }
+    assert signal(s,2,0).value == 0
+    doc.project.sheets[0].parts[0].value = 1
+    settle(doc.project,0,mut s)
+    for _ in 0..6 { tick(doc.project,0,mut s) }
+    assert signal(s,2,0).value == 3 && signal(s,3,0).value == 1
+}
+
+test "four-way XML mux follows a two-bit selector and active enable" {
+    let file = r#"<project><circuit name="Mux">
+        <comp lib="2" name="Multiplexer" loc="(100,100)"><a name="select" val="2"/><a name="enable" val="true"/></comp>
+        <comp lib="0" name="Pin" loc="(80,120)"><a name="width" val="2"/></comp>
+        <comp lib="0" name="Pin" loc="(90,120)"/>
+        <comp lib="5" name="LED" loc="(100,100)"/>
+        <comp lib="0" name="Power" loc="(60,80)"/>
+        <comp lib="0" name="Power" loc="(60,90)"/>
+        <comp lib="0" name="Ground" loc="(60,100)"/>
+        <comp lib="0" name="Power" loc="(60,110)"/>
+        </circuit></project>"#
+    let doc = read_project(file)
+    assert doc.error == ""
+    let s = Sim {}
+    settle(doc.project,0,mut s)
+    assert signal(s,3,0).known && signal(s,3,0).value == 0
+    doc.project.sheets[0].parts[2].value = 1
+    for i in 0..4 {
+        doc.project.sheets[0].parts[1].value = i
+        settle(doc.project,0,mut s)
+        assert signal(s,3,0).value == if i == 2 { 0 } else { 1 }
+    }
+}
+
+test "two enabled selectors retain the enable net regardless of wire order" {
+    let project = Project {sheets:[Circuit { name:"Enable",parts:[
+        Part {kind:"power",x:0.0,y:0.0},
+        Part {kind:"ground",x:0.0,y:100.0},
+        Part {kind:"mux",x:100.0,y:0.0},
+        Part {kind:"mux",x:200.0,y:0.0},
+        Part {kind:"led",x:300.0,y:0.0},
+    ],wires:[Wire {src:0,dst:2},Wire {src:1,dst:2,slot:2},Wire {src:0,dst:3},Wire {src:1,dst:3,slot:2},Wire {src:3,dst:4}]}]}
+    for reverse in [false,true] {
+        let p = project.clone()
+        let controls: Vec<Wire> = [Wire {src:1,dst:2},Wire {src:2,dst:3}]
+        if reverse { controls.swap(0,1) }
+        io_enables(mut p.sheets[0],controls)
+        let s = Sim {}
+        settle(p,0,mut s)
+        assert signal(s,4,0).known && signal(s,4,0).value == 0
     }
 }

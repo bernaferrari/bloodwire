@@ -99,16 +99,17 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
         }
         let a = p.sheets[sheet].parts[i]
         let shape = IoShape {
-            at:n.at, top:io_get(n,"selloc") == "tr",
+            at:n.at, top:io_get(n,"selloc") == "tr", negate:a.value, enable:io_get(n,"enable") == "true",
             classic: io_get(n,"appearance") == "classic" || !n.attr.contains("appearance") && book.classic,
             size: if a.kind == "not" || io_gate(a.kind) { io_num(n,"size", if a.kind == "not" {30} else {50}).to_i64() } else { 50 }
         }
-        for ctrl in io_controls(a,shape) { controls.push(ctrl) }
+        for ctrl in io_controls(a,shape) { controls.push(IoControl {part:i,..ctrl}) }
         for output in [false,true] {
             let count = if output { outputs(p,a) } else { inputs(p,a) }
             if count > 1024 || count + nets.contacts.len() > 250000 { return "Too many chip terminals." }
             for pin in 0..count {
-                let at = io_terminal(p,a,shape,output,pin)
+                let where = if output && a.kind == "splitter" { io_num(n,"bit$pin",pin+1)-1 } else { pin }
+                let at = io_terminal(p,a,shape,output,where)
                 let node = nets.node(at)
                 nets.contacts.push(IoContact { part:i, pin, output, node })
             }
@@ -131,6 +132,22 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
             sources.insert(key,end)
         }
     }
+    // Prefer the device with externally driven branches on a shared bus,
+    // even when a receiving splitter was listed first in the file.
+    let driven = Set.new<u64>()
+    for end in nets.contacts {
+        if end.output && p.sheets[sheet].parts[end.part].kind == "splitter" && sources.contains(nets.root(end.node)) {
+            let _ = driven.insert(end.part)
+        }
+    }
+    for end in nets.contacts {
+        if !end.output && driven.contains(end.part) {
+            let key = nets.root(end.node)
+            if sources.contains(key) { return "Both sides of a splitter are driven." }
+            p.sheets[sheet].parts[end.part].kind = "join"
+            sources.insert(key,end)
+        }
+    }
     // A passive file splitter becomes a join when its bus is undriven.
     for end in nets.contacts {
         if !end.output && p.sheets[sheet].parts[end.part].kind == "splitter" {
@@ -148,11 +165,17 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
             sources.insert(key,end)
         }
     }
+    let enables: Vec<Wire> = []
     for ctrl in controls {
         let .Some(id) = nets.ids.lookup(ctrl.point) else { continue }
         if ctrl.idle <= 1 && sources.lookup(nets.root(id)) is .Some(driver) {
             let a = p.sheets[sheet].parts[driver.part]
+            if width(p,a,true,driver.pin) != 1 { return "Expected a one-bit control signal." }
             if a.kind == "constant" && a.value == ctrl.idle || a.kind == "ground" && ctrl.idle == 0 || a.kind == "power" && ctrl.idle == 1 {
+                continue
+            }
+            if ctrl.enable {
+                enables.push(Wire {src:driver.part,pin:driver.pin,dst:ctrl.part})
                 continue
             }
         }
@@ -172,6 +195,36 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
         if bits != width(p,p.sheets[sheet].parts[end.part],false,end.pin) { return "Mismatched data width on ${kind}." }
         p.sheets[sheet].wires.push(Wire {src: driver.part, pin: driver.pin, dst: end.part, slot: end.pin})
     }
+    io_enables(mut p.sheets[sheet],enables)
+    io_bubbles(mut p.sheets[sheet])
     if unconnected > 0 { warnings.push("${drawing.name} has $unconnected input pins without a driver. Check their connections.") }
     ""
+}
+
+priv fn io_bubbles(mut c: Circuit) {
+    let count = c.parts.len()
+    let inv = Map.new<u64,u64>()
+    for i in 0..count {
+        if !io_gate(c.parts[i].kind) || c.parts[i].value == 0 { continue }
+        let a = c.parts[i].clone()
+        c.parts[i].value = 0
+        for j in 0..a.ports {
+            if a.value & (1u64 << j) == 0 { continue }
+            let id = c.parts.len()
+            let y = (2.0*j.to_f64()+1.0-a.ports.to_f64())*48.0
+            let (dx,dy): (f64,f64) = match a.turn {
+                1 => (y,-144.0), 2 => (144.0,y), 3 => (y,144.0), _ => (-144.0,y)
+            }
+            c.parts.push(Part {kind:"not",turn:a.turn,bits:a.bits,x:a.x+dx,y:a.y+dy})
+            inv.insert(io_hdl_key(i,j),id)
+        }
+    }
+    if inv.is_empty() { return }
+    for w in mut c.wires {
+        if inv.lookup(io_hdl_key(w.dst,w.slot)) is .Some(id) { w.dst = id; w.slot = 0 }
+    }
+    for key in inv.keys_view() {
+        let id = inv.lookup(key) ?? continue
+        c.wires.push(Wire {src:id,dst:key >> 32,slot:key & 0xffffffff})
+    }
 }

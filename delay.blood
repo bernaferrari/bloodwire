@@ -1,0 +1,259 @@
+namespace loom
+
+// Transport-delay analysis uses a private compiled graph. The live simulator
+// has no notion of these time units and never receives the stimulus.
+@derive(Copy)
+priv struct DelayPoint {
+    at: u64
+    value: Signal
+    pulse: bool = false
+}
+
+priv struct DelayLane {
+    node: u64
+    pin: u64
+    name: str
+    bits: u64
+    events: Vec<DelayPoint>
+    pulses: u64 = 0
+    shortest: u64 = 0
+}
+
+priv struct Timing {
+    before: u64 = 0
+    after: u64 = 1
+    page: u64 = 0
+    delays: Vec<u64> = []
+    waves: Vec<DelayLane> = []
+    pulses: u64 = 0
+    end: u64 = 0
+    error: str = ""
+}
+
+@derive(Copy)
+priv struct DelayEvent { node: u64, pin: u64, value: Signal }
+
+priv fn delay_default(k: str) -> u64 {
+    match k {
+        "input" | "button" | "output" | "probe" | "led" | "hex" | "matrix" | "seven" | "rgb" |
+        "ground" | "power" | "constant" | "text" | "tunnel" | "chip" | "splitter" | "join" |
+        "reverse" | "slice" | "zeroext" | "signext" => 0,
+        "not" | "buffer" | "tristate" | "invtri" | "nmos" | "pmos" | "cmos" | "pullup" | "pulldown" => 1,
+        "xor" | "xnor" | "odd" | "even" | "mux" | "demux" | "priority" | "encoder" | "barrel" => 3,
+        "add" | "sub" | "neg" | "compare" | "popcount" | "rom" => 4,
+        "mult" | "div" => 6,
+        _ => 2,
+    }
+}
+
+// Initial values have slot 0. The first stimulus uses slot 1, displayed
+// as time zero, so the plot has one interval of stable input history.
+priv fn delay_record(mut lane: DelayLane, at: u64, value: Signal) {
+    let last = lane.events.len() - 1
+    if lane.events[last].at == at {
+        if last > 0 && lane.events[last - 1].value == value { let _ = lane.events.pop() ?? return }
+        else { lane.events[last].value = value }
+    } else if lane.events[last].value != value {
+        lane.events.push(DelayPoint { at, value })
+    }
+}
+
+priv fn delay_summarize(mut t: Timing) {
+    for lane in mut t.waves {
+        t.end = std.num.max(t.end, lane.events[lane.events.len() - 1].at)
+        if lane.events.len() < 3 { continue }
+        for j in 1..lane.events.len() - 1 {
+            let prev = lane.events[j - 1]
+            let mid = lane.events[j]
+            let next = lane.events[j + 1]
+            if !mid.value.known || !prev.value.known || prev.value != next.value { continue }
+            let width = next.at - mid.at
+            lane.events[j].pulse = true
+            lane.pulses += 1
+            if lane.shortest == 0 || width < lane.shortest { lane.shortest = width }
+        }
+        t.pulses += lane.pulses
+    }
+}
+
+priv fn delay_lanes(p: Project, s: Sim, mut t: Timing) -> Vec<u64> {
+    let first = Vec.filled<u64>(s.nodes.len(), std.u64.MAX)
+    for group in 0..4 {
+        for i in 0..s.nodes.len() {
+            let n = s.nodes[i]
+            let a = p.sheets[n.sheet].parts[n.part]
+            if a.kind == "text" || n.visible == 0 { continue }
+            let which: u64 = if i >= s.count { 3 } else if lab_sink(a.kind) { 0 } else if lab_source(a.kind) { 1 } else { 2 }
+            if which != group || (group == 3 && t.delays[i] == 0) { continue }
+            let title = trace_name(a, n.part)
+            let name = if group == 3 { "#${i + 1} · $title" } else { title.clone() }
+            first[i] = t.waves.len()
+            for pin in 0..n.visible {
+                let suffix = if n.visible > 1 { " · ${pin_name(p, a, true, pin)}" } else { "" }
+                let bits = width(p, a, !lab_sink(a.kind), pin)
+                t.waves.push(DelayLane { node: i, pin, name: "$name$suffix", bits,
+                    events: [DelayPoint { at: 0, value: n.outs[pin] }] })
+            }
+        }
+    }
+    move first
+}
+
+priv fn delay_inputs(mut s: Sim, i: u64) {
+    if !s.nodes[i].multiple { return }
+    for pin in 0..s.nodes[i].ins.len() {
+        let d = s.nodes[i].drivers[pin]
+        if d.next == std.u64.MAX { continue }
+        let value = sim_resolve(s, d)
+        s.nodes[i].ins[pin] = value
+    }
+}
+
+priv fn delay_publish(mut s: Sim, mut t: Timing, first: Vec<u64>, i: u64, now: u64) {
+    if first[i] != std.u64.MAX {
+        for pin in 0..s.nodes[i].visible {
+            delay_record(mut t.waves[first[i] + pin], now, s.nodes[i].outs[pin])
+        }
+    }
+    sim_forward(mut s, i)
+}
+
+priv fn delay_run(p: Project, sheet: u64, table: Table, mut t: Timing) {
+    t.waves.clear()
+    t.pulses = 0
+    t.end = 0
+    t.error = ""
+    if !table.error.is_empty() { t.error = table.error.clone(); return }
+    if table.rows.len() < 2 { t.error = "Add an input and an output to compare two truth rows."; return }
+    if t.before >= table.rows.len() || t.after >= table.rows.len() { t.error = "Choose an available truth row."; return }
+    let sizes = Vec.filled<u64>(p.sheets.len(), 0)
+    let cost = lab_cost(p, sheet, mut sizes, 0)
+    if cost == 0 { t.error = "Use a combinational circuit without clocks or feedback."; return }
+    if cost > 12000 { t.error = "For gate timing, open a smaller subcircuit."; return }
+    let q = p.clone()
+    for j in 0..table.nin { q.sheets[sheet].parts[table.ids[j]].value = table.rows[t.before][j].value }
+    let s = Sim {}
+    settle(q, sheet, mut s)
+    if !s.error.is_empty() { t.error = s.error.clone(); return }
+    if s.slots > 32768 { t.error = "For gate timing, open a circuit with fewer pins."; return }
+    if t.delays.len() != s.nodes.len() {
+        t.delays.clear()
+        for n in s.nodes { t.delays.push(delay_default(p.sheets[n.sheet].parts[n.part].kind)) }
+    }
+    let first = delay_lanes(p, s, mut t)
+    // At most 16 units of delay. Each bucket holds all arrivals at one
+    // time. A gate remembers its last scheduled value independently of
+    // its current output, preserving pulses shorter than its delay.
+    let wheel = Vec.filled<Vec<DelayEvent>>(17, [])
+    let remaining: u64 = 0
+    for j in 0..table.nin {
+        if table.rows[t.before][j] == table.rows[t.after][j] { continue }
+        wheel[1].push(DelayEvent { node: table.ids[j], pin: 0, value: table.rows[t.after][j] })
+        remaining += 1
+    }
+    let scheduled: Vec<Vec<Signal>> = []
+    for n in s.nodes { scheduled.push(n.outs.clone()) }
+    let gates: Vec<u64> = []
+    let now: u64 = 0
+    let work: u64 = 0
+    while remaining > 0 {
+        now += 1
+        let slot = now % 17
+        for change in wheel[slot] {
+            s.nodes[change.node].outs[change.pin] = change.value
+            delay_publish(mut s, mut t, first, change.node, now)
+        }
+        remaining -= wheel[slot].len()
+        wheel[slot].clear()
+        // Propagate zero-delay wiring and chip boundaries to quiescence
+        // before any positive-delay gate observes this timestamp.
+        let pos: u64 = 0
+        while pos < s.queue.len() {
+            let i = s.queue[pos]
+            pos += 1
+            work += 1 + s.nodes[i].outs.len() + s.nodes[i].fanout.len()
+            if work > 400000 { t.error = "Too many transitions. Try a smaller subcircuit."; return }
+            if t.delays[i] > 0 { gates.push(i); continue }
+            s.nodes[i].pending = false
+            delay_inputs(mut s, i)
+            let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
+            sim_eval(mut s.nodes[i], a, 0)
+            if s.nodes[i].changed { delay_publish(mut s, mut t, first, i, now) }
+        }
+        s.queue.clear()
+        for i in gates {
+            s.nodes[i].pending = false
+            delay_inputs(mut s, i)
+            let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
+            let published = s.nodes[i].outs.clone()
+            sim_eval(mut s.nodes[i], a, 0)
+            for pin in 0..published.len() {
+                let value = s.nodes[i].outs[pin]
+                if scheduled[i][pin] == value { continue }
+                scheduled[i][pin] = value
+                wheel[(now + t.delays[i]) % 17].push(DelayEvent { node: i, pin, value })
+                remaining += 1
+            }
+            s.nodes[i].outs = move published
+        }
+        gates.clear()
+    }
+    delay_summarize(mut t)
+}
+
+priv fn delay_open(mut a: Studio) {
+    a.halt()
+    a.modal = "Gate timing"
+    a.timing = Timing {}
+    if a.table.rows.len() > 1 {
+        let start: u64 = 0
+        for j in 0..a.table.nin {
+            let n = a.p.sheets[a.sheet].parts[a.table.ids[j]]
+            start = (start << n.bits) | (n.value & sim_mask(n.bits))
+        }
+        a.timing.before = start
+        a.timing.after = start ^ 1
+        // Prefer a single switch that makes an observable change.
+        let best: u64 = 0
+        let bit: u64 = 1
+        while bit < a.table.rows.len() {
+            let next = start ^ bit
+            let score: u64 = 0
+            for j in a.table.nin..a.table.ids.len() {
+                if a.table.rows[start][j] != a.table.rows[next][j] { score += 1 }
+            }
+            if score > best { a.timing.after = next; best = score }
+            bit *= 2
+        }
+    }
+    delay_run(a.p, a.sheet, a.table, mut a.timing)
+}
+
+priv fn delay_action(mut a: Studio, code: u64) {
+    let count = a.table.rows.len()
+    if count < 2 || a.modal != "Gate timing" { return }
+    match code {
+        0 => a.timing.before = (a.timing.before + count - 1) % count,
+        1 => a.timing.before = (a.timing.before + 1) % count,
+        2 => a.timing.after = (a.timing.after + count - 1) % count,
+        3 => a.timing.after = (a.timing.after + 1) % count,
+        4 => {
+            let old = a.timing.before
+            a.timing.before = a.timing.after
+            a.timing.after = old
+        },
+        5 => { if a.timing.page > 0 { a.timing.page -= 1 }; return },
+        6 => { if (a.timing.page + 1) * 6 < a.timing.waves.len() { a.timing.page += 1 }; return },
+        7 => a.timing.delays.clear(),
+        _ => {
+            if code < 10 { return }
+            let i = (code - 10) / 2
+            if i >= a.timing.delays.len() { return }
+            let old = a.timing.delays[i]
+            if old == 0 { return }
+            if code % 2 == 0 && old > 1 { a.timing.delays[i] -= 1 }
+            if code % 2 == 1 && old < 16 { a.timing.delays[i] += 1 }
+        },
+    }
+    delay_run(a.p, a.sheet, a.table, mut a.timing)
+}

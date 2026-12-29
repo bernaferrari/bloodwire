@@ -1,0 +1,85 @@
+namespace loom
+
+test "clock timing restores old files and keeps their two-tick period" {
+    let a = std.json.decode<Part>(r#"{"kind":"clock","x":0,"y":0,"value":1}"#)?
+    assert a.clock_low == 1 && a.clock_high == 1 && a.clock_phase == 0
+    let p = sim_board([move a, sim_component("clock", 1, 0)], [])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    for i in 0..32 {
+        assert signal(s, 0, 0) == sim_word(1 - (i % 2))
+        assert signal(s, 1, 0) == sim_word(i % 2)
+        tick(p, 0, mut s)
+    }
+    assert s.ticks == 32 && s.error.is_empty()
+}
+
+test "clock timing supports unequal intervals phase wraps and high starts" {
+    let p = sim_board([
+        Part { x: 0.0, y: 0.0, kind: "clock", clock_low: 3, clock_high: 2 },
+        Part { x: 0.0, y: 0.0, kind: "clock", clock_low: 3, clock_high: 2, value: 1 },
+        Part { x: 0.0, y: 0.0, kind: "clock", clock_low: 3, clock_high: 2, clock_phase: 14 },
+        sim_component("counter", 8, 5),
+    ], [sim_link(2, 3, 0)])
+    let q = std.json.decode<Project>(std.json.encode(p))?
+    let s = Sim {}
+    settle(q, 0, mut s)
+    let low = [0u64, 0, 0, 1, 1]
+    let high = [1u64, 1, 0, 0, 0]
+    let advanced = [1u64, 0, 0, 0, 1]
+    for i in 0..100 {
+        settle(q, 0, mut s)
+        assert signal(s, 0, 0) == sim_word(low[i % 5])
+        assert signal(s, 1, 0) == sim_word(high[i % 5])
+        assert signal(s, 2, 0) == sim_word(advanced[i % 5])
+        assert signal(s, 3, 0) == sim_word(5 + (i + 1) / 5)
+        tick(q, 0, mut s)
+    }
+    assert s.error.is_empty()
+}
+
+test "clock timing samples coincident edges across nested independent clocks" {
+    // Root rises at 2, 6, 10, 14. Both children rise at 2, 5, 8, 11, 14.
+    // At coincident edges the children must capture the old root count.
+    let p = sim_board([
+        Part { kind: "clock", x: 0.0, y: 0.0, clock_low: 2, clock_high: 2 },
+        sim_component("counter", 8, 0),
+        Part { kind: "chip", x: 0.0, y: 0.0, chip: 1 },
+        Part { kind: "chip", x: 0.0, y: 0.0, chip: 1 },
+    ], [sim_link(0, 1, 0), sim_link(1, 2, 0), sim_link(1, 3, 0)])
+    p.sheets.push(Circuit {
+        name: "Sample",
+        parts: [
+            sim_component("input", 8, 0),
+            Part { kind: "clock", x: 0.0, y: 0.0, clock_low: 1, clock_high: 2, clock_phase: 2 },
+            sim_component("register", 8, 42), sim_component("output", 8, 0),
+        ],
+        wires: [sim_link(0, 2, 0), sim_link(1, 2, 1), sim_link(2, 3, 0)],
+    })
+    let s = Sim {}
+    settle(p, 0, mut s)
+    let count: u64 = 0
+    let sampled: u64 = 42
+    for i in 0..512 {
+        if i % 3 == 2 { sampled = count }
+        if i % 4 == 2 { count += 1 }
+        assert signal(s, 1, 0) == sim_word(count)
+        assert signal(s, 2, 0) == sim_word(sampled)
+        assert signal(s, 3, 0) == sim_word(sampled)
+        tick(p, 0, mut s)
+    }
+    assert s.error.is_empty()
+    s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 1, 0) == sim_word(0) && signal(s, 2, 0) == sim_word(42)
+}
+
+test "clock timing handles maximum durations and late ticks without overflow" {
+    let a = Part { kind: "clock", x: 0.0, y: 0.0, clock_low: 65535, clock_high: 65535, clock_phase: 65535 }
+    assert clock_level(a, 0) == 1
+    assert clock_level(a, 65534) == 1
+    assert clock_level(a, 65535) == 0
+    assert clock_level(a, 131069) == 0
+    assert clock_level(a, 131070) == 1
+    assert clock_level(a, std.u64.MAX) == clock_level(a, std.u64.MAX % 131070)
+}

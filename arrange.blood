@@ -1,0 +1,129 @@
+namespace loom
+
+// Lay out components by data dependency without changing their array order.
+// Array positions are part of the chip interface and wire identity.
+priv fn layer_order(c:Circuit) -> Vec<u64> {
+    let count=c.parts.len()
+    let levels=Vec.filled<u64>(count,0)
+    let pending=Vec.filled<u64>(count,0)
+    let edges=Vec.filled<Vec<u64>>(count,[])
+    for w in c.wires {
+        pending[w.dst]+=1
+        edges[w.src].push(w.dst)
+    }
+    let queue=Vec.with_capacity<u64>(count)
+    for i in 0..count { if pending[i]==0 { queue.push(i) } }
+    let cursor:u64=0
+    let fallback:u64=0
+    let last:u64=0
+    while cursor<count {
+        // A feedback component has no source left. Break its ordering tie
+        // in creation order, retaining all of the actual connections.
+        if cursor==queue.len() {
+            while fallback<count && pending[fallback]==0 { fallback+=1 }
+            if fallback==count { break }
+            pending[fallback]=0
+            queue.push(fallback)
+        }
+        let i=queue[cursor]
+        cursor+=1
+        last=std.num.max(levels[i],last)
+        for dest in edges[i] {
+            if pending[dest]==0 { continue }
+            levels[dest]=std.num.max(levels[dest],levels[i]+1)
+            pending[dest]-=1
+            if pending[dest]==0 { queue.push(dest) }
+        }
+    }
+    for i in 0..count { if lab_sink(c.parts[i].kind) { levels[i]=last } }
+    move levels
+}
+
+priv fn tidy(mut a:Studio) {
+    let sheet=a.sheet
+    let count=a.p.sheets[sheet].parts.len()
+    a.modal=""
+    if count<2 { a.toast="Add another part to arrange this circuit."; return }
+    let levels=layer_order(a.p.sheets[sheet])
+    let last:u64=0
+    for level in levels { last=std.num.max(last,level) }
+    let cols=Vec.filled<Vec<u64>>(last+1,[])
+    let weights=Vec.filled<Vec<u64>>(count,[])
+    let y=Vec.filled<f64>(count,0.0)
+    let heights=Vec.filled<f64>(count,0.0)
+    let order=Vec.filled<u64>(count,0)
+    for i in 0..count {
+        cols[levels[i]].push(i)
+        let n=a.p.sheets[sheet].parts[i]
+        heights[i]=body_height(a.p,n)+96.0
+    }
+    for w in a.p.sheets[sheet].wires {
+        if levels[w.src]<levels[w.dst] { weights[w.dst].push(w.src) }
+    }
+    // A barycenter pass places consumers near the rows that drive them.
+    for col in mut cols {
+        let total=0.0
+        for i in col {
+            total+=heights[i]
+            if weights[i].is_empty() { order[i]=i; continue }
+            let sum:u64=0
+            for j in weights[i] { sum+=order[j] }
+            order[i]=sum/weights[i].len()
+        }
+        col.sort_by { i,j => if order[i]==order[j] { i.cmp(j) } else { order[i].cmp(order[j]) } }
+        let top=0.0-total*0.5
+        for i in col {
+            y[i]=snap(top+heights[i]*0.5)
+            top+=heights[i]
+            order[i]=(1000000000.0+y[i]).to_u64()
+        }
+    }
+    a.checkpoint()
+    a.clear_tool()
+    a.deselect()
+    for i in 0..count {
+        let rotate=a.p.sheets[sheet].parts[i].kind!="text"
+        let x=levels[i].to_f64()*288.0
+        a.p.sheets[sheet].parts[i].x=x
+        a.p.sheets[sheet].parts[i].y=y[i]
+        if rotate { a.p.sheets[sheet].parts[i].turn=0 }
+    }
+    for w in mut a.p.sheets[sheet].wires {
+        w.bend=if levels[w.dst]<=levels[w.src] { 0.0 } else { levels[w.src].to_f64()*288.0+96.0+16.0*((w.src+w.pin)%7).to_f64() }
+    }
+    a.fit()
+    a.toast="Arranged $count parts · Undo to restore the layout"
+}
+
+priv fn arrange_group(mut a:Studio,vertical:bool,distribute:bool) {
+    if a.selected.len()<2 { return }
+    let x=Vec.filled<i64>(a.p.sheets[a.sheet].parts.len(),0)
+    for i in a.selected {
+        let n=a.p.sheets[a.sheet].parts[i]
+        x[i]=if vertical { n.y.to_i64() } else { n.x.to_i64() }
+    }
+    let ids=a.selected.clone()
+    ids.sort_by { i,j => if x[i]==x[j] { i.cmp(j) } else { x[i].cmp(x[j]) } }
+    let mid=x[a.selected[0]].to_f64()
+    let start=x[ids[0]].to_f64()
+    let end=x[ids[ids.len()-1]].to_f64()
+    a.checkpoint()
+    for j in 0..ids.len() {
+        let dest=if distribute { snap(start+(end-start)*j.to_f64()/(ids.len()-1).to_f64()) } else { mid }
+        if vertical { a.p.sheets[a.sheet].parts[ids[j]].y=dest }
+        else { a.p.sheets[a.sheet].parts[ids[j]].x=dest }
+    }
+}
+
+priv fn arrange_buttons(a:Studio,mut v:ui.View<Msg>) {
+    v.row("align",ui.Box { h:fixed(33.0),gap:8.0 }) { mut v =>
+        action(mut v,"row","Align row",false,.Act("Align row"))
+        action(mut v,"col","Align column",false,.Act("Align column"))
+    }
+    if a.selected.len()>=3 {
+        v.row("spaceGroup",ui.Box { h:fixed(33.0),gap:8.0 }) { mut v =>
+            action(mut v,"x","Space across",false,.Act("Space across"))
+            action(mut v,"y","Space down",false,.Act("Space down"))
+        }
+    }
+}

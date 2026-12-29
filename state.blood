@@ -12,11 +12,14 @@ priv enum Drag { Idle, Move, Pan, Box, Route, Bend, Button }
 priv struct Revision { project: Project, sheet: u64, path: str, puzzle: u64, doc: u64 }
 pub struct Studio {
     p: Project
+    path: Vec<LiveFrame> = []
+    importing: Option<Import> = .None
     puzzle: u64 = 0
     sheet: u64 = 0
     sim: Sim = Sim {}
     table: Table = Table {}
     traces: Vec<Vec<Signal>> = []
+    watch: WatchState = WatchState {}
     trace_offset: u64 = 0
     address: u64 = 0
     undo: Vec<Revision> = []
@@ -29,6 +32,7 @@ pub struct Studio {
     origin: Pt = Pt {}
     mouse: Pt = Pt {}
     moved: bool = false
+    branch: f64 = 0.0
     link: Port = Port {}
     hover: Port = Port {}
     tool: str = ""
@@ -36,20 +40,27 @@ pub struct Studio {
     hand: bool = false
     playing: bool = false
     cycling: bool = false
+    console: Terminal = Terminal {}
+    hdl: HdlEditor = HdlEditor {}
+    timing: Timing = Timing {}
+    fpga: BoardPlan = BoardPlan {}
     hz: u64 = 2
     center: Pt = Pt {}
     scale: f64 = 1.0
     w: f64 = 920.0
     h: f64 = 700.0
+    finder: Finder = Finder {}
     query: str = ""
     folded: Vec<u64> = [3,4,5,6,7]
     pane: u64 = 0
     page: u64 = 0
+    column: u64 = 0
     file: str = ""
     doc: u64 = 0
     serial: u64 = 0
     pending: str = ""
     pending_index: u64 = 0
+    sketch: Sketch = Sketch {}
     chip_color: u64 = 0
     builder: TableBuilder = TableBuilder {}
     request: str = ""
@@ -71,6 +82,8 @@ priv enum Msg {
     Pick(str, u64)
     Edit(str)
     Query(str)
+    HdlChange(u64,ui.FieldChange)
+    SketchPointer(ui.InputEvent)
     Pointer(ui.InputEvent)
     Palette(str,u64,ui.DragEvent)
 }
@@ -82,26 +95,23 @@ priv fn fresh(move p: Project) -> Studio {
     move a
 }
 
-pub fn Studio.record(mut a: Studio) {
-    a.trace_offset=0
-    let row: Vec<Signal> = []
-    for i in 0..std.num.min(128u64,a.p.sheets[a.sheet].parts.len()) { row.push(signal(a.sim,i,0)) }
-    if a.traces.len() >= 128 { let _ = a.traces.remove(0) ?? [] }
-    a.traces.push(move row)
-}
+pub fn Studio.record(mut a: Studio) { trace_record(mut a) }
 
 pub fn Studio.refresh(mut a: Studio) {
+    a.console=Terminal {}
     a.sim = Sim {}
     settle(a.p,a.sheet,mut a.sim)
     a.traces.clear()
     a.record()
     a.table = truth(a.p,a.sheet)
     a.page = 0
+    a.column = 0
     a.cycling = false
 }
 
 pub fn Studio.live(mut a: Studio) {
-    settle(a.p,a.sheet,mut a.sim)
+    let root=a.root_sheet()
+    settle(a.p,root,mut a.sim)
     a.record()
 }
 
@@ -113,6 +123,7 @@ pub fn Studio.halt(mut a: Studio) {
 pub fn Studio.clear_tool(mut a: Studio) {
     a.tool = ""
     a.hand = false
+    a.branch = 0.0
     a.link = Port {}
     a.hover = Port {}
     a.drag = .Idle
@@ -128,6 +139,7 @@ pub fn Studio.show_sheet(mut a: Studio, i: u64) {
     a.clear_tool()
     a.deselect()
     a.sheet = i
+    a.watch=WatchState {}
     a.pane = 0
     a.refresh()
     a.fit()
@@ -143,6 +155,7 @@ pub fn Studio.checkpoint(mut a: Studio) {
 
 pub fn Studio.restore(mut a: Studio, redo: bool) {
     let r = if redo { a.redo.pop() ?? return } else { a.undo.pop() ?? return }
+    a.importing=.None
     let switched = a.doc!=r.doc
     if switched { a.clipboard = Circuit { name:"" } }
     else { a.clear_chip_copy() }
@@ -163,6 +176,7 @@ pub fn Studio.restore(mut a: Studio, redo: bool) {
 
 pub fn Studio.replace_project(mut a: Studio, move p: Project) {
     a.checkpoint()
+    a.importing=.None
     a.serial+=1
     a.doc=a.serial
     a.dirty=false
@@ -233,7 +247,12 @@ pub fn Studio.find_pin(a: Studio, pt: Pt) -> Port {
     let nearest = limit*limit
     let parts = a.p.sheets[a.sheet].parts
     for i in 0..parts.len() {
-        if std.f64.abs(parts[i].x-pt.x) > body_height(a.p,parts[i])+72.0 { continue }
+        let dx=std.f64.abs(parts[i].x-pt.x)
+        let dy=std.f64.abs(parts[i].y-pt.y)
+        let side=if parts[i].turn%2==0 { dx } else { dy }
+        if side>48.0+limit || side<48.0-limit { continue }
+        let cross=if parts[i].turn%2==0 { dy } else { dx }
+        if cross>body_height(a.p,parts[i])*0.5+limit { continue }
         for out in [false,true] {
             let count = if out { outputs(a.p,parts[i]) } else { inputs(a.p,parts[i]) }
             for j in 0..count {
@@ -277,27 +296,31 @@ pub fn Studio.find_wire(a: Studio, pt: Pt) -> u64 {
 }
 pub fn Studio.apply_row(mut a: Studio, row: u64) {
     if row >= a.table.rows.len() { return }
+    let root=a.root_sheet()
     for j in 0..a.table.nin {
-        a.p.sheets[a.sheet].parts[a.table.ids[j]].value = a.table.rows[row][j].value
+        a.p.sheets[root].parts[a.table.ids[j]].value = a.table.rows[row][j].value
     }
     a.page = row/8
     a.live()
 }
 pub fn Studio.current_row(a: Studio) -> u64 {
-    for i in 0..a.table.rows.len() {
-        let ok = for j in 0..a.table.nin {
-            if signal(a.sim,a.table.ids[j],0).value != a.table.rows[i][j].value { break false }
-        } else { true }
-        if ok { return i }
+    if a.table.rows.is_empty() { return NONE }
+    let row:u64=0
+    for j in 0..a.table.nin {
+        let s=signal(a.sim,a.table.ids[j],0)
+        if !s.known { return NONE }
+        row=(row<<a.table.widths[j]) | s.value
     }
-    NONE
+    if row<a.table.rows.len() { row } else { NONE }
 }
 pub fn Studio.advance(mut a: Studio) {
+    if a.modal=="Terminal" { terminal_tick(mut a); return }
     if a.cycling && !a.table.rows.is_empty() {
         let row = a.current_row()
         a.apply_row(if row == NONE { 0 } else { (row+1)%a.table.rows.len() })
     } else {
-        tick(a.p,a.sheet,mut a.sim)
+        let root=a.root_sheet()
+        tick(a.p,root,mut a.sim)
         a.record()
     }
     a.pulse += 1

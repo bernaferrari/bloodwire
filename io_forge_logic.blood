@@ -1,0 +1,124 @@
+namespace loom
+
+priv fn io_chip_color(color: str) -> u64 {
+    match color {
+        "#60a5fa" => 1,
+        "#2dd4bf" | "#a3e635" => 2,
+        "#f59e0b" => 3,
+        "#ff6b9d" | "#f472b6" | "#fb7185" => 5,
+        _ => 0,
+    }
+}
+
+priv fn io_web_title(name: str) -> str {
+    let count: u64 = 0
+    for i in 0..name.len() {
+        if !name.is_char_boundary(i) { continue }
+        if count == 8 { return name[0..i].clone() }
+        count += 1
+    }
+    name.clone()
+}
+
+priv fn io_fields(mut c: Circuit, i: u64, fields: str, mut extra: Map<str,u64>) -> bool {
+    let a = c.parts[i].clone()
+    let parts = fields.replace(","," ").replace("\n"," ").replace("\t"," ").replace("\r"," ").split(" ")
+    let n: u64 = 0
+    for spec in parts {
+        if spec.is_empty() { continue }
+        let pair = spec.split("=")
+        if pair.len() != 2 || pair[0] == "" || pair[0] == "i" || n == 32 { return false }
+        let key = "$i:${pair[0]}"
+        if extra.contains(key) { return false }
+        let span = pair[1].split(":")
+        if span.len() > 2 { return false }
+        let hi = std.num.parse_u64(span[0]) ?? return false
+        let lo = std.num.parse_u64(span[span.len()-1]) ?? return false
+        if lo > hi || hi >= a.bits { return false }
+        let id = c.parts.len()
+        c.parts.push(Part {kind:"slice",x:a.x+192.0,y:a.y+n.to_f64()*112.0,label:pair[0].clone(),bits:a.bits,ports:hi-lo+1,value:lo})
+        c.wires.push(Wire {src:i,dst:id})
+        extra.insert(move key,id)
+        n += 1
+    }
+    n > 0
+}
+
+// A named auxiliary output is represented once even when it fans out.
+priv fn io_web_outputs(old: IoForgeSheet, mut c: Circuit, mut extra: Map<str,u64>) -> str {
+    let qn = Set.new<str>()
+    let carry = Set.new<str>()
+    for w in old.wires {
+        if w.r#from.pin == "qn" { let _ = qn.insert(w.r#from.part.clone()) }
+        if w.r#from.pin == "c" { let _ = carry.insert(w.r#from.part.clone()) }
+    }
+    for i in 0..old.parts.len() {
+        if c.parts.len() > 50000 { return "Too many components after expansion." }
+        let item = old.parts[i]
+        let a = c.parts[i].clone()
+        let id = c.parts.len()
+        if item.kind == "fields" {
+            if !io_fields(mut c,i,item.props.fields,mut extra) { return "Invalid named bus fields." }
+        } else if item.kind == "seg7" {
+            c.parts.push(Part {kind:"seven",label:a.label.clone(),bits:7,x:a.x+160.0,y:a.y})
+            c.wires.push(Wire {src:i,dst:id})
+        } else if item.kind == "dff" && qn.contains(item.id) {
+            c.parts.push(Part {kind:"not",x:a.x+160.0,y:a.y+112.0,label:"Q̅"})
+            c.wires.push(Wire {src:i,dst:id})
+            extra.insert("$i:qn",id)
+        } else if item.kind == "counter" && carry.contains(item.id) {
+            c.parts.push(Part {kind:"compare",bits:a.bits,x:a.x+160.0,y:a.y+112.0})
+            c.parts.push(Part {kind:"power",bits:a.bits,x:a.x,y:a.y+160.0})
+            c.parts.push(Part {kind:"buffer",label:"Max",x:a.x+320.0,y:a.y+112.0})
+            c.wires.push(Wire {src:i,dst:id})
+            c.wires.push(Wire {src:id+1,dst:id,slot:1})
+            c.wires.push(Wire {src:id,pin:1,dst:id+2})
+            extra.insert("$i:c",id+2)
+        }
+    }
+    ""
+}
+
+// A selector can itself drive another selector's enable. Keep the newly
+// generated source IDs until all pending control wires have been added.
+priv fn io_enables(mut c: Circuit, list: Vec<Wire>) {
+    let outputs = Map.new<u64,u64>()
+    for signal in list {
+        let e = signal
+        if outputs.lookup(e.src) is .Some(source) { e.src = source }
+        if c.parts[e.dst].kind == "mux" { outputs.insert(e.dst,c.parts.len()) }
+        io_enable(mut c,e.dst,e)
+    }
+}
+
+// Preserve clock edges. A disabled register feeds Q back to D instead
+// of gating its clock, including the register used for a gated counter.
+priv fn io_enable(mut c: Circuit, i: u64, enable: Wire) {
+    let a = c.parts[i].clone()
+    let id = c.parts.len()
+    let x = if a.kind == "mux" { a.x+160.0 } else { a.x-160.0 }
+    c.parts.push(Part {kind:"mux",x,y:a.y+112.0,bits:a.bits,label:"Enable"})
+    if a.kind == "mux" {
+        for w in mut c.wires { if w.src == i { w.src = id } }
+        c.parts.push(Part {kind:"ground",x:a.x,y:a.y+160.0,bits:a.bits})
+        c.wires.push(Wire {src:id+1,dst:id})
+        c.wires.push(Wire {src:i,dst:id,slot:1})
+    } else {
+        if a.kind == "counter" {
+            c.parts[i].kind = "register"
+            for w in mut c.wires { if w.dst == i { w.slot = 1 } }
+            c.parts.push(Part {kind:"add",bits:a.bits,x:x-160.0,y:a.y+160.0})
+            c.parts.push(Part {kind:"constant",bits:a.bits,value:1,x:x-320.0,y:a.y+208.0})
+            c.wires.push(Wire {src:i,dst:id+1})
+            c.wires.push(Wire {src:id+2,dst:id+1,slot:1})
+            c.wires.push(Wire {src:id+1,dst:id,slot:1})
+        } else {
+            for w in mut c.wires {
+                if w.dst == i && w.slot == 0 { w.dst = id; w.slot = 1 }
+            }
+        }
+        c.wires.push(Wire {src:i,dst:id})
+        c.wires.push(Wire {src:id,dst:i})
+    }
+    c.wires.push(Wire {src:if a.kind=="mux" && enable.src==i { id } else { enable.src },pin:enable.pin,dst:id,slot:2})
+}

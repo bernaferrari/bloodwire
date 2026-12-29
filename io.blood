@@ -15,6 +15,17 @@ priv fn io_error(message: str) -> Import {
 
 pub fn write_project(p: Project) -> str { std.json.encode(p) }
 
+pub fn read_design(text:str,path:str) -> Import {
+    if text.len() > 16777216 { return io_error("Project exceeds 16 MiB.") }
+    let lower=std.text.lower(path)
+    if lower.ends_with(".vhd") || lower.ends_with(".vhdl") || (path=="-" && looks_like_vhdl(text)) { return import_vhdl(text) }
+    if lower.ends_with(".pla") || (path=="-" && looks_like_pla(text)) { return read_pla(text) }
+    if lower.ends_with(".v") || lower.ends_with(".sv") || (path=="-" && text.trim().starts_with("module ")) {
+        return import_verilog(text)
+    }
+    read_project(text)
+}
+
 pub fn read_project(text: str) -> Import {
     if text.len() > 16777216 { return io_error("Project exceeds 16 MiB.") }
     let raw = text.trim()
@@ -59,7 +70,7 @@ pub fn io_validate(p: Project) -> str {
     let library = kinds()
     for c in p.sheets {
         if c.name.len() > 1024 || c.parts.len() > 50000 || c.wires.len() > 100000 { return "Circuit exceeds size limits." }
-        if c.chip_color>=6 || std.text.char_count(c.chip_title)>8 { return "Invalid chip appearance in ${c.name}." }
+        if !marks_ok(c.marks) || c.chip_color>=6 || std.text.char_count(c.chip_title)>8 { return "Invalid chip appearance in ${c.name}." }
         for a in c.parts {
             if a.kind == "chip" {
                 if a.chip >= p.sheets.len() { return "${c.name} references a missing chip." }
@@ -67,9 +78,16 @@ pub fn io_validate(p: Project) -> str {
             if a.label.len() > 8192 || !io_coordinate(a.x) || !io_coordinate(a.y) || a.turn > 3 {
                 return "Invalid component label, position or rotation in ${c.name}."
             }
+            if a.kind=="clock" && (a.clock_low<1 || a.clock_low>65535 || a.clock_high<1 || a.clock_high>65535 || a.clock_phase>65535) {
+                return "Choose clock durations from 1 to 65535 ticks and phase from 0 to 65535."
+            }
             if a.bits < 1 || a.bits > 64 { return "Use 1 to 64 bits for ${a.kind}." }
-            if io_gate(a.kind) || a.kind == "encoder" || a.kind == "priority" || a.kind == "decoder" {
-                if a.ports < 2 || a.ports > 8 { return "Use 2 to 8 ports for ${a.kind}." }
+            if io_gate(a.kind) || a.kind == "encoder" || a.kind == "priority" || a.kind == "decoder" || a.kind == "mux" || a.kind == "demux" {
+                if a.ports < 2 || a.ports > 32 { return "Use 2 to 32 ports for ${a.kind}." }
+            }
+            if a.kind is "slice" | "zeroext" | "signext" {
+                if a.ports<1 || a.ports>64 { return "Use 1 to 64 bits on both sides of ${a.kind}." }
+                if a.kind=="slice" && a.value>63 { return "Choose a first bit from 0 to 63." }
             }
             if a.kind == "ram" || a.kind == "rom" {
                 if a.ports < 1 || a.ports > 16 || a.data.len() > (1u64 << a.ports) { return "Invalid memory address width or contents." }

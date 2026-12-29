@@ -17,6 +17,19 @@ priv fn sim_fault() -> Signal { Signal { known: false, fault: true } }
 priv fn sim_word(n: u64) -> Signal { Signal { value: n } }
 priv fn sim_bool(b: bool) -> Signal { sim_word(if b { 1 } else { 0 }) }
 
+/// All instances share the simulation tick. The initial value chooses the
+/// starting segment, then phase advances the position within the period.
+pub fn clock_level(a: Part, ticks: u64) -> u64 {
+    if a.clock_low == 1 && a.clock_high == 1 { return (ticks ^ a.value ^ a.clock_phase) & 1 }
+    let low = std.num.clamp(a.clock_low, 1u64, 65535u64)
+    let high = std.num.clamp(a.clock_high, 1u64, 65535u64)
+    let period = low + high
+    let offset = if a.value & 1 == 0 { 0 } else { low }
+    // Reduce ticks first to keep the sum safe even at the counter limit.
+    let position = (ticks % period + a.clock_phase % period + offset) % period
+    if position < low { 0 } else { 1 }
+}
+
 priv fn sim_mask(bits: u64) -> u64 {
     if bits >= 64 { std.u64.MAX } else { (1 << bits) - 1 }
 }
@@ -28,16 +41,35 @@ priv fn sim_partial(value: u64, unknown: u64, mask: u64) -> Signal {
 
 @derive(Copy)
 priv struct SimDriver {
-    node: u64
+    node: u64 = std.u64.MAX
+    pin: u64 = 0
+    next: u64 = std.u64.MAX
+    mismatch: bool = false
+}
+
+@derive(Copy)
+priv struct SimEdge {
+    dst: u64
     pin: u64
-    mismatch: bool
+    slot: u64
+}
+
+@derive(Copy)
+priv struct SimSource {
+    sheet: u64
+    part: u64
+    node: u64
+    clock: bool
+    last: u64
 }
 
 priv struct SimNode {
+    child:u64 = std.u64.MAX
     sheet: u64
     part: u64
-    drivers: Vec<Vec<SimDriver>>
-    fanout: Vec<u64> = []
+    drivers: Vec<SimDriver>
+    multiple: bool = false
+    fanout: Vec<SimEdge> = []
     ins: Vec<Signal>
     outs: Vec<Signal>
     visible: u64
@@ -48,6 +80,9 @@ priv struct SimNode {
     memory: Map<u64, Signal>
     random_state: u64
     sequential: bool
+    latched: bool
+    transparent: bool
+    sampling: bool = false
 }
 
 /// Compiled instance graph. Replace with Sim {} after structural edits.
@@ -60,7 +95,8 @@ pub struct Sim {
     priv count: u64 = 0
     priv ready: bool = false
     priv nodes: Vec<SimNode> = []
-    priv sources: Vec<u64> = []
+    priv sources: Vec<SimSource> = []
+    priv extra: Vec<SimDriver> = []
     priv queue: Vec<u64> = []
     priv sample: Vec<u64> = []
     priv visiting: Vec<u64> = []
@@ -83,9 +119,22 @@ pub fn incoming(s: Sim, part: u64, pin: u64) -> Signal {
 }
 
 priv fn sim_connect(mut s: Sim, src: u64, pin: u64, dst: u64, slot: u64, mismatch: bool) {
-    s.nodes[src].fanout.push(dst)
-    s.nodes[dst].drivers[slot].push(SimDriver { node: src, pin: pin, mismatch: mismatch })
+    // Each pin stores its first driver inline. Only shared buses need a
+    // list. Propagation can write directly into ordinary single-driver pins.
+    let first = s.nodes[dst].drivers[slot]
+    if first.node == std.u64.MAX {
+        s.nodes[dst].drivers[slot] = SimDriver { node: src, pin, mismatch }
+        let value = s.nodes[src].outs[pin]
+        s.nodes[dst].ins[slot] = if mismatch { sim_fault() } else { value }
+    } else {
+        let index = s.extra.len()
+        s.extra.push(SimDriver { node: src, pin, next: first.next })
+        s.nodes[dst].drivers[slot].next = index
+        s.nodes[dst].drivers[slot].mismatch = first.mismatch || mismatch
+        s.nodes[dst].multiple = true
+    }
     if mismatch { s.error = "Wire joins different bit widths" }
+    else { s.nodes[src].fanout.push(SimEdge { dst, pin, slot }) }
 }
 
 priv fn sim_queue(mut s: Sim, i: u64) {
@@ -100,11 +149,35 @@ priv fn sim_reject(mut s: Sim, why: str) {
     s.invalid = true
 }
 
+// Scan each referenced definition once. A wide chip may have thousands of
+// endpoints, so finding a port by scanning the whole child per wire would
+// make compilation quadratic.
+priv struct SimInterface {
+    ready: bool = false
+    ins: Vec<u64> = []
+    outs: Vec<u64> = []
+}
+
+priv fn sim_interface(c: Circuit, mut ports: SimInterface) {
+    if ports.ready { return }
+    ports.ready = true
+    for i in 0..c.parts.len() {
+        if c.parts[i].kind == "input" { ports.ins.push(i) }
+        if c.parts[i].kind == "output" { ports.outs.push(i) }
+    }
+}
+
+priv fn sim_pin_bits(p: Project, ports: Vec<SimInterface>, a: Part, out: bool, pin: u64) -> u64 {
+    if a.kind != "chip" { return width(p, a, out, pin) }
+    let index = if out { ports[a.chip].outs[pin] } else { ports[a.chip].ins[pin] }
+    sim_bits(p.sheets[a.chip].parts[index])
+}
+
 // A chip has a second, internal set of pins: forward its inputs to the
 // nested input nodes, and receive the nested outputs on private slots.
 // This lets even a clock crossing multiple sheet boundaries settle in one
 // global event queue before any register samples.
-priv fn sim_compile(p: Project, sheet: u64, mut s: Sim) {
+priv fn sim_compile(p: Project, sheet: u64, mut s: Sim, mut ports: Vec<SimInterface>) {
     if sheet >= p.sheets.len() {
         sim_reject(mut s, "Missing sheet")
         return
@@ -121,12 +194,16 @@ priv fn sim_compile(p: Project, sheet: u64, mut s: Sim) {
     }
     s.visiting.push(sheet)
     let tunnels: Map<str, u64> = Map.new()
-    let destinations: Vec<u64> = []
+    let destinations = Vec.with_capacity<u64>(count)
     for i in 0..count {
         let a = p.sheets[sheet].parts[i]
         let k = a.kind
-        let ni = inputs(p, a)
-        let no = outputs(p, a)
+        if k == "chip" {
+            if a.chip >= ports.len() { sim_reject(mut s, "Missing sheet"); return }
+            sim_interface(p.sheets[a.chip], mut ports[a.chip])
+        }
+        let ni = if k == "chip" { ports[a.chip].ins.len() } else { inputs(p, a) }
+        let no = if k == "chip" { ports[a.chip].outs.len() } else { outputs(p, a) }
         let in_count = if k == "chip" { ni + no } else if k == "input" && start > 0 { 1 } else { ni }
         let out_count = if k == "chip" { ni + no } else { std.num.max(1, no) }
         s.slots += in_count + out_count
@@ -134,20 +211,24 @@ priv fn sim_compile(p: Project, sheet: u64, mut s: Sim) {
             sim_reject(mut s, "Too many pins")
             return
         }
-        let seq = k is "dff" | "tff" | "register" | "jkff" | "srff" | "counter" | "random" | "ram" | "shiftreg"
+        let seq = k is "dlatch" | "dff" | "tff" | "register" | "jkff" | "srff" | "counter" | "random" | "ram" | "shiftreg"
         let node = SimNode {
-            sheet: sheet, part: i, drivers: Vec.filled(in_count, []),
+            sheet: sheet, part: i, drivers: Vec.filled(in_count, SimDriver {}),
             ins: Vec.filled(in_count, sim_z()), outs: Vec.filled(out_count, sim_x()),
             visible: if k == "chip" { no } else { out_count },
             stored: sim_word(a.value & sim_mask(sim_bits(a))), last_clock: sim_x(),
-            sequential: seq, memory: Map.new(),
+            sequential: seq, latched: seq && k != "ram" && k != "dlatch",
+            transparent: k == "dlatch", memory: Map.new(),
             random_state: if a.value == 0 { 0xb51b246ce8013a5b } else { a.value },
         }
+        if node.latched { sim_eval(mut node, a, 0) }
         let at = start + i
         s.nodes.push(move node)
         sim_queue(mut s, at)
         if (k == "input" && start == 0) || k is "clock" | "button" | "constant" {
-            s.sources.push(at)
+            let clock = k == "clock"
+            let last = if clock { clock_level(a, s.ticks) } else { a.value }
+            s.sources.push(SimSource { sheet, part: i, node: at, clock, last })
         }
         let dst = at
         if k == "tunnel" && !a.label.is_empty() {
@@ -167,51 +248,68 @@ priv fn sim_compile(p: Project, sheet: u64, mut s: Sim) {
         }
         let src = p.sheets[sheet].parts[w.src]
         let dst = p.sheets[sheet].parts[w.dst]
-        if w.pin >= outputs(p, src) || w.slot >= inputs(p, dst) {
+        let no = if src.kind == "chip" { ports[src.chip].outs.len() } else { outputs(p, src) }
+        let ni = if dst.kind == "chip" { ports[dst.chip].ins.len() } else { inputs(p, dst) }
+        if w.pin >= no || w.slot >= ni {
             s.error = "Wire references missing pin"
             continue
         }
-        let mismatch = width(p, src, true, w.pin) != width(p, dst, false, w.slot)
+        let mismatch = sim_pin_bits(p, ports, src, true, w.pin) != sim_pin_bits(p, ports, dst, false, w.slot)
         sim_connect(mut s, start + w.src, w.pin, destinations[w.dst], w.slot, mismatch)
     }
     for i in 0..count {
         let a = p.sheets[sheet].parts[i]
         if a.kind != "chip" { continue }
         let child = s.nodes.len()
-        sim_compile(p, a.chip, mut s)
+        s.nodes[start+i].child=child
+        sim_compile(p, a.chip, mut s, mut ports)
         if s.invalid { return }
-        let next_in = outputs(p, a)
-        let next_out = inputs(p, a)
-        for j in 0..p.sheets[a.chip].parts.len() {
-            let k = p.sheets[a.chip].parts[j].kind
-            if k == "input" {
-                sim_connect(mut s, start + i, next_in, child + j, 0, false)
-                next_in += 1
-            } else if k == "output" {
-                sim_connect(mut s, child + j, 0, start + i, next_out, false)
-                next_out += 1
-            }
+        let ni = ports[a.chip].ins.len()
+        let no = ports[a.chip].outs.len()
+        for j in 0..ni {
+            sim_connect(mut s, start + i, no + j, child + ports[a.chip].ins[j], 0, false)
+        }
+        for j in 0..no {
+            sim_connect(mut s, child + ports[a.chip].outs[j], 0, start + i, ni + j, false)
         }
     }
     let _ = s.visiting.pop() ?? 0
 }
 
-priv fn sim_resolve(s: Sim, i: u64, pin: u64) -> Signal {
-    let result = sim_z()
-    for d in s.nodes[i].drivers[pin] {
-        if d.mismatch { return sim_fault() }
+priv fn sim_resolve(s: Sim, first: SimDriver) -> Signal {
+    if first.mismatch { return sim_fault() }
+    let high: u64 = 0
+    let low: u64 = 0
+    let unknown: u64 = 0
+    let driven = false
+    let d = first
+    loop {
         let x = s.nodes[d.node].outs[d.pin]
-        if x.floating { continue }
-        if x.fault { return sim_fault() }
-        if result.floating {
-            result = x
-        } else if result.known && x.known && result.value != x.value {
-            return sim_fault()
-        } else if result != x {
-            result = sim_x()
+        if !x.floating {
+            if x.fault { return sim_fault() }
+            driven = true
+            high |= x.value
+            low |= ~(x.value | sim_unknown(x))
+            unknown |= sim_unknown(x)
+            if high & low != 0 { return sim_fault() }
         }
+        if d.next == std.u64.MAX { break }
+        d = s.extra[d.next]
     }
-    result
+    if driven { sim_partial(high, unknown, std.u64.MAX) } else { sim_z() }
+}
+
+priv fn sim_forward(mut s: Sim, i: u64) {
+    for k in 0..s.nodes[i].fanout.len() {
+        let e = s.nodes[i].fanout[k]
+        let source = s.nodes[e.dst].drivers[e.slot]
+        if source.next == std.u64.MAX {
+            let value = s.nodes[i].outs[e.pin]
+            if value == s.nodes[e.dst].ins[e.slot] { continue }
+            s.nodes[e.dst].ins[e.slot] = value
+        }
+        sim_queue(mut s, e.dst)
+    }
 }
 
 priv fn sim_propagate(p: Project, mut s: Sim) {
@@ -231,27 +329,50 @@ priv fn sim_propagate(p: Project, mut s: Sim) {
                 return
             }
             s.nodes[i].pending = false
-            for k in 0..s.nodes[i].ins.len() {
-                let value = sim_resolve(s, i, k)
-                s.nodes[i].ins[k] = value
+            if s.nodes[i].multiple {
+                for k in 0..s.nodes[i].ins.len() {
+                    let first = s.nodes[i].drivers[k]
+                    if first.next == std.u64.MAX { continue }
+                    let value = sim_resolve(s, first)
+                    s.nodes[i].ins[k] = value
+                }
             }
+            if !s.nodes[i].latched {
+                let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
+                let ticks = s.ticks
+                sim_eval(mut s.nodes[i], a, ticks)
+                if s.nodes[i].changed { sim_forward(mut s, i) }
+            }
+            if s.nodes[i].sequential && !s.nodes[i].sampling {
+                let clk = s.nodes[i].ins.len() - 1
+                // A transparent latch can change on data alone. Commit
+                // its held word only after all same-step inputs settle.
+                if s.nodes[i].transparent || s.nodes[i].ins[clk] != s.nodes[i].last_clock {
+                    s.nodes[i].sampling = true
+                    s.sample.push(i)
+                }
+            }
+        }
+        s.queue.clear()
+        // Capture from the same snapshot. Publish only once every active
+        // register has sampled, including registers inside child sheets.
+        let writes: u64 = 0
+        for k in 0..s.sample.len() {
+            let i = s.sample[k]
+            s.nodes[i].sampling = false
+            let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
+            if sim_capture(mut s.nodes[i], a) {
+                s.sample[writes] = i
+                writes += 1
+            }
+        }
+        for k in 0..writes {
+            let i = s.sample[k]
+            if !s.nodes[i].latched { sim_queue(mut s, i); continue }
             let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
             let ticks = s.ticks
             sim_eval(mut s.nodes[i], a, ticks)
-            if s.nodes[i].changed {
-                for k in 0..s.nodes[i].fanout.len() {
-                    let dst = s.nodes[i].fanout[k]
-                    sim_queue(mut s, dst)
-                }
-            }
-            if s.nodes[i].sequential { s.sample.push(i) }
-        }
-        s.queue.clear()
-        // No output is published until every active element has sampled.
-        for k in 0..s.sample.len() {
-            let i = s.sample[k]
-            let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
-            if sim_capture(mut s.nodes[i], a) { sim_queue(mut s, i) }
+            if s.nodes[i].changed { sim_forward(mut s, i) }
         }
         s.sample.clear()
     }
@@ -263,12 +384,20 @@ pub fn settle(p: Project, sheet: u64, mut s: Sim) {
         return
     }
     if !s.ready || s.root != sheet || s.count != p.sheets[sheet].parts.len() {
-        s = Sim { root: sheet, count: p.sheets[sheet].parts.len(), ready: true }
-        sim_compile(p, sheet, mut s)
+        let count = p.sheets[sheet].parts.len()
+        let reserved = std.num.min(count, 100000u64)
+        s = Sim { root: sheet, count, ready: true, nodes: Vec.with_capacity(reserved), queue: Vec.with_capacity(reserved) }
+        let ports = Vec.filled<SimInterface>(p.sheets.len(), SimInterface {})
+        sim_compile(p, sheet, mut s, mut ports)
     } else if !s.invalid {
         for j in 0..s.sources.len() {
-            let idx = s.sources[j]
-            sim_queue(mut s, idx)
+            let src = s.sources[j]
+            let a = p.sheets[src.sheet].parts[src.part]
+            let value = if src.clock { clock_level(a, s.ticks) } else { a.value }
+            if value != src.last {
+                s.sources[j].last = value
+                sim_queue(mut s, src.node)
+            }
         }
     }
     if !s.invalid { sim_propagate(p, mut s) }
@@ -276,6 +405,6 @@ pub fn settle(p: Project, sheet: u64, mut s: Sim) {
 
 pub fn tick(p: Project, sheet: u64, mut s: Sim) {
     if !s.ready || s.root != sheet { settle(p, sheet, mut s) }
-    s.ticks += 1
+    s.ticks = std.u64.wrapping_add(s.ticks, 1)
     settle(p, sheet, mut s)
 }

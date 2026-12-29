@@ -23,7 +23,7 @@ priv fn io_hdl_module(sheet: u64) -> str { if sheet == 0 { "top" } else { "chip_
 priv fn io_mask(bits: u64) -> u64 { std.u64.MAX >> (64 - bits) }
 
 priv fn io_hdl_state(k: str) -> bool {
-    k is "counter" | "register" | "dff" | "jkff" | "srff" | "tff" | "shiftreg"
+    k is "counter" | "register" | "dlatch" | "dff" | "jkff" | "srff" | "tff" | "shiftreg"
 }
 
 priv fn io_hdl_observer(k: str) -> bool {
@@ -74,7 +74,16 @@ priv fn io_hdl_memory(mut body: str, a: Part, i: u64, ins: Vec<str>, y: str) {
     if a.kind == "ram" { body.push("  always @(posedge ${ins[3]}) if (${ins[2]}) mem$i[${ins[0]}] <= ${ins[1]};\n") }
 }
 
-priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>) {
+priv fn step_clock(p:Project) -> bool {
+    for c in p.sheets {
+        for n in c.parts {
+            if n.kind=="clock" && (n.clock_high!=1 || n.clock_low!=1) { return true }
+        }
+    }
+    false
+}
+
+priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>, stepped:bool) {
     let n = a.bits
     let k = a.kind
     let y = io_hdl_wire(i, 0)
@@ -91,6 +100,13 @@ priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>) {
         body.push("  initial begin state$i = 64'd$seed; word$i = 64'd${a.value}; end\n")
         body.push("  always @(posedge $l) begin state$i <= c$i; word$i <= c$i; end\n")
         body.push("  assign $y = word$i;\n")
+        return
+    }
+    if k == "dlatch" {
+        // The conditional operator merges agreeing lanes for an unknown
+        // enable. OR with zero converts floating data to a stored X.
+        body.push("  initial $y = ${n}'d${a.value & io_mask(n)};\n")
+        body.push("  always @* $y <= $r ? ($l | ${n}'b0) : $y;\n")
         return
     }
     if io_hdl_state(k) {
@@ -119,8 +135,17 @@ priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>) {
             body.push("  assign $y = ${n}'d$value;\n")
         },
         "clock" => {
-            let inv = if a.value & 1 == 1 { "~" } else { "" }
-            body.push("  assign $y = ${inv}tick;\n")
+            if stepped {
+                let period=a.clock_high+a.clock_low
+                let start=(a.clock_phase+if (a.value&1)==1 { a.clock_low } else { 0 })%period
+                let size=sim_select(period)
+                body.push("  reg [${size-1}:0] pos$i = $start;\n")
+                body.push("  always @(posedge tick) pos$i <= (pos$i == ${period-1}) ? 0 : pos$i + 1'b1;\n")
+                body.push("  assign $y = pos$i >= ${a.clock_low};\n")
+            } else {
+                let inv = if clock_level(a,0)==1 { "~" } else { "" }
+                body.push("  assign $y = ${inv}tick;\n")
+            }
         },
         "buffer" => body.push("  assign $y = $l;\n"),
         "pullup" | "pulldown" => {
@@ -141,9 +166,32 @@ priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>) {
         },
         "not" => body.push("  assign $y = ~$l;\n"),
         "neg" => body.push("  assign $y = -$l;\n"),
-        "tristate" => body.push("  assign $y = $r ? $l : ${n}'bz;\n"),
-        "mux" => body.push("  assign $y = $s ? $r : $l;\n"),
-        "demux" => body.push("  assign $y = $r ? 0 : $l;\n  assign $z = $r ? $l : 0;\n"),
+        "nmos" | "tristate" => body.push("  assign $y = $r ? $l : ${n}'bz;\n"),
+        "pmos" => body.push("  assign $y = ~$r ? $l : ${n}'bz;\n"),
+        "cmos" => body.push("  assign $y = ($r | ~$s) ? $l : ${n}'bz;\n"),
+        "invtri" => body.push("  assign $y = $r ? ~$l : ${n}'bz;\n"),
+        "mux" => {
+            let sel=ins[a.ports]
+            let expression=if a.ports==2 { "$s ? $r : $l" } else { "${n}'d0" }
+            if a.ports>2 {
+                for j in 0..a.ports { expression="$sel == $j ? ${ins[j]} : ($expression)" }
+            }
+            body.push("  assign $y = $expression;\n")
+        },
+        "demux" => {
+            for j in 0..a.ports { body.push("  assign ${io_hdl_wire(i,j)} = ($r == $j) ? $l : ${n}'d0;\n") }
+        },
+        "bitselect" => body.push("  assign $y = $l >> $r;\n"),
+        "slice" => body.push("  assign $y = $l >> ${a.value};\n"),
+        "signext" => body.push("  assign $y = $$signed($l);\n"),
+        "zeroext" => body.push("  assign $y = $l;\n"),
+        "ashr" => body.push("  assign $y = $$signed($l) >>> $r;\n"),
+        "barrel" => {
+            let roll_l="(($l << ($r % $n)) | ($l >> ($n - $r % $n)))"
+            let roll_r="(($l >> ($r % $n)) | ($l << ($n - $r % $n)))"
+            body.push("  wire ${io_hdl_range(n)}asr$i = $$signed($l) >>> $r;\n")
+            body.push("  assign $y = $s == 0 ? ($l << $r) : $s == 1 ? ($l >> $r) : $s == 2 ? asr$i : $s == 3 ? $roll_l : $s == 4 ? $roll_r : ${n}'d0;\n")
+        },
         "add" | "sub" => {
             let op = if k == "add" { "+" } else { "-" }
             body.push("  assign {$z, $y} = $l $op $r $op $s;\n")
@@ -185,7 +233,7 @@ priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>) {
 
 priv fn io_hdl_in(i: u64, pin: u64) -> str { "i${i}_$pin" }
 
-priv fn io_hdl_sheet(mut doc: str, p: Project, sheet: u64, clocked: bool) {
+priv fn io_hdl_sheet(mut doc: str, p: Project, sheet: u64, clocked: bool, stepped:bool) {
     let c = p.sheets[sheet]
     let ports: Vec<str> = []
     let declarations: str = ""
@@ -247,7 +295,7 @@ priv fn io_hdl_sheet(mut doc: str, p: Project, sheet: u64, clocked: bool) {
                 }
             }
             body.push("  ${io_hdl_module(a.chip)} u$i(${std.text.join(links,", ")});\n")
-        } else { io_hdl_logic(mut body, a, i, ins) }
+        } else { io_hdl_logic(mut body, a, i, ins, stepped) }
     }
     doc.push("module ${io_hdl_module(sheet)}(\n  ${std.text.join(ports,",\n  ")}\n);\n")
     doc.push(declarations)
@@ -262,7 +310,9 @@ pub fn verilog(p: Project) -> str {
         for a in c.parts { if a.kind == "clock" { clocked = true } }
     }
     let doc = "// Bitloom | Verilog-2005\n`default_nettype none\n"
-    for i in 0..p.sheets.len() { io_hdl_sheet(mut doc, p, i, clocked) }
+    let stepped=step_clock(p)
+    if stepped { doc.push("// Each rising edge of tick advances all clocks by one simulator step.\n") }
+    for i in 0..p.sheets.len() { io_hdl_sheet(mut doc, p, i, clocked, stepped) }
     doc.push("`default_nettype wire\n")
     doc
 }

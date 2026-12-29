@@ -1,0 +1,70 @@
+namespace loom
+
+priv fn vhd_clock(mut decl: str, mut body: str, a: Part, i: u64, y: str, stepped: bool) {
+    if !stepped {
+        let value = if clock_level(a,0) == 0 { "tick" } else { "not tick" }
+        body.push("  ${y}(0) <= $value;\n")
+        return
+    }
+    let period = a.clock_high + a.clock_low
+    let start = (a.clock_phase + if a.value & 1 == 1 { a.clock_low } else { 0 }) % period
+    decl.push("  signal pos$i : natural range 0 to ${period - 1} := $start;\n")
+    body.push("  process(tick) begin\n    if rising_edge(tick) then\n")
+    body.push("      if pos$i = ${period - 1} then pos$i <= 0; else pos$i <= pos$i + 1; end if;\n")
+    body.push("    end if;\n  end process;\n  ${y}(0) <= '1' when pos$i >= ${a.clock_low} else '0';\n")
+}
+
+priv fn vhd_memory(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>, y: str) {
+    let size = 1u64 << a.ports
+    let addr = ins[0]
+    let index = "to_integer(unsigned($addr))"
+    let storage = if a.kind == "ram" { "signal" } else { "constant" }
+    decl.push("  type bank$i is array (0 to ${size - 1}) of ${vhd_type(a.bits)};\n  $storage mem$i : bank$i := (\n")
+    for j in 0..a.data.len() {
+        if a.data[j] != 0 { decl.push("    $j => ${vhd_word(a.bits,a.data[j])},\n") }
+    }
+    decl.push("    others => (others => '0'));\n")
+    body.push("  $y <= (others => 'X') when is_x($addr) else mem${i}($index);\n")
+    if a.kind == "ram" {
+        body.push("  process(${ins[3]}) begin\n    if rising_edge(${ins[3]}(0)) and not is_x($addr) then\n")
+        body.push("      if ${ins[2]}(0) = '1' then mem${i}($index) <= to_x01(${ins[1]});\n")
+        body.push("      elsif ${ins[2]}(0) /= '0' then mem${i}($index) <= (others => 'X'); end if;\n")
+        body.push("    end if;\n  end process;\n")
+    }
+}
+
+priv fn vhd_storage(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>, y: str, z: str) {
+    let clk = ins[ins.len() - 1]
+    let d = ins[0]
+    let w = a.bits
+    if a.kind == "dlatch" {
+        body.push("  process(all) begin\n    if ${clk}(0) = '1' then $y <= to_x01($d);\n")
+        body.push("    elsif ${clk}(0) /= '0' then\n      for j in $y'range loop\n")
+        body.push("        if ${y}(j) /= ${d}(j) then ${y}(j) <= 'X'; end if;\n      end loop;\n    end if;\n  end process;\n")
+        return
+    }
+    body.push("  process($clk)\n")
+    if a.kind == "random" {
+        let seed = if a.value == 0 { 0xb51b246ce8013a5b } else { a.value }
+        decl.push("  signal state$i : unsigned(63 downto 0) := ${vhd_word(64,seed)};\n")
+        body.push("    variable r : unsigned(63 downto 0);\n")
+    }
+    body.push("  begin\n    if rising_edge(${clk}(0)) then\n")
+    match a.kind {
+        "counter" => body.push("      $y <= std_logic_vector(unsigned($y) + 1);\n"),
+        "random" => {
+            body.push("      r := state$i xor shift_left(state$i, 13);\n      r := r xor shift_right(r, 7);\n")
+            body.push("      r := r xor shift_left(r, 17);\n      state$i <= r;\n      $y <= std_logic_vector(r(${w-1} downto 0));\n")
+        },
+        "shiftreg" => body.push("      $y <= std_logic_vector(shift_left(unsigned($y), 1) or resize(unsigned(to_x01($d)), $w));\n"),
+        "tff" => body.push("      $y <= $y xor $d;\n"),
+        "jkff" => body.push("      $y <= ($d and not $y) or (not ${ins[1]} and $y);\n"),
+        "srff" => {
+            body.push("      for j in $y'range loop\n        if ${d}(j) = '1' and ${ins[1]}(j) = '1' then ${y}(j) <= 'X';\n")
+            body.push("        else ${y}(j) <= (${d}(j) or ${y}(j)) and not ${ins[1]}(j); end if;\n      end loop;\n")
+        },
+        _ => body.push("      $y <= to_x01($d);\n"),
+    }
+    body.push("    end if;\n  end process;\n")
+    if a.kind == "shiftreg" { body.push("  ${z}(0) <= ${y}(${w-1});\n") }
+}

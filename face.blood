@@ -1,0 +1,155 @@
+namespace loom
+
+priv struct Sketch {
+    lines:Vec<Mark> = []
+    erased:Vec<Vec<Mark>> = []
+    tool:u64 = 0
+    snap:bool = false
+    active:bool = false
+    origin:Pt = Pt {}
+    end:Pt = Pt {}
+    first:u64 = 0
+}
+
+priv fn marks_ok(lines:Vec<Mark>) -> bool {
+    if lines.len()>192 { return false }
+    for m in lines {
+        if !(m.x>=-30.0 && m.x<=30.0 && m.u>=-30.0 && m.u<=30.0 &&
+             m.y>=-22.0 && m.y<=22.0 && m.v>=-22.0 && m.v<=22.0) { return false }
+    }
+    true
+}
+
+priv fn sketch_back(mut d:Sketch) {
+    if d.lines.is_empty() { return }
+    let start=d.lines.len()-1
+    while start!=0 && !d.lines[start].start { start-=1 }
+    d.erased.push(d.lines.slice(start,d.lines.len()))
+    d.lines=d.lines.slice(0,start)
+}
+
+priv fn sketch_command(mut d:Sketch,i:u64) {
+    d.active=false
+    if i<3 { d.tool=i; return }
+    if i==3 { d.snap=!d.snap; return }
+    if i==4 { sketch_back(mut d); return }
+    if i==5 {
+        let group=d.erased.pop() ?? return
+        for m in group { d.lines.push(m) }
+        return
+    }
+    if i==6 && !d.lines.is_empty() { d.erased.push(move d.lines); d.lines=[] }
+}
+
+priv fn sketch_line(mut d:Sketch,x:f64,y:f64,u:f64,v:f64) {
+    if d.lines.len()<192 {
+        let first=d.lines.len()==d.first
+        d.lines.push(Mark { x,y,u,v,start:first })
+    }
+}
+
+priv fn sketch_pointer(mut d:Sketch,e:ui.InputEvent) {
+    let pt=Pt { x:(e.x.to_f64()-232.0)/6.0,y:(e.y.to_f64()-156.0)/6.0 }
+    if d.snap {
+        pt.x=std.f64.round(pt.x/4.0)*4.0
+        pt.y=std.f64.round(pt.y/4.0)*4.0
+    }
+    pt.x=std.num.clamp(pt.x,-30.0,30.0)
+    pt.y=std.num.clamp(pt.y,-22.0,22.0)
+    match e.kind {
+        .Down { button,.. } => {
+            if button!=.Left || d.lines.len()>=192 { return }
+            d.active=true
+            d.origin=pt
+            d.end=pt
+            d.first=d.lines.len()
+        }
+        .Move | .Up { .. } => {
+            if !d.active { return }
+            let done=e.kind is .Up { .. }
+            let p=d.origin
+            d.end=pt
+            if d.tool==0 {
+                if pt!=p || (done && d.first==d.lines.len()) {
+                    sketch_line(mut d,p.x,p.y,pt.x,pt.y)
+                    d.origin=pt
+                }
+            } else if done && d.tool==1 {
+                sketch_line(mut d,p.x,p.y,pt.x,pt.y)
+            } else if done && d.lines.len()<=188 {
+                sketch_line(mut d,p.x,p.y,pt.x,p.y)
+                sketch_line(mut d,pt.x,p.y,pt.x,pt.y)
+                sketch_line(mut d,pt.x,pt.y,p.x,pt.y)
+                sketch_line(mut d,p.x,pt.y,p.x,p.y)
+            }
+            if done {
+                d.active=false
+                if d.lines.len()>d.first { d.erased.clear() }
+            }
+        }
+        .Cancel => {
+            if d.active { d.lines=d.lines.slice(0,d.first) }
+            d.active=false
+        }
+        _ => {}
+    }
+}
+
+priv fn face_draw(mut c:ui.canvas.Ctx, p:Pen, lines:Vec<Mark>, ink:u32) {
+    let st=stroke(ink,std.num.max(0.9f32,p.z*2.25))
+    for m in lines {
+        let u=p.at(m.x.to_f32(),m.y.to_f32())
+        let v=p.at(m.u.to_f32(),m.v.to_f32())
+        if m.x==m.u && m.y==m.v { dot(mut c,u,p.z*1.125,color(ink)) }
+        else { c.line(u,v,st) }
+    }
+}
+
+priv fn face_editor(a:Studio,mut v:ui.View<Msg>) {
+    let d=a.sketch
+    v.row("tools",ui.Box { h:fixed(34.0),align:.Center,gap:4.0 }) { mut v =>
+        for i in 0..3u64 {
+            action(mut v,"t$i",["Pen","Line","Box"][i],d.tool==i,.Pick("Sketch",i))
+        }
+        spring(mut v)
+        icon(mut v,"snap","grid","Snap to grid",d.snap,.Pick("Sketch",3))
+        icon(mut v,"undo","arrow.uturn.backward","Undo stroke",false,.Pick("Sketch",4))
+        icon(mut v,"redo","arrow.uturn.forward","Redo stroke",false,.Pick("Sketch",5))
+        icon(mut v,"clear","trash","Clear drawing",false,.Pick("Sketch",6))
+    }
+    let ink=chip_ink(a.chip_color)
+    v.stack("pad",ui.Box { w:fixed(464.0),h:fixed(312.0),style:card(mut v,CANVAS,10.0,EDGE) }) { mut v =>
+        let area=ui.Size { w:464.0,h:312.0 }
+        let p=Pen { x:232.0,y:156.0,z:6.0 }
+        v.canvas("grid",area) { mut c,_ =>
+            frame(mut c,p,62.0,46.0,2.0,stroke(EDGE,1.0))
+            for i in 0..15u64 {
+                for j in 0..11u64 {
+                    dot(mut c,p.at(i.to_f32()*4.0-28.0,j.to_f32()*4.0-20.0),if d.snap { 1.7 } else { 1.1 },color(if d.snap { LOW } else { EDGE }))
+                }
+            }
+        }
+        v.canvas("drawing",area) { mut c,_ =>
+            face_draw(mut c,p,d.lines,ink)
+            if d.active && d.tool>0 {
+                let q=p.at(d.origin.x.to_f32(),d.origin.y.to_f32())
+                let r=p.at(d.end.x.to_f32(),d.end.y.to_f32())
+                let st=stroke(ink,12.5)
+                if d.tool==1 { c.line(q,r,st) }
+                else {
+                    line(mut c,q.x,q.y,r.x,q.y,st)
+                    line(mut c,r.x,q.y,r.x,r.y,st)
+                    line(mut c,r.x,r.y,q.x,r.y,st)
+                    line(mut c,q.x,r.y,q.x,q.y,st)
+                }
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.pointer()) { move ev => .Send(Msg.SketchPointer(move ev)) }
+    if d.lines.len()>188 { sub(mut v,"help","Drawing full. Undo a stroke to make more room.") }
+    else { sub(mut v,"help","Your drawing replaces the title inside the chip. Clear to restore it.") }
+    v.row("buttons",ui.Box { h:fixed(36.0),gap:7.0,align:.Center,justify:.End }) { mut v =>
+        action(mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(mut v,"done","Preview",true,.Act("Preview symbol"))
+    }
+}

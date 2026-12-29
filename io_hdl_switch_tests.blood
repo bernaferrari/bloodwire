@@ -1,0 +1,38 @@
+namespace loom
+
+test "switch and latch exports use full bus widths and level-sensitive storage" {
+    let p = sim_board([
+        sim_component("input", 4, 0), sim_component("input", 1, 0), sim_component("input", 1, 1),
+        sim_component("nmos", 4, 0), sim_component("pmos", 4, 0), sim_component("cmos", 4, 0),
+        sim_component("invtri", 4, 0), sim_component("dlatch", 4, 6), sim_component("output", 4, 0),
+    ], [sim_link(2, 5, 2), sim_link(7, 8, 0)])
+    for i in 3..8 {
+        p.sheets[0].wires.push(sim_link(0, i, 0))
+        p.sheets[0].wires.push(sim_link(1, i, 1))
+    }
+    let doc = verilog(p)
+    assert doc.contains("assign n3_0 = i3_1 ? i3_0 : 4'bz;")
+    assert doc.contains("assign n4_0 = ~i4_1 ? i4_0 : 4'bz;")
+    assert doc.contains("assign n5_0 = (i5_1 | ~i5_2) ? i5_0 : 4'bz;")
+    assert doc.contains("assign n6_0 = i6_1 ? ~i6_0 : 4'bz;")
+    assert doc.contains("reg [3:0] n7_0;")
+    assert doc.contains("initial n7_0 = 4'd6;")
+    assert doc.contains("always @* n7_0 <= i7_1 ? (i7_0 | 4'b0) : n7_0;")
+    assert !doc.contains("posedge")
+    assert !truth(p, 0).error.is_empty()
+}
+
+test "switch timing treats an enabled path as one gate and a disabled output as floating" {
+    let p = sim_board([
+        sim_component("input", 1, 0), sim_component("input", 1, 0),
+        sim_component("nmos", 1, 0), sim_component("output", 1, 0),
+    ], [sim_link(0, 2, 0), sim_link(1, 2, 1), sim_link(2, 3, 0)])
+    let table = truth(p, 0)
+    let t = Timing { before: 2, after: 3 }
+    delay_run(p, 0, table, mut t)
+    assert t.error.is_empty()
+    assert t.waves[0].events.len() == 2
+    assert t.waves[0].events[0].value.floating
+    assert t.waves[0].events[1].value == sim_word(1)
+    assert t.end == 2 && t.pulses == 0
+}

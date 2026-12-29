@@ -1,0 +1,126 @@
+namespace loom
+
+test "watching a late part and a secondary output records only the requested VCD lanes" {
+    let p = example(2)
+    for i in 0..140 { p.sheets[0].parts.push(Part {kind:"text",x:i.to_f64()*32.0,y:512.0}) }
+    let extra = p.sheets[0].parts.len()
+    p.sheets[0].parts.push(Part {kind:"input",label:"Late",x:0.0,y:640.0,bits:16,value:0xace})
+    let a = fresh(move p)
+    assert a.traces[0].len() == 128
+    a.choose("Watch",extra)
+    a.selected = [3]
+    a.choose("Trace pin",1)
+    a.choose("Watch",3)
+    assert a.watch.items.len() == 2 && a.traces[0].len() == 2
+    assert a.traces[0][0].value == 0xace && a.traces[0][1] == signal(a.sim,3,1)
+    assert watch_name(a,1).contains("Cout")
+    let file = trace_vcd(a)
+    assert file.contains("v0 p${extra}_Late_pin0 [15:0]") && file.contains("_pin1 ")
+    assert !file.contains("v2 ") && !file.contains("p0_A")
+    a.choose("Trace up",1)
+    assert a.traces[0][1].value == 0xace && a.watch.items[0].pin == 1
+    a.choose("Trace remove",0)
+    assert a.traces[0].len() == 1 && a.traces[0][0].value == 0xace
+    a.choose("Trace clear",0)
+    assert a.watch.items.is_empty() && a.traces.len() == 1 && a.traces[0].len() == 128
+}
+
+test "breakpoint holds its sample through pause and resume until the signal changes" {
+    let a = fresh(example(4))
+    a.choose("Watch",1)
+    a.choose("Trace break",0)
+    assert a.modal == "Pause at value"
+    a.draft = "0x04"
+    a.act("Apply")
+    assert a.watch.armed == NONE && a.problem != ""
+    a.draft = "0b10"
+    a.act("Apply")
+    assert a.watch.armed == 0 && a.modal == ""
+    a.act("Run")
+    a.advance()
+    a.advance()
+    assert a.playing && !a.watch.hit
+    a.advance()
+    assert !a.playing && a.watch.hit && a.traces[3][0].value == 2
+    a.act("Run")
+    a.advance()
+    assert a.playing && a.traces[4][0].value == 2
+    a.advance()
+    assert !a.watch.hit
+    a.act("Reset")
+    assert !a.playing && a.watch.armed == 0 && a.traces.len() == 1
+    a.choose("Trace disarm",0)
+    assert a.watch.armed == NONE
+}
+
+test "unknown samples do not trip a breakpoint and removal never redirects it to another gate" {
+    let p = Project {sheets:[Circuit {name:"Loose",parts:[
+        Part {kind:"output",x:0.0,y:0.0},Part {kind:"output",x:100.0,y:0.0},
+    ]}]}
+    let a = fresh(move p)
+    a.choose("Watch",0)
+    a.choose("Trace break",0)
+    a.draft = "0"
+    a.act("Apply")
+    a.playing = true
+    a.live()
+    assert !a.watch.hit && a.playing
+    a.selected = [0]
+    a.remove_parts()
+    assert a.watch.items.is_empty() && a.watch.armed == NONE
+}
+
+test "watching the parent continues during live inspection and a sheet switch clears the list" {
+    let a = fresh(example(1))
+    a.choose("Watch",7)
+    a.inspect_chip(3)
+    assert a.sheet == 1 && a.root_sheet() == 0
+    a.advance()
+    assert a.traces[1][0] == signal(a.sim,7,0)
+    assert trace_vcd(a).contains("p7_Cout_pin0")
+    a.leave_chip()
+    a.show_sheet(1)
+    assert a.watch.items.is_empty()
+}
+
+test "compact inspector picks a secondary pin and opens a breakpoint from the trace" {
+    let t = scene_session(example(2),1024.0,660.0)
+    t.app.selected = [3]
+    t.scene.invalidate()
+    let _ = t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/watch/next")
+    assert t.app.watch.pin == 1
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/watch/toggle")
+    assert t.app.pane == 1 && t.app.selected.is_empty()
+    assert t.app.watch.items[0].pin == 1 && t.app.watch.items[0].id == 3
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/controls0/break")
+    assert t.app.modal == "Pause at value"
+}
+
+test "table cycling stops on the watched value and reordering keeps the target on its original pin" {
+    let a = fresh(example(0))
+    a.choose("Watch",0)
+    a.choose("Watch",5)
+    a.choose("Trace break",1)
+    a.draft = "1"
+    a.act("Apply")
+    a.choose("Trace up",1)
+    assert a.watch.armed == 0 && a.watch.items[0].id == 5
+    a.act("Cycle")
+    assert a.cycling
+    a.advance()
+    assert a.watch.hit && !a.cycling && a.traces[1][0].value == 1
+    a.choose("Trace remove",0)
+    assert a.watch.armed == NONE && !a.watch.hit
+}
+
+test "a narrower signal disarms a trigger outside its range" {
+    let a = fresh(example(4))
+    a.choose("Watch",1)
+    a.choose("Trace break",0)
+    a.draft = "3"
+    a.act("Apply")
+    a.p.sheets[0].parts[1].bits = 1
+    a.refresh()
+    assert a.watch.armed == NONE && a.watch.items.len() == 1
+}

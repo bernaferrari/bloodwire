@@ -1,0 +1,131 @@
+namespace loom
+
+priv fn sim_bus_part(kind: str, bits: u64, ports: u64) -> Part {
+    Part { kind: kind.clone(), x: 0.0, y: 0.0, bits, ports }
+}
+
+test "wide multiplexers and demultiplexers route every choice and blank spare indices" {
+    for count in [2u64, 3, 17, 32] {
+        let p = sim_board([
+            sim_bus_part("mux", 8, count),
+            sim_bus_part("demux", 8, count),
+            sim_component("input", sim_select(count), 0),
+        ], [sim_link(0, 1, 0), sim_link(2, 0, count), sim_link(2, 1, 1)])
+        for j in 0..count {
+            p.sheets[0].parts.push(sim_component("constant", 8, 60 + j))
+            p.sheets[0].wires.push(sim_link(3 + j, 0, j))
+        }
+        let s = Sim {}
+        for j in 0..(1u64 << sim_select(count)) {
+            p.sheets[0].parts[2].value = j
+            settle(p, 0, mut s)
+            assert s.error.is_empty()
+            assert signal(s, 0, 0) == sim_word(if j < count { 60 + j } else { 0 })
+            for k in 0..count {
+                assert signal(s, 1, k) == sim_word(if k == j { 60 + k } else { 0 })
+            }
+        }
+    }
+}
+
+test "wide gates decoder and priority encoder support 32 lanes" {
+    let p = sim_board([
+        sim_component("input", 5, 0), sim_bus_part("decoder", 1, 32),
+        sim_bus_part("priority", 1, 32), sim_bus_part("xor", 1, 32),
+    ], [sim_link(0, 1, 0)])
+    for i in 0..32 {
+        for j in [2u64, 3] { p.sheets[0].wires.push(Wire { src: 1, pin: i, dst: j, slot: i }) }
+    }
+    let s = Sim {}
+    for i in 0..32 {
+        p.sheets[0].parts[0].value = i
+        settle(p, 0, mut s)
+        assert signal(s, 2, 0) == sim_word(i)
+        assert signal(s, 2, 1) == sim_word(1)
+        assert signal(s, 3, 0) == sim_word(1)
+        assert s.error.is_empty()
+    }
+}
+
+test "partially known selects keep every bit shared by all possible inputs" {
+    let p = sim_board([
+        sim_component("power", 1, 0), sim_component("join", 2, 0),
+        sim_component("constant", 4, 13), sim_component("constant", 4, 15),
+        sim_bus_part("mux", 4, 4), sim_bus_part("decoder", 1, 4),
+    ], [sim_link(0, 1, 1), sim_link(1, 4, 4), sim_link(2, 4, 2), sim_link(3, 4, 3), sim_link(1, 5, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 4, 0) == sim_partial(13, 2, 15)
+    assert signal(s, 5, 0) == sim_word(0)
+    assert !signal(s, 5, 2).known
+}
+
+test "barrel operations preserve the signed high bit across the full word range" {
+    let p = sim_board([
+        sim_component("input", 8, 0x91), sim_component("input", 3, 2), sim_component("input", 3, 0),
+        sim_component("barrel", 8, 0), sim_component("ashr", 8, 0), sim_component("bitselect", 8, 0),
+    ], [sim_link(2, 3, 2)])
+    for i in 3..6 {
+        p.sheets[0].wires.push(sim_link(0, i, 0))
+        p.sheets[0].wires.push(sim_link(1, i, 1))
+    }
+    let s = Sim {}
+    let expected = [0x44u64, 0x24, 0xe4, 0x46, 0x64, 0, 0, 0]
+    for i in 0..8 {
+        p.sheets[0].parts[2].value = i
+        settle(p, 0, mut s)
+        assert signal(s, 3, 0) == sim_word(expected[i])
+        assert signal(s, 4, 0) == sim_word(0xe4)
+        assert signal(s, 5, 0) == sim_word(0)
+    }
+    p.sheets[0].parts[1].value = 7
+    settle(p, 0, mut s)
+    assert signal(s, 5, 0) == sim_word(1)
+    assert signal(s, 4, 0) == sim_word(255)
+    assert sim_shift(sim_word(1u64 << 63), 64, 63, 2) == sim_word(std.u64.MAX)
+    assert sim_shift(sim_word(1u64 << 62), 64, 63, 2) == sim_word(0)
+    assert sim_shift(sim_word(16), 5, 7, 2) == sim_word(31)
+    assert sim_shift(sim_partial(0, 128, 255), 8, 2, 2) == sim_partial(0, 224, 255)
+}
+
+test "bus conversion keeps sign uncertainty and zero pads out of range slices" {
+    let p = sim_board([
+        sim_component("input", 4, 13), sim_bus_part("signext", 64, 4), sim_bus_part("zeroext", 64, 4),
+        Part { kind: "slice", x: 0.0, y: 0.0, bits: 64, ports: 8, value: 63 },
+        sim_bus_part("zeroext", 2, 4),
+    ], [sim_link(0, 1, 0), sim_link(0, 2, 0), sim_link(1, 3, 0), sim_link(0, 4, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 1, 0) == sim_word(std.u64.MAX - 2)
+    assert signal(s, 2, 0) == sim_word(13)
+    assert signal(s, 3, 0) == sim_word(1)
+    assert signal(s, 4, 0) == sim_word(1)
+    let data = sim_partial(3, 8, 15)
+    assert sim_resize(p.sheets[0].parts[1], data) == sim_partial(3, ~7u64, std.u64.MAX)
+    assert sim_resize(p.sheets[0].parts[2], data) == data
+    assert s.error.is_empty()
+}
+
+test "a third unknown driver cannot hide an electrical conflict" {
+    let p = sim_board([
+        sim_component("power", 1, 0), sim_component("ground", 1, 0),
+        sim_component("not", 1, 0), sim_component("output", 1, 0),
+    ], [sim_link(0, 3, 0), sim_link(1, 3, 0), sim_link(2, 3, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 3, 0).fault
+}
+
+test "a derived clock settles in its own round after the first bank captures" {
+    let p = sim_board([
+        sim_component("clock", 1, 0), sim_component("counter", 1, 0),
+        sim_component("counter", 4, 0), sim_component("register", 4, 8),
+    ], [sim_link(0, 1, 0), sim_link(1, 2, 0), sim_link(2, 3, 0), sim_link(1, 3, 1)])
+    let s = Sim {}
+    for i in 0..48 {
+        tick(p, 0, mut s)
+        assert signal(s, 2, 0) == sim_word(i / 4 + 1)
+        assert signal(s, 3, 0) == sim_word(i / 4)
+        assert s.error.is_empty()
+    }
+}

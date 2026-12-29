@@ -1,0 +1,82 @@
+namespace loom
+
+// The direct and inverted branches of A meet at AND. A rising edge
+// therefore produces a pulse even though both steady outputs are zero.
+priv fn delay_fixture() -> Project {
+    sim_board([
+        sim_component("input", 1, 0), sim_component("not", 1, 0),
+        sim_component("and", 1, 0), sim_component("output", 1, 0),
+    ], [sim_link(0, 1, 0), sim_link(0, 2, 0), sim_link(1, 2, 1), sim_link(2, 3, 0)])
+}
+
+test "gate timing detects a one-unit pulse shorter than the receiving gate delay" {
+    let a = fresh(delay_fixture())
+    delay_open(mut a)
+    assert a.timing.error.is_empty()
+    let points = a.timing.waves[0].events
+    assert points.len() == 3
+    assert points[1].at == 3 && points[1].value == sim_word(1) && points[1].pulse
+    assert points[2].at == 4 && points[2].value == sim_word(0)
+    assert a.timing.waves[0].shortest == 1
+    assert a.p.sheets[0].parts[0].value == 0 && signal(a.sim, 3, 0) == sim_word(0)
+    delay_action(mut a, 13)
+    assert a.timing.waves[0].shortest == 2
+    delay_action(mut a, 4)
+    assert a.timing.waves[0].events.len() == 1
+    delay_action(mut a, 7)
+    assert a.timing.delays[1] == 1
+}
+
+test "gate timing batches coincident input changes and finishes at the truth result" {
+    for sheet in [0u64, 1] {
+        let a = fresh(example(sheet))
+        delay_open(mut a)
+        assert a.timing.error.is_empty()
+        for i in 0..a.table.rows.len() {
+            a.timing.before = 0
+            a.timing.after = i
+            delay_run(a.p, 0, a.table, mut a.timing)
+            for j in a.table.nin..a.table.ids.len() {
+                let wave = a.timing.waves[j - a.table.nin]
+                assert wave.events[wave.events.len() - 1].value == a.table.rows[i][j]
+            }
+        }
+    }
+    let a = fresh(example(0))
+    a.timing.before = 0
+    a.timing.after = 3
+    delay_run(a.p, 0, a.table, mut a.timing)
+    assert a.timing.waves[0].events.len() == 1
+}
+
+test "gate timing rejects sequential and feedback sheets" {
+    for sheet in [3u64, 4] {
+        let a = fresh(example(sheet))
+        delay_open(mut a)
+        assert !a.timing.error.is_empty()
+    }
+}
+
+test "gate timing controls change delay and row in a compact native scene" {
+    let t = scene_session(delay_fixture(), 1024.0, 660.0)
+    delay_open(mut t.app)
+    t.scene.invalidate()
+    let _ = t.scene.step_with(t.app, mut t.window, ui.OutlineText {}, draw)
+    let dlg = ui.key("root").child("overlay").child("dialog")
+    let bounds = t.scene.rect_of(dlg) ?? ui.Rect.zero()
+    let plus = dlg.child("scope").child("lane2").child("wait").child("plus")
+    let swap = dlg.child("compare").child("swap")
+    let done = dlg.child("pages").child("done")
+    for id in [plus, swap, done] {
+        let rect = t.scene.rect_of(id) ?? ui.Rect.zero()
+        assert rect.w > 0.0 && rect.y + rect.h <= bounds.y + bounds.h
+        let x = rect.x + rect.w * 0.5
+        let y = rect.y + rect.h * 0.5
+        t.scene.input_with(mut t.app, .Down { x, y }, draw, update)
+        t.scene.input_with(mut t.app, .Up { x, y }, draw, update)
+        let _ = t.scene.step_with(t.app, mut t.window, ui.OutlineText {}, draw)
+    }
+    assert t.app.modal == ""
+    assert t.app.timing.delays[1] == 2
+    assert t.app.timing.before == 1 && t.app.timing.after == 0
+}

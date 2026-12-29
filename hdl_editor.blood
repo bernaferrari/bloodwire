@@ -1,0 +1,330 @@
+namespace loom
+
+priv const HDL_PAGE:u64=14
+priv const HDL_LIMIT:u64=262144
+priv const HDL_SAMPLE:str="module lantern (\n  input  [3:0] a, b,\n  input        select,\n  output [3:0] glow,\n  output       parity\n);\n  // Choose a blend or a sum.\n  wire [3:0] blend = a ^ b;\n  assign glow = select ? a + b : blend;\n  assign parity = ^glow;\nendmodule"
+
+priv const HDL_SAMPLE_VHDL:str="library ieee;\nuse ieee.std_logic_1164.all;\n\nentity voting is\n  port (a, b, c : in std_logic;\n        y : out std_logic);\nend entity;\n\narchitecture rtl of voting is\nbegin\n  y <= (a and b) or (a and c) or (b and c);\nend architecture;"
+
+priv struct HdlEditor {
+    rows:Vec<ui.TextField>=[]
+    active:u64=0
+    first:u64=0
+    focus:bool=false
+    dirty:bool=false
+    confirm:u64=0
+    label:str="lantern.v"
+    status:str=""
+}
+
+priv fn hdl_text(h:HdlEditor) -> str {
+    let value=""
+    for i in 0..h.rows.len() {
+        if i!=0 { value.push("\n") }
+        value.push(h.rows[i].value)
+    }
+    move value
+}
+
+priv fn hdl_load(mut a:Studio,source:str,name:str) {
+    if source.len()>HDL_LIMIT { a.problem="Open a source file up to 256 KiB."; return }
+    let rows=source.replace("\r\n","\n").replace("\r","\n").split("\n")
+    if rows.len()>4096 { a.problem="Use at most 4,096 source lines."; return }
+    let h=HdlEditor { label:name.clone() }
+    for text in rows {
+        let row=ui.TextField {}
+        row.set(text.replace("\t","  "))
+        h.rows.push(move row)
+    }
+    if h.rows.is_empty() { h.rows.push(ui.TextField {}) }
+    h.rows[0].select(0,0)
+    a.hdl=move h
+    a.hdl.focus=true
+    a.problem=""
+}
+
+priv fn hdl_open(mut a:Studio) {
+    a.halt()
+    a.dialog("HDL editor","")
+    if a.hdl.rows.is_empty() { hdl_load(mut a,HDL_SAMPLE,"lantern.v") }
+    a.hdl.confirm=0
+    a.hdl.focus=true
+}
+
+priv fn hdl_focus_id(i:u64) -> ui.Id {
+    ui.key("root").child("overlay").child("dialog").child("code").child("row$i").child("source")
+}
+
+priv fn hdl_focus(mut a:Studio,mut cmds:ui.Cmds<Msg>) {
+    a.hdl.focus=false
+    cmds.focus(hdl_focus_id(a.hdl.active))
+}
+
+// Paste and Open complete between UI events. Lay out any newly inserted
+// line before directing the next keystroke to it.
+priv fn hdl_resume(mut a:Studio,mut scene:ui.Scene<Msg>,mut win:ui.Window) {
+    if !a.hdl.focus || a.modal!="HDL editor" { return }
+    let id=hdl_focus_id(a.hdl.active)
+    a.hdl.focus=false
+    scene.invalidate()
+    let _=scene.step_with(a,mut win,ui.OutlineText {},draw)
+    scene.input_with(mut a,.Focus { id },draw,update)
+    scene.invalidate()
+}
+
+priv fn hdl_cursor(mut h:HdlEditor,i:u64,at:u64) {
+    h.active=std.num.min(i,h.rows.len()-1)
+    if h.first>h.active { h.first=h.active }
+    if h.first+HDL_PAGE<=h.active { h.first=h.active-HDL_PAGE+1 }
+    let s=h.rows[h.active].value
+    let col=s.floor_char_boundary(std.num.min(at,s.len()))
+    h.rows[h.active].select(col,col)
+    h.focus=true
+}
+
+priv fn hdl_dirty(mut a:Studio) {
+    a.hdl.dirty=true
+    a.hdl.status=""
+    a.hdl.confirm=0
+    a.problem=""
+}
+
+priv fn hdl_change(mut a:Studio,i:u64,move change:ui.FieldChange) {
+    if a.modal!="HDL editor" || i>=a.hdl.rows.len() { return }
+    a.hdl.active=i
+    let before=a.hdl.rows[i].rev
+    let _=a.hdl.rows[i].apply_change(change)
+    if before!=a.hdl.rows[i].rev { hdl_dirty(mut a) }
+}
+
+priv fn hdl_paste(mut a:Studio,source:str) {
+    if a.hdl.rows.is_empty() || source=="" { return }
+    if source.len()>HDL_LIMIT || hdl_text(a.hdl).len()+source.len()>HDL_LIMIT {
+        a.problem="Keep the source under 256 KiB."
+        return
+    }
+    let text=source.replace("\r\n","\n").replace("\r","\n").replace("\t","  ")
+    let parts=text.split("\n")
+    let i=a.hdl.active
+    if parts.len()<2 {
+        let _=a.hdl.rows[i].paste(text)
+        hdl_dirty(mut a)
+        return
+    }
+    if a.hdl.rows.len()+parts.len()>4097 { a.problem="Use at most 4,096 lines."; return }
+    let row=a.hdl.rows[i]
+    let prefix=row.value[0..row.selection.start()].clone()
+    let tail=row.value[row.selection.end()..row.value.len()].clone()
+    a.hdl.rows[i].set("$prefix${parts[0]}")
+    for j in 1..parts.len() {
+        let new=ui.TextField {}
+        if j+1==parts.len() { new.set("${parts[j]}$tail") }
+        else { new.set(parts[j]) }
+        a.hdl.rows.insert(i+j,move new) ?? return
+    }
+    hdl_cursor(mut a.hdl,i+parts.len()-1,parts[parts.len()-1].len())
+    hdl_dirty(mut a)
+}
+
+priv fn hdl_build(mut a:Studio,check:bool) {
+    a.problem=""
+    a.hdl.status=""
+    let source=hdl_text(a.hdl)
+    let vhdl=looks_like_vhdl(source)
+    let result=if vhdl { import_vhdl(source) } else { import_verilog(source) }
+    if result.error!="" {
+        if result.error.starts_with("Line ") {
+            let fields=result.error.split(" ")
+            let line=std.num.parse_u64(fields[1]) ?? 1
+            hdl_cursor(mut a.hdl,std.num.max(1u64,line)-1,0)
+        }
+        a.problem=move result.error
+        return
+    }
+    let count=result.project.sheets.len()
+    if check {
+        let parts:u64=0
+        for c in result.project.sheets { parts+=c.parts.len() }
+        let modules=if vhdl { if count==1 { "entity" } else { "entities" } } else if count==1 { "module" } else { "modules" }
+        a.hdl.status="Ready to build  ·  $count $modules  ·  $parts components"
+        return
+    }
+    let offset=a.p.sheets.len()
+    if offset+count>256 { a.problem="The new circuits would exceed 256 sheets."; return }
+    let names=Set.new<str>()
+    for c in a.p.sheets { let _=names.insert(c.name.clone()) }
+    for c in mut result.project.sheets {
+        let original=c.name.clone()
+        let n:u64=1
+        while names.contains(c.name) {
+            n+=1
+            c.name="$original $n"
+        }
+        let _=names.insert(c.name.clone())
+        for part in mut c.parts { if part.kind=="chip" { part.chip+=offset } }
+    }
+    a.checkpoint()
+    a.p.sheets.append_move(move result.project.sheets)
+    a.modal=""
+    a.show_sheet(offset)
+    let language=if vhdl { "VHDL" } else { "Verilog" }
+    a.toast="Built ${a.p.sheets[offset].name} from $language"
+}
+
+priv fn hdl_action(mut a:Studio,i:u64) {
+    if a.modal!="HDL editor" || a.hdl.rows.is_empty() { return }
+    if (i==1 || i==3 || i==4 || i==11) && a.hdl.dirty && a.hdl.confirm!=i {
+        a.problem="Unsaved source. Repeat the action to replace it, or save a copy first."
+        a.hdl.confirm=i
+        return
+    }
+    a.hdl.confirm=0
+    let k=a.hdl.active
+    if i>=10000 {
+        let row=i%10000
+        if row>=a.hdl.rows.len() { return }
+        a.hdl.active=row
+        let caret=a.hdl.rows[row].selection.caret
+        match i/10000 {
+            1 => {
+                let s=a.hdl.rows[row].value
+                let at:u64=0
+                while at<caret && s.byte(at)==' ' { at+=1 }
+                let insertion="\n${s[0..at]}"
+                hdl_paste(mut a,insertion)
+            }
+            2 => if row>0 { hdl_cursor(mut a.hdl,row-1,caret) }
+            3 => if row+1<a.hdl.rows.len() { hdl_cursor(mut a.hdl,row+1,caret) }
+            4 => if row>0 {
+                let tail=a.hdl.rows.remove(row) ?? return
+                let pos=a.hdl.rows[row-1].value.len()
+                let s="${a.hdl.rows[row-1].value}${tail.value}"
+                a.hdl.rows[row-1].set(s)
+                hdl_cursor(mut a.hdl,row-1,pos)
+                hdl_dirty(mut a)
+            }
+            5 => a.request="HDL paste"
+            6 => hdl_paste(mut a,"  ")
+            _ => {}
+        }
+        return
+    }
+    match i {
+        1 => a.request="HDL open"
+        2 => a.request="HDL save"
+        3 => hdl_load(mut a,HDL_SAMPLE,"lantern.v")
+        11 => hdl_load(mut a,HDL_SAMPLE_VHDL,"voting.vhd")
+        4 => { hdl_load(mut a,"","module.v"); a.hdl.focus=true }
+        5 => hdl_build(mut a,true)
+        6 => hdl_build(mut a,false)
+        7 => a.request="HDL copy"
+        8 => {
+            let page=std.num.max(HDL_PAGE,a.hdl.first)-HDL_PAGE
+            a.hdl.first=page
+            hdl_cursor(mut a.hdl,page,0)
+        }
+        9 => if a.hdl.first+HDL_PAGE<a.hdl.rows.len() {
+            let page=a.hdl.first+HDL_PAGE
+            a.hdl.first=page
+            hdl_cursor(mut a.hdl,page,0)
+        }
+        10 => { hdl_cursor(mut a.hdl,k,a.hdl.rows[k].value.len()); hdl_paste(mut a,"\n") }
+        _ => {}
+    }
+}
+
+priv fn hdl_clipboard(mut a:Studio,win:ui.Window) needs { ui.WindowHost } {
+    let action=std.mem.replace(mut a.request,"")
+    if a.modal!="HDL editor" { return }
+    if action=="HDL paste" {
+        let text=win.clipboard_read() ?? return
+        hdl_paste(mut a,text)
+    } else if win.clipboard_write(hdl_text(a.hdl)) { a.hdl.status="Copied the complete module source." }
+}
+
+priv fn hdl_io(mut a:Studio,open:bool) needs { ui.desktop.Host,std.sys.Fs } {
+    if a.modal!="HDL editor" { return }
+    if open {
+        let opts=ui.desktop.OpenFileOptions { title:.Some("Open HDL source"),allowed_extensions:["v","sv","vhd","vhdl","txt"] }
+        let .Ok(choice)=try ui.desktop.open_files(opts) else { a.problem="The file dialog is unavailable."; return }
+        let paths=choice ?? return
+        if paths.is_empty() { return }
+        let stat=std.sys.Fs.stat(paths[0]) ?? { a.problem="Cannot access the selected file."; return }
+        if stat.len>HDL_LIMIT { a.problem="Open a source file up to 256 KiB."; return }
+        let source=std.sys.Fs.read_text(paths[0]) ?? { a.problem="Open a UTF-8 text file."; return }
+        hdl_load(mut a,source,std.path.file_name(paths[0]) ?? "module.v")
+    } else {
+        let content=hdl_text(a.hdl)
+        if content.len()>HDL_LIMIT { a.problem="Source exceeds the 256 KiB limit."; return }
+        let vhdl=looks_like_vhdl(content)
+        let lower=std.text.lower(a.hdl.label)
+        let saved_vhdl=lower.ends_with(".vhd") || lower.ends_with(".vhdl")
+        let name=if saved_vhdl==vhdl { a.hdl.label.clone() } else if vhdl { "circuit.vhd" } else { "module.v" }
+        let exts:Vec<str>=if vhdl { ["vhd","vhdl","txt"] } else { ["v","sv","txt"] }
+        let opts=ui.desktop.SaveFileOptions { title:.Some("Save HDL source"),default_name:.Some(move name),allowed_extensions:move exts }
+        let .Ok(choice)=try ui.desktop.save_file(opts) else { a.problem="The save dialog is unavailable."; return }
+        let path=choice ?? return
+        if (try std.sys.Fs.write_atomic(path,content)).is_err() { a.problem="Could not write the selected file."; return }
+        a.hdl.label=std.path.file_name(path) ?? "module.v"
+        a.hdl.dirty=false
+        a.problem=""
+        a.hdl.status="Saved source to ${a.hdl.label}"
+    }
+}
+
+priv fn hdl_editor(a:Studio,mut v:ui.View<Msg>) {
+    let h=a.hdl
+    let end=std.num.min(h.first+HDL_PAGE,h.rows.len())
+    let cmd=ui.Mods { cmd:true }
+    v.key(.Enter,cmd,.Pick("HDL",6))
+    v.key(.Char { ch:'s' },cmd,.Pick("HDL",2))
+    v.key(.Char { ch:'o' },cmd,.Pick("HDL",1))
+    v.row("tools",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
+        text(mut v,"file",short(mut v,h.label,126.0,13.0),CYAN)
+        if h.dirty { word(mut v,"dot","●",11.0,ACCENT,ui.FACE_REGULAR) }
+        spring(mut v)
+        action(mut v,"blank","New",false,.Pick("HDL",4))
+        action(mut v,"sample","Verilog sample",false,.Pick("HDL",3))
+        action(mut v,"vhdl","VHDL sample",false,.Pick("HDL",11))
+        action(mut v,"open","Open…",false,.Pick("HDL",1))
+        action(mut v,"save","Save as…",false,.Pick("HDL",2))
+        action(mut v,"copy","Copy all",false,.Pick("HDL",7))
+    }
+    v.col("code",ui.Box { h:.Fill,pad:ui.Insets.all(8.0),style:card(mut v,CANVAS,9.0,HAIR) }) { mut v =>
+        for i in h.first..end {
+            let row=h.rows[i]
+            let active=h.active==i
+            let ink=if row.value.trim().starts_with("//") || row.value.trim().starts_with("--") { HIGH } else { INK }
+            let st=v.style(ui.Style { font:ui.Font.sized(14.0,ui.FACE_MONO),color:.Some(color(ink)),caret_ink:.Some(color(ACCENT)),bg:.Some(color(if active { RAISED } else { CANVAS })),radius:4.0,pad:ui.Insets.xy(5.0,1.0) })
+            v.row("row$i",ui.Box { h:fixed(if v.vp().h<680.0 { 22.0 } else { 26.0 }),align:.Center,gap:8.0 }) { mut v =>
+                v.row("gutter",ui.Box { w:fixed(42.0),align:.Center,justify:.End }) { mut v =>
+                    word(mut v,"count","${i+1}",12.0,if active { ACCENT } else { MUTED },ui.FACE_MONO)
+                }
+                v.text_field("source","",row,ui.FieldSpec { h:.Fill,style:st }) { move change => Msg.HdlChange(i,move change) }
+                v.on_key(.Enter,ui.Mods {},.Pick("HDL",10000+i))
+                v.on_key(.Up,ui.Mods {},.Pick("HDL",20000+i))
+                v.on_key(.Down,ui.Mods {},.Pick("HDL",30000+i))
+                if i>0 && row.selection.anchor==0 && row.selection.caret==0 { v.on_key(.Backspace,ui.Mods {},.Pick("HDL",40000+i)) }
+                v.on_key(.Char { ch:'v' },cmd,.Pick("HDL",50000+i))
+                v.on_key(.Tab,ui.Mods {},.Pick("HDL",60000+i))
+            }
+        }
+    }
+    v.row("lines",ui.Box { h:fixed(32.0),align:.Center,gap:8.0 }) { mut v =>
+        sub(mut v,"range","Lines ${h.first+1}–$end of ${h.rows.len()}")
+        if h.first>0 { icon(mut v,"previous","chevron.up","Previous lines",false,.Pick("HDL",8)) }
+        if end<h.rows.len() { icon(mut v,"next","chevron.down","Next lines",false,.Pick("HDL",9)) }
+        spring(mut v)
+        sub(mut v,"help","Verilog or VHDL · detected from source")
+        icon(mut v,"new","plus","Insert line",false,.Pick("HDL",10))
+    }
+    let message=if a.problem!="" { a.problem.clone() } else if h.status!="" { h.status.clone() } else { "Build adds editable circuits. Save the source separately to keep it after quitting." }
+    text(mut v,"status",short(mut v,message,715.0,13.0),if a.problem!="" { BAD } else if h.status!="" { HIGH } else { MUTED })
+    v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0 }) { mut v =>
+        sub(mut v,"keys","⌘↩  Build    ·    ⌘S  Save as")
+        spring(mut v)
+        action(mut v,"cancel","Close",false,.Act("Escape"))
+        action(mut v,"check","Check",false,.Pick("HDL",5))
+        action(mut v,"build","Build circuit",true,.Pick("HDL",6))
+    }
+}

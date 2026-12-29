@@ -1,0 +1,102 @@
+namespace loom
+
+test "MOS switches pass the whole word, float when disabled and invert only when requested" {
+    let p = sim_board([
+        sim_component("input", 8, 0xa5), sim_component("input", 1, 0), sim_component("input", 1, 0),
+        sim_component("nmos", 8, 0), sim_component("pmos", 8, 0), sim_component("cmos", 8, 0),
+        sim_component("invtri", 8, 0),
+    ], [sim_link(1, 3, 1), sim_link(2, 4, 1), sim_link(1, 5, 1), sim_link(2, 5, 2), sim_link(1, 6, 1)])
+    for i in 3..7 { p.sheets[0].wires.push(sim_link(0, i, 0)) }
+    let s = Sim {}
+    for n in 0..2 {
+        for g in 0..2 {
+            p.sheets[0].parts[1].value = n
+            p.sheets[0].parts[2].value = g
+            settle(p, 0, mut s)
+            assert signal(s, 3, 0) == (if n == 1 { sim_word(0xa5) } else { sim_z() })
+            assert signal(s, 4, 0) == (if g == 0 { sim_word(0xa5) } else { sim_z() })
+            assert signal(s, 5, 0) == (if n == 1 || g == 0 { sim_word(0xa5) } else { sim_z() })
+            assert signal(s, 6, 0) == (if n == 1 { sim_word(0x5a) } else { sim_z() })
+            assert s.error.is_empty()
+        }
+    }
+}
+
+test "MOS switches separate unknown conduction from a floating data bus" {
+    let d = sim_word(10)
+    let on = sim_word(1)
+    let off = sim_word(0)
+    for uncertain in [sim_z(), sim_x()] {
+        assert sim_switch("nmos", [d, uncertain], 15) == sim_x()
+        assert sim_switch("pmos", [sim_z(), uncertain], 15) == sim_z()
+        assert sim_switch("cmos", [d, on, uncertain], 15) == d
+        assert sim_switch("cmos", [d, uncertain, off], 15) == d
+        assert sim_switch("cmos", [d, uncertain, on], 15) == sim_x()
+        assert sim_switch("invtri", [uncertain, off], 15) == sim_z()
+    }
+    assert sim_switch("nmos", [sim_z(), on], 15).floating
+    assert sim_switch("invtri", [sim_z(), on], 15) == sim_partial(0, 15, 15)
+    assert sim_switch("invtri", [sim_partial(9, 2, 15), on], 15) == sim_partial(4, 2, 15)
+    assert sim_switch("pmos", [d, sim_fault()], 15).fault
+    assert sim_switch("cmos", [sim_fault(), off, on], 15) == sim_z()
+}
+
+test "MOS switches on a common bus resolve competing and disabled drivers" {
+    let p = sim_board([
+        sim_component("input", 1, 0), sim_component("input", 1, 1),
+        sim_component("ground", 4, 0), sim_component("power", 4, 0),
+        sim_component("nmos", 4, 0), sim_component("pmos", 4, 0),
+        sim_component("output", 4, 0),
+    ], [sim_link(0, 4, 1), sim_link(1, 5, 1), sim_link(2, 4, 0), sim_link(3, 5, 0),
+        sim_link(4, 6, 0), sim_link(5, 6, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 6, 0).floating
+    p.sheets[0].parts[1].value = 0
+    settle(p, 0, mut s)
+    assert signal(s, 6, 0) == sim_word(15)
+    p.sheets[0].parts[0].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 6, 0).fault
+    p.sheets[0].parts[1].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 6, 0) == sim_word(0)
+}
+
+test "D latch follows data across changes and holds only the settled previous value" {
+    // Put the latch before its drivers, so its first evaluation sees
+    // unresolved inputs. Neither that nor a delayed enable can erase Q.
+    let p = sim_board([
+        sim_component("dlatch", 8, 7), sim_component("input", 8, 9),
+        sim_component("input", 1, 0), sim_component("buffer", 1, 0),
+        sim_component("clock", 1, 0), sim_component("register", 8, 0),
+    ], [sim_link(1, 0, 0), sim_link(2, 3, 0), sim_link(3, 0, 1), sim_link(0, 5, 0), sim_link(4, 5, 1)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 0, 0) == sim_word(7)
+    p.sheets[0].parts[2].value = 1
+    tick(p, 0, mut s)
+    assert signal(s, 0, 0) == sim_word(9)
+    assert signal(s, 5, 0) == sim_word(9)
+    p.sheets[0].parts[1].value = 13
+    settle(p, 0, mut s)
+    assert signal(s, 0, 0) == sim_word(13)
+    p.sheets[0].parts[1].value = 27
+    p.sheets[0].parts[2].value = 0
+    settle(p, 0, mut s)
+    assert signal(s, 0, 0) == sim_word(13)
+    tick(p, 0, mut s)
+    tick(p, 0, mut s)
+    assert signal(s, 5, 0) == sim_word(13)
+    assert s.error.is_empty()
+}
+
+test "D latch retains agreeing lanes on uncertain enable and never stores high impedance" {
+    let q = sim_word(0b1101)
+    let d = sim_word(0b1111)
+    assert sim_latch(q, d, sim_x(), 15) == sim_partial(13, 2, 15)
+    assert sim_latch(q, q, sim_z(), 15) == q
+    assert sim_latch(q, sim_z(), sim_word(1), 15) == sim_x()
+    assert sim_latch(q, sim_fault(), sim_word(0), 15) == q
+    assert sim_latch(q, d, sim_fault(), 15).fault
+}

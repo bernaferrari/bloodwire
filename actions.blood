@@ -8,6 +8,7 @@ priv fn bindings(mut v: ui.View<Msg>) {
     v.key(.Space,ui.Mods {},.Act("Run"))
     v.key(.Char { ch:'r' },ui.Mods {},.Act("Rotate"))
     v.key(.Char { ch:'f' },ui.Mods {},.Act("Fit"))
+    v.key(.Char { ch:'t' },ui.Mods {},.Act("Tidy"))
     v.key(.Char { ch:'s' },ui.Mods {},.Act("Step"))
     v.key(.Char { ch:'n' },cmd,.Act("New project"))
     v.key(.Char { ch:'o' },cmd,.Act("Open"))
@@ -25,6 +26,7 @@ priv fn bindings(mut v: ui.View<Msg>) {
     v.key(.Char { ch:'=' },cmd,.Act("Zoom in"))
     v.key(.Char { ch:'-' },cmd,.Act("Zoom out"))
     v.key(.Char { ch:'k' },cmd,.Act("Search"))
+    v.key(.Char { ch:'f' },cmd,.Act("Find in project"))
     v.key(.Char { ch:'/' },cmd,.Act("Help"))
     v.key(.Up,ui.Mods {},.Act("Up"))
     v.key(.Down,ui.Mods {},.Act("Down"))
@@ -40,7 +42,7 @@ pub fn Studio.dialog(mut a: Studio, title: str, initial: str) {
     a.clear_tool()
 }
 priv fn editable(k: str) -> bool {
-    match k { "Chip appearance" | "New circuit" | "Rename circuit" | "Create chip" | "Formula" | "Value" | "Memory" | "Label" | "Ports" | "Data bits" | "Go to address" | "Edit word" => true, _ => false }
+    match k { "Go to truth row" | "Pause at value" | "High ticks" | "Low ticks" | "Clock phase" | "Chip appearance" | "New circuit" | "Rename circuit" | "Create chip" | "Formula" | "Value" | "Memory" | "Label" | "Ports" | "Data bits" | "Go to address" | "Edit word" => true, _ => false }
 }
 priv fn number(s: str) -> Option<u64> {
     if s.starts_with("0x") || s.starts_with("0X") { return (try std.num.parse_u64_radix(s[2..s.len()],16)).ok() }
@@ -51,6 +53,15 @@ priv fn number(s: str) -> Option<u64> {
 pub fn Studio.commit_dialog(mut a: Studio) {
     let k=a.modal.clone()
     let s=a.draft.trim()
+    if k=="Go to truth row" {
+        let row=number(s) ?? NONE
+        if row>=a.table.rows.len() { a.problem="Choose a row from 0 to ${a.table.rows.len()-1}."; return }
+        a.halt()
+        a.apply_row(row)
+        a.modal=""
+        return
+    }
+    if k=="Pause at value" { watch_commit(mut a); return }
     if !editable(k) { a.modal=""; return }
     if k=="Chip appearance" {
         if std.text.char_count(s)>8 { a.problem="Keep the title to eight characters."; return }
@@ -58,10 +69,11 @@ pub fn Studio.commit_dialog(mut a: Studio) {
         let n=a.p.sheets[a.sheet].parts[a.selected[0]]
         if n.kind!="chip" { return }
         let j=n.chip
-        if s!=a.p.sheets[j].chip_title || a.chip_color!=a.p.sheets[j].chip_color {
+        if a.sketch.lines!=a.p.sheets[j].marks || s!=a.p.sheets[j].chip_title || a.chip_color!=a.p.sheets[j].chip_color {
             a.checkpoint()
             a.p.sheets[j].chip_title=s.clone()
             a.p.sheets[j].chip_color=a.chip_color
+            a.p.sheets[j].marks=a.sketch.lines.clone()
         }
         a.modal=""
         return
@@ -131,18 +143,27 @@ pub fn Studio.commit_dialog(mut a: Studio) {
             n.data=move words
         } else {
             let .Some(value)=number(s) else { a.problem="Use decimal, 0x hex or 0b binary."; return }
-            if k=="Data bits" {
+            if k is "Low ticks" | "High ticks" | "Clock phase" {
+                if value>65535 || (value==0 && k!="Clock phase") { a.problem="Choose a value in the range above."; return }
+                if k=="Low ticks" { n.clock_low=value }
+                else if k=="High ticks" { n.clock_high=value }
+                else { n.clock_phase=value }
+            } else if k=="Data bits" {
                 if value<1 || value>64 { a.problem="Choose between 1 and 64 bits."; return }
                 n.bits=value
-                n.value &= mask_bits(value)
+                if n.kind!="slice" { n.value &= mask_bits(value) }
                 for val in mut n.data { val &= mask_bits(value) }
             } else if k=="Ports" {
                 if n.kind=="ram" || n.kind=="rom" {
                     if value<1 || value>16 || (1u64<<value)<n.data.len() { a.problem="Use 1–16 bits with room for the initial words."; return }
-                } else if value<2 || value>8 { a.problem="Use 2–8 ports."; return }
+                } else if n.kind is "slice" | "signext" | "zeroext" {
+                    if value<1 || value>64 { a.problem="Choose 1–64 bits."; return }
+                } else if value<2 || value>32 { a.problem="Use 2–32 ports."; return }
                 n.ports=value
             } else {
-                if value>mask_bits(n.bits) { a.problem="This value needs more data bits."; return }
+                if n.kind=="slice" {
+                    if value>=64 { a.problem="Choose a bit from 0 to 63."; return }
+                } else if value>mask_bits(n.bits) { a.problem="This value needs more data bits."; return }
                 n.value=value
             }
         }
@@ -151,7 +172,13 @@ pub fn Studio.commit_dialog(mut a: Studio) {
         let outs=outputs(a.p,n)
         let wires: Vec<Wire>=[]
         for w in a.p.sheets[a.sheet].wires {
-            if (w.src!=id || w.pin<outs) && (w.dst!=id || w.slot<ins) { wires.push(w) }
+            let wire=w
+            if n.kind=="mux" && w.dst==id {
+                let old=a.p.sheets[a.sheet].parts[id].ports
+                if w.slot==old { wire.slot=n.ports }
+                else if w.slot>=n.ports { continue }
+            }
+            if (wire.src!=id || wire.pin<outs) && (wire.dst!=id || wire.slot<ins) { wires.push(wire) }
         }
         a.p.sheets[a.sheet].parts[id]=move n
         a.p.sheets[a.sheet].wires=move wires
@@ -163,6 +190,7 @@ pub fn Studio.commit_dialog(mut a: Studio) {
 }
 pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
     match key {
+        "Find result" => find_pick(mut a,i)
         "Fold" => {
             for j in 0..a.folded.len() {
                 if a.folded[j]==i { let _=a.folded.remove(j) ?? 0; return }
@@ -171,7 +199,16 @@ pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
         }
         "Row" => { a.halt(); a.apply_row(i) }
         "Pane" => a.pane=i
+        "Watch" | "Trace pin" | "Trace remove" | "Trace clear" | "Trace break" | "Trace disarm" | "Trace up" => watch_choice(mut a,key,i)
+        "Import choice" => choose_chip(mut a,i)
+        "Terminal" => terminal_action(mut a,i)
+        "Timing" => delay_action(mut a,i)
+        "Inspect" => a.inspect_chip(i)
+        "HDL" => hdl_action(mut a,i)
+        "FPGA board" => fpga_open(mut a,i==1)
+        "FPGA previous" | "FPGA next" => swap_pad(mut a.fpga,i,key=="FPGA previous")
         "Table edit" => table_edit(mut a,i)
+        "Sketch" => sketch_command(mut a.sketch,i)
         "Chip color" => if i<6 { a.chip_color=i }
         "Sheet copy" | "Sheet delete" | "Sheet up" | "Sheet down" | "Sheet main" | "Sheet rename" => sheet_action(mut a,key,i)
         "Example" | "Puzzle" => a.navigate(key,i)
@@ -216,7 +253,8 @@ pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
 pub fn Studio.act(mut a: Studio,k: str) {
     match k {
         "Escape" => {
-            if a.modal!="" { a.pending=""; a.modal=""; return }
+            if a.modal=="Terminal" { a.halt() }
+            if a.modal!="" { a.importing=.None; a.pending=""; a.modal=""; return }
             a.release_buttons()
             a.clear_tool()
             a.deselect()
@@ -227,17 +265,26 @@ pub fn Studio.act(mut a: Studio,k: str) {
         "Hint" => { a.info=[challenge(a.puzzle).help.clone()]; a.dialog("Hint","") }
         "Trace older" | "Trace newer" => trace_page(mut a,k=="Trace older")
         "Apply" => a.commit_dialog()
+        "HDL editor" => hdl_open(mut a)
+        "Terminal" => terminal_open(mut a)
+        "Gate timing" => delay_open(mut a)
+        "FPGA export" => fpga_open(mut a,a.fpga.ice)
+        "FPGA rate" => a.fpga.hz=if a.fpga.hz==32 { 1 } else { a.fpga.hz*2 }
+        "FPGA zip" => a.request=k.clone()
         "Build from table" => table_open(mut a)
+        "Draw symbol" => { a.modal=k.clone(); a.problem="" }
+        "Preview symbol" => { a.modal="Chip appearance"; a.sketch.active=false }
         "Chip appearance" => if a.selected.len()==1 {
             let n=a.p.sheets[a.sheet].parts[a.selected[0]]
             if n.kind=="chip" {
+                a.sketch=Sketch { lines:a.p.sheets[n.chip].marks.clone() }
                 a.chip_color=a.p.sheets[n.chip].chip_color
                 a.dialog(k,a.p.sheets[n.chip].chip_title.clone())
             }
         }
         "Open" | "Restore" | "New project" => a.navigate(k,0)
         "Discard changes" => a.switch_project()
-        "Save" | "Save as" | "Save and continue" | "CSV" | "VCD" | "Vectors" | "Verilog" | "Circuit XML" | "SVG" => { a.modal=""; a.request=k.clone() }
+        "Import chip" | "Save" | "Save as" | "Save and continue" | "CSV" | "VCD" | "Vectors" | "Verilog" | "VHDL" | "Circuit XML" | "SVG" => { a.modal=""; a.request=k.clone() }
         "Memory viewer" => if a.selected.len()==1 {
             let val=incoming(a.sim,a.selected[0],0)
             a.address=if val.known { val.value } else { 0 }
@@ -250,6 +297,18 @@ pub fn Studio.act(mut a: Studio,k: str) {
         }
         "Go to address" => a.dialog(k,"0x${std.text.fmt_hex_u64_upper(a.address,1)}")
         "Load hex" | "Save hex" => a.request=k.clone()
+        "Find in project" => { a.dialog(k,""); find_collect(mut a) }
+        "Find next" | "Find previous" | "Find more" | "Find back" => {
+            let count=a.finder.hits.len()
+            if count==0 { return }
+            let i=a.finder.cursor
+            a.finder.cursor=match k {
+                "Find more" => if (i/7+1)*7<count { (i/7+1)*7 } else { 0 }
+                "Find back" => if i>=7 { (i/7-1)*7 } else { (count-1)/7*7 }
+                "Find next" => (i+1)%count
+                _ => (i+count-1)%count
+            }
+        }
         "Search" => a.library=true
         "Rotate" | "Up" | "Down" | "Left" | "Right" => if !a.selected.is_empty() {
             a.checkpoint()
@@ -275,6 +334,8 @@ pub fn Studio.act(mut a: Studio,k: str) {
         "Grid" => { a.grid=!a.grid; a.modal="" }
         "Radix" => a.radix=if a.radix==16 { 10 } else if a.radix==10 { 2 } else { 16 }
         "Fit" => a.fit()
+        "Tidy" => tidy(mut a)
+        "Align row" | "Align column" | "Space across" | "Space down" => arrange_group(mut a,k=="Align row" || k=="Space down",k=="Space across" || k=="Space down")
         "Zoom in" | "Zoom out" => a.zoom(if k=="Zoom in" { 1.2 } else { 1.0/1.2 },Pt { x:a.w*0.5,y:a.h*0.5 })
         "Speed" => a.hz=if a.hz>=32 { 1 } else { a.hz*2 }
         "Run" | "Cycle" => {
@@ -284,11 +345,19 @@ pub fn Studio.act(mut a: Studio,k: str) {
         }
         "Step" => { a.halt(); a.advance() }
         "Reset" => { a.halt(); a.sim=Sim {}; a.traces.clear(); a.live() }
+        "Previous signals" | "Next signals" => {
+            let pages=std.num.max(1u64,(a.table.headers.len()+5)/6)
+            a.column=(a.column+(if k=="Previous signals" { pages-1 } else { 1 }))%pages
+        }
+        "Go to truth row" => if !a.table.rows.is_empty() { a.dialog(k,"${a.page*8}") }
         "Next" => a.page=(a.page+1)%std.num.max(1u64,(a.table.rows.len()+7)/8)
         "Prev" => if a.page>0 { a.page-=1 } else if a.table.rows.len()>0 { a.page=(a.table.rows.len()-1)/8 }
-        "Label" | "Ports" | "Data bits" | "Value" | "Memory" => if a.selected.len()==1 {
+        "Low ticks" | "High ticks" | "Clock phase" | "Label" | "Ports" | "Data bits" | "Value" | "Memory" => if a.selected.len()==1 {
             let n=a.p.sheets[a.sheet].parts[a.selected[0]]
             let initial=match k {
+                "High ticks" => "${n.clock_high}"
+                "Low ticks" => "${n.clock_low}"
+                "Clock phase" => "${n.clock_phase}"
                 "Label" => n.label.clone()
                 "Ports" => "${n.ports}"
                 "Data bits" => "${n.bits}"
@@ -312,6 +381,7 @@ pub fn Studio.act(mut a: Studio,k: str) {
     }
 }
 priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !a.path.is_empty() { live_control(mut a,move msg); return move cmds }
     let prev=a.modal.clone()
     match move msg {
         .Act(k) => {
@@ -319,8 +389,10 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if k=="Search" { cmds.focus(ui.key("root").child("workspace").child("body").child("library").child("search").child("filter")) }
         }
         .Pick(k,i) => a.choose(k,i)
-        .Edit(s) => { a.draft=move s; a.problem="" }
+        .Edit(s) => { a.draft=move s; a.problem=""; if a.modal=="Find in project" { find_collect(mut a) } }
+        .HdlChange(i,change) => hdl_change(mut a,i,move change)
         .Query(s) => a.query=move s
+        .SketchPointer(e) => sketch_pointer(mut a.sketch,e)
         .Pointer(e) => a.pointer(e)
         .Palette(k,i,ev) => {
             let local=Pt { x:(ev.x-LIB-1.0).to_f64(),y:(ev.y-BOARD_TOP).to_f64() }
@@ -331,6 +403,11 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if ev.kind==.Cancel || (ev.kind==.End && !inside && (ev.dx.abs()>5.0 || ev.dy.abs()>5.0)) { a.clear_tool() }
         }
     }
-    if prev!=a.modal && editable(a.modal) { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
+    if prev!=a.modal && (editable(a.modal) || a.modal=="Find in project") { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
+    if a.modal=="Terminal" && (prev!=a.modal || a.console.focus) {
+        a.console.focus=false
+        cmds.focus(ui.key("root").child("overlay").child("dialog").child("type").child("data"))
+    }
+    if a.modal=="HDL editor" && a.hdl.focus { hdl_focus(mut a,mut cmds) }
     move cmds
 }

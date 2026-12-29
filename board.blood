@@ -213,6 +213,17 @@ priv struct DrawNet {
     floating: bool
 }
 
+// Drop a route only when every segment misses the viewport. Long wires
+// still draw even if neither terminal is on screen.
+priv fn route_visible(r:WireRoute,w:f64,h:f64) -> bool {
+    for j in 1..r.count {
+        let p=r.points[j-1]
+        let q=r.points[j]
+        if std.num.max(p.x,q.x)>=-18.0 && std.num.min(p.x,q.x)<=w+18.0 &&
+           std.num.max(p.y,q.y)>=-18.0 && std.num.min(p.y,q.y)<=h+18.0 { return true }
+    }
+    false
+}
 priv fn board_nets(a: Studio) -> Vec<DrawNet> {
     let circ=a.p.sheets[a.sheet]
     let nets: Vec<DrawNet>=Vec.with_capacity(circ.wires.len())
@@ -220,14 +231,15 @@ priv fn board_nets(a: Studio) -> Vec<DrawNet> {
     for i in 0..circ.wires.len() {
         let w=circ.wires[i]
         let path=to_screen(a,wire_route(a.p,circ,w))
+        if !route_visible(path,a.w,a.h) { continue }
         let key=DriverPin { src:w.src,pin:w.pin }
         let prev=seen.lookup(key)
         let junction: Option<Pt>=.None
         if prev is .Some(j) {
             junction=branch_at(nets[j].path,path)
         }
-        seen.insert(key,i)
-        let val=signal(a.sim,w.src,w.pin)
+        seen.insert(key,nets.len())
+        let val=a.observed(w.src,w.pin,true)
         let bits=width(a.p,circ.parts[w.src],true,w.pin)
         let mismatch=bits!=width(a.p,circ.parts[w.dst],false,w.slot)
         let active=a.wire==i || (a.hover.id==w.src && a.hover.out && a.hover.pin==w.pin) || (a.hover.id==w.dst && !a.hover.out && a.hover.pin==w.slot)
@@ -287,7 +299,7 @@ priv fn pin_group(a: Studio, mut c: ui.canvas.Ctx, n: Part, i: u64, pen: Pen, ou
     let h=body_height(a.p,n).to_f32()
     for j in from..std.num.min(count,from+64) {
         let port=Port { id:i,out,pin:j }
-        let val=if out { signal(a.sim,i,j) } else { incoming(a.sim,i,j) }
+        let val=a.observed(i,j,out)
         let bits=width(a.p,n,out,j)
         let dy=(2.0*j.to_f32()+1.0-count.to_f32())*16.0
         let hit=a.hover==port || a.link==port
@@ -299,7 +311,7 @@ priv fn pin_group(a: Studio, mut c: ui.canvas.Ctx, n: Part, i: u64, pen: Pen, ou
     }
 }
 
-priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
+priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part,on:bool) {
     let pos=a.screen(Pt { x:n.x,y:n.y })
     let z=a.scale.to_f32()
     let h=body_height(a.p,n).to_f32()
@@ -308,8 +320,7 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
     let y=pos.y.to_f32()
     if x < -extra || y < -extra || x>size.w+extra || y>size.h+extra { return }
     let pen=Pen { x,y,z,turn:n.turn }
-    let s=signal(a.sim,i,0)
-    let on=a.selected.contains(i)
+    let s=a.observed(i,0,true)
     let wide_end=n.bits>1 && (n.kind=="input" || n.kind=="output")
     v.canvas("part$i",size) { mut c,_ =>
         if on { frame(mut c,pen,111.0,h+16.0,9.0,stroke(ACCENT,1.6)) }
@@ -319,6 +330,11 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
         if n.kind!="chip" || inputs(a.p,n)+outputs(a.p,n)<=64 {
             pin_group(a,mut c,n,i,pen,false,inputs(a.p,n),0)
             pin_group(a,mut c,n,i,pen,true,outputs(a.p,n),0)
+        }
+    }
+    if n.kind=="chip" && !a.p.sheets[n.chip].marks.is_empty() {
+        v.canvas("face$i",size) { mut c,_ =>
+            face_draw(mut c,pen,a.p.sheets[n.chip].marks,chip_ink(a.p.sheets[n.chip].chip_color))
         }
     }
     if n.kind=="chip" && inputs(a.p,n)+outputs(a.p,n)>64 {
@@ -340,7 +356,7 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
     let ty=if n.turn%2==0 { h*0.5 } else { 46.0f32 }
     if k=="chip" {
         let sheet=a.p.sheets[n.chip]
-        chip_lettering(mut v,"code$i",pen,chip_code(sheet.chip_title),chip_ink(sheet.chip_color))
+        if sheet.marks.is_empty() { chip_lettering(mut v,"code$i",pen,chip_code(sheet.chip_title),chip_ink(sheet.chip_color)) }
     } else if wide_end {
         let size_pt=if value.len()<=3 { 16.0f32 } else { 12.0f32 }
         let width_pt=if n.turn%2==0 { 55.0f32 } else { 34.0f32 }
@@ -355,7 +371,7 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
         caption(mut v,"note$i",x,y,label,16.0*z,ACCENT,ui.FACE_SEMIBOLD)
         return
     } else if !logic_gate(k) && k!="led" && k!="rgb" && k!="matrix" && k!="hex" && k!="seven" && k!="clock" {
-        let code=match k { "splitter" => "SPLIT", "priority" => "PRI", "decoder" => "DEC", "encoder" => "ENC", "popcount" => "COUNT", "shiftreg" => "SREG", "pulldown" => "PULL 0", "pullup" => "PULL 1", "tristate" => "3-STATE", "reverse" => "REV", "compare" => "CMP", "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel" => value.clone(), _ => std.text.ascii_upper_str(k) }
+        let code=match k { "bitselect" => "BIT", "slice" => "SLICE", "signext" => "S-EXT", "zeroext" => "Z-EXT", "barrel" => "SHIFT", "splitter" => "SPLIT", "priority" => "PRI", "decoder" => "DEC", "encoder" => "ENC", "popcount" => "COUNT", "shiftreg" => "SREG", "pulldown" => "PULL 0", "pullup" => "PULL 1", "invtri" => "NOT · Z", "dlatch" => "LATCH", "tristate" => "3-STATE", "reverse" => "REV", "compare" => "CMP", "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel" => value.clone(), _ => std.text.ascii_upper_str(k) }
         caption(mut v,"code$i",x,y,short(mut v,code,61.0*z,13.0*z),13.0*z,INK,ui.FACE_SEMIBOLD)
     }
     let name=if wide_end { "$label  ·  ${n.bits}b" } else { label.clone() }
@@ -379,7 +395,7 @@ priv fn port_tip(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
     let pt=a.screen(a.point(port))
     let bits=port_width(a,port)
     let name=pin_name(a.p,n,port.out,port.pin)
-    let s=if port.out { signal(a.sim,port.id,port.pin) } else { incoming(a.sim,port.id,port.pin) }
+    let s=a.observed(port.id,port.pin,port.out)
     let dir=if port.out { "Out" } else { "In" }
     let suffix=if bits==1 { "bit" } else { "bits" }
     let info="$dir  $name    ·    $bits $suffix    ·    ${formatted(s,a.radix)}"
@@ -409,7 +425,7 @@ priv fn wire_preview(a: Studio,mut c: ui.canvas.Ctx,cursor: Pt) {
     if a.link.out!=a.hover.out && port_exists(a,a.hover) {
         let src=if a.link.out { a.link } else { a.hover }
         let dst=if a.link.out { a.hover } else { a.link }
-        let w=Wire { src:src.id,pin:src.pin,dst:dst.id,slot:dst.pin }
+        let w=Wire { src:src.id,pin:src.pin,dst:dst.id,slot:dst.pin,bend:a.branch }
         let path=to_screen(a,wire_route(a.p,a.p.sheets[a.sheet],w))
         let bits=port_width(a,src)
         let ink=if bits==port_width(a,dst) { ACCENT } else { BAD }
@@ -418,7 +434,7 @@ priv fn wire_preview(a: Studio,mut c: ui.canvas.Ctx,cursor: Pt) {
     } else {
         let p=a.screen(a.point(a.link))
         let r=WireRoute {}
-        let mid=(p.x+cursor.x)*0.5
+        let mid=if a.branch!=0.0 { a.screen(Pt { x:a.branch }).x } else { (p.x+cursor.x)*0.5 }
         let start=if a.link.out { p } else { cursor }
         let end=if a.link.out { cursor } else { p }
         route_point(mut r,start)
@@ -435,7 +451,13 @@ priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
         if a.grid { grid_dots(a,mut v,size) }
         draw_nets(a,mut v,size)
         let parts=a.p.sheets[a.sheet].parts
-        for i in 0..parts.len() { draw_part(a,mut v,size,i,parts[i]) }
+        if a.selected.len()>8 {
+            let marked=Vec.filled<bool>(parts.len(),false)
+            for id in a.selected { if id<marked.len() { marked[id]=true } }
+            for i in 0..parts.len() { draw_part(a,mut v,size,i,parts[i],marked[i]) }
+        } else {
+            for i in 0..parts.len() { draw_part(a,mut v,size,i,parts[i],a.selected.contains(i)) }
+        }
         if parts.is_empty() && a.tool=="" {
             caption(mut v,"start",size.w*0.5,size.h*0.5-17.0,"Place your first component",20.0,INK,ui.FACE_SEMIBOLD)
             caption(mut v,"tip",size.w*0.5,size.h*0.5+16.0,"Pick a part on the left, then click the grid.",14.0,MUTED,ui.FACE_REGULAR)

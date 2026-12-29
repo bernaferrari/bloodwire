@@ -1,0 +1,146 @@
+namespace loom
+
+priv fn vhd_encoder(mut body: str, a: Part, ins: Vec<str>, y: str, z: str) {
+    let priority = a.kind == "priority"
+    body.push("  process(all)\n    variable idx, hits : natural range 0 to ${a.ports};\n    variable uncertain : boolean;\n")
+    body.push("  begin\n    idx := 0; hits := 0; uncertain := false;\n")
+    for j in 0..a.ports {
+        body.push("    if ${ins[j]}(0) = '1' then idx := $j; hits := hits + 1;")
+        if priority { body.push(" uncertain := false;") }
+        body.push("\n    elsif ${ins[j]}(0) /= '0' then uncertain := true; end if;\n")
+    }
+    body.push("    if uncertain then $y <= (others => 'X'); else $y <= std_logic_vector(to_unsigned(idx, $y'length)); end if;\n")
+    body.push("    if hits > 0 then $z <= \"1\"; elsif uncertain then $z <= \"X\"; else $z <= \"0\"; end if;\n")
+    if !priority { body.push("    if hits > 1 then $y <= (others => 'X'); $z <= \"X\"; end if;\n") }
+    body.push("  end process;\n")
+}
+
+priv fn vhd_selector(mut body: str, a: Part, i: u64, ins: Vec<str>, y: str, z: str) {
+    if a.kind is "encoder" | "priority" { vhd_encoder(mut body,a,ins,y,z); return }
+    let decoder = a.kind == "decoder"
+    let mux = a.kind == "mux"
+    let sel = ins[if mux { a.ports } else if decoder { 0 } else { 1 }]
+    let bits = sim_select(a.ports)
+    if mux {
+        body.push("  with $sel select $y <=\n")
+        for j in 0..a.ports { body.push("    ${ins[j]} when ${vhd_word(bits,j)},\n") }
+        if a.ports < (1u64 << bits) {
+            for j in a.ports..(1u64 << bits) { body.push("    (others => '0') when ${vhd_word(bits,j)},\n") }
+        }
+        body.push("    (others => 'X') when others;\n")
+    } else {
+        let data = if decoder { "\"1\"" } else { ins[0].clone() }
+        for j in 0..a.ports {
+            let out = io_hdl_wire(i,j)
+            body.push("  $out <= (others => 'X') when is_x($sel) else $data when $sel = ${vhd_word(bits,j)} else (others => '0');\n")
+        }
+    }
+}
+
+priv fn vhd_shift(mut body: str, a: Part, i: u64, ins: Vec<str>) {
+    let k = a.kind
+    let l = ins[0]
+    let r = ins[1]
+    let mode = ins.get_cloned(2) ?? ""
+    let y = io_hdl_wire(i,0)
+    let z = io_hdl_wire(i,1)
+    let n = "to_integer(unsigned($r))"
+    let ops = ["shift_left(unsigned($l), $n)", "shift_right(unsigned($l), $n)", "shift_right(signed($l), $n)",
+        "rotate_left(unsigned($l), $n)", "rotate_right(unsigned($l), $n)"]
+    let bad = "(others => 'X') when is_x($r) else "
+    if k == "barrel" {
+        body.push("  $y <= (others => 'X') when is_x($mode) or is_x($r) else\n")
+        for j in 0..5 { body.push("    std_logic_vector(${ops[j]}) when $mode = ${vhd_word(3,j)} else\n") }
+        body.push("    (others => '0');\n")
+    } else if k == "bitselect" {
+        body.push("  $y <= ${bad}std_logic_vector(resize(${ops[1]}, 1));\n")
+    } else if k == "ashr" {
+        body.push("  $y <= ${bad}std_logic_vector(${ops[2]});\n")
+    } else {
+        let j: u64 = if k == "rotate" { 3 } else { 0 }
+        body.push("  $y <= ${bad}std_logic_vector(${ops[j]});\n  $z <= ${bad}std_logic_vector(${ops[j+1]});\n")
+    }
+}
+
+priv fn vhd_logic(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>, stepped: bool) {
+    let k = a.kind
+    let w = a.bits
+    let y = io_hdl_wire(i,0)
+    let z = io_hdl_wire(i,1)
+    let l = ins.get_cloned(0) ?? ""
+    let r = ins.get_cloned(1) ?? ""
+    let s = ins.get_cloned(2) ?? ""
+    if io_hdl_state(k) || k == "random" { vhd_storage(mut decl,mut body,a,i,ins,y,z); return }
+    if io_gate(k) {
+        let op = match k { "and" | "nand" => " and ", "or" | "nor" => " or ", _ => " xor " }
+        let inv = if k is "nand" | "nor" | "xnor" { "not " } else { "" }
+        body.push("  $y <= ${inv}(${std.text.join(ins,op)});\n")
+        return
+    }
+    match k {
+        "clock" => vhd_clock(mut decl,mut body,a,i,y,stepped),
+        "ram" | "rom" => vhd_memory(mut decl,mut body,a,i,ins,y),
+        "button" | "constant" | "power" | "ground" => {
+            let value = if k == "power" { std.u64.MAX } else if k == "ground" { 0 } else { a.value }
+            body.push("  $y <= ${vhd_word(w,value)};\n")
+        },
+        "not" => body.push("  $y <= not $l;\n"),
+        "buffer" => body.push("  $y <= to_x01($l);\n"),
+        "tristate" | "invtri" | "nmos" | "pmos" | "cmos" => {
+            let en = match k { "cmos" => "(${r}(0) or not ${s}(0))", "pmos" => "(not ${r}(0))", _ => "${r}(0)" }
+            let data = if k == "invtri" { "not $l" } else { l.clone() }
+            let floating = if k == "invtri" { "" } else { " or $l = ($l'range => 'Z')" }
+            body.push("  $y <= $data when $en = '1' else (others => 'Z') when $en = '0'$floating else (others => 'X');\n")
+        },
+        "pullup" | "pulldown" => {
+            let bit = if k == "pullup" { "1" } else { "0" }
+            body.push("  $y <= (others => '$bit') when $l = ($l'range => 'Z') else $l;\n")
+        },
+        "odd" => body.push("  ${y}(0) <= xor $l;\n"),
+        "even" => body.push("  ${y}(0) <= not (xor $l);\n"),
+        "popcount" => {
+            body.push("  process(all)\n    variable count : natural range 0 to $w;\n  begin\n    count := 0;\n")
+            body.push("    for j in $l'range loop\n      if ${l}(j) = '1' then count := count + 1; end if;\n    end loop;\n")
+            body.push("    if is_x($l) then $y <= (others => 'X'); else $y <= std_logic_vector(to_unsigned(count, $y'length)); end if;\n  end process;\n")
+        },
+        "reverse" | "join" | "splitter" => {
+            for j in 0..w {
+                if k == "join" { body.push("  ${y}($j) <= to_x01(${ins[j]}(0));\n") }
+                else if k == "splitter" { body.push("  ${io_hdl_wire(i,j)}(0) <= ${l}($j);\n") }
+                else { body.push("  ${y}($j) <= to_x01(${l}(${w - j - 1}));\n") }
+            }
+        },
+        "signext" | "zeroext" => {
+            let cast = if k == "signext" { "signed" } else { "unsigned" }
+            if w < a.ports { body.push("  $y <= to_x01(${l}(${w - 1} downto 0));\n") }
+            else { body.push("  $y <= std_logic_vector(resize(${cast}(to_x01($l)), $w));\n") }
+        },
+        "slice" => body.push("  $y <= std_logic_vector(resize(shift_right(unsigned(to_x01($l)), ${a.value}), ${a.ports}));\n"),
+        "mux" | "demux" | "encoder" | "priority" | "decoder" => vhd_selector(mut body,a,i,ins,y,z),
+        "shift" | "rotate" | "barrel" | "ashr" | "bitselect" => vhd_shift(mut body,a,i,ins),
+        "add" | "sub" => {
+            let op = if k == "add" { "+" } else { "-" }
+            decl.push("  signal full$i : unsigned($w downto 0);\n")
+            body.push("  full$i <= resize(unsigned($l), ${w+1}) $op unsigned($r) $op unsigned($s);\n")
+            body.push("  $y <= std_logic_vector(full${i}(${w-1} downto 0));\n  ${z}(0) <= full${i}($w);\n")
+        },
+        "mult" => {
+            decl.push("  signal full$i : unsigned(${2*w-1} downto 0);\n")
+            body.push("  full$i <= unsigned($l) * unsigned($r);\n  $y <= std_logic_vector(full${i}(${w-1} downto 0));\n")
+            body.push("  $z <= std_logic_vector(full${i}(${2*w-1} downto $w));\n")
+        },
+        "div" => {
+            let guard = "(others => 'X') when is_x($l) or is_x($r) or $r = ($r'range => '0') else "
+            body.push("  $y <= ${guard}std_logic_vector(unsigned($l) / unsigned($r));\n")
+            body.push("  $z <= ${guard}std_logic_vector(unsigned($l) rem unsigned($r));\n")
+        },
+        "neg" => body.push("  $y <= std_logic_vector(-signed($l));\n"),
+        "compare" => {
+            let ops = [">", "=", "<"]
+            for j in 0..3 {
+                body.push("  ${io_hdl_wire(i,j)}(0) <= 'X' when is_x($l) or is_x($r) else '1' when unsigned($l) ${ops[j]} unsigned($r) else '0';\n")
+            }
+        },
+        _ => {},
+    }
+}

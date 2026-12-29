@@ -1,0 +1,129 @@
+namespace loom
+
+priv const PLA_ADDER:str="# Sum, carry and inclusive OR\n.i 2\n.o 3\n.ilb A B\n.ob Sum Carry Any\n.type f\n.p 3\n01 101\n10 101\n11 011\n.e\n"
+
+test "PLA shares products between named outputs and survives native and HDL conversion" {
+    let opened=read_pla(PLA_ADDER)
+    assert opened.error=="" && !opened.native
+    let p=opened.project
+    let ands:u64=0
+    for part in p.sheets[0].parts {
+        if part.kind=="and" { ands+=1 }
+        assert part.ports<=8
+    }
+    assert ands==3
+    let t=truth(p,0)
+    assert t.nin==2 && t.rows.len()==4
+    assert table_csv(t).starts_with("A,B,Sum,Carry,Any\r\n")
+    assert kmap_ones(t,2)==6 && kmap_ones(t,3)==8 && kmap_ones(t,4)==14
+    let native=read_project(write_project(p))
+    assert table_csv(truth(native.project,0))==table_csv(t)
+    let hdl=import_verilog(verilog(p))
+    assert hdl.error==""
+    let other=truth(hdl.project,0)
+    for j in 2..5u64 { assert kmap_ones(other,j)==kmap_ones(t,j) }
+}
+
+test "PLA handles overlapping and repeated cubes, phase, constants and comments" {
+    let raw="\u{feff}# test\r\n.i 3\t # address width\r\n.o 5\r\n.phase 11011\n.p 5\n1--\t10-00\n-1- 10000\n1-- 01000\n--- --010  # power\n000 00000\n.end"
+    let r=read_pla(raw)
+    assert r.error==""
+    let t=truth(r.project,0)
+    assert t.rows.len()==8 && t.headers[0]=="I0" && t.headers[7]=="Y4"
+    assert kmap_ones(t,3)==252
+    assert kmap_ones(t,4)==240
+    assert kmap_ones(t,5)==255
+    assert kmap_ones(t,6)==255
+    assert kmap_ones(t,7)==0
+    let empty=read_pla(".i 2\n.o 2\n.ob I0 B\n.p 0")
+    let all_low=truth(empty.project,0)
+    assert all_low.headers[0]=="I0_"
+    assert kmap_ones(all_low,2)==0 && kmap_ones(all_low,3)==0
+}
+
+test "PLA maps wide sparse covers directly without enumerating an input space" {
+    let ones=""
+    let output=""
+    for i in 0..64u64 {
+        ones.push("1")
+        output.push(if i==63 { "1" } else { "0" })
+    }
+    let r=read_pla(".i 64\n.o 64\n$ones $output\n.e")
+    assert r.error==""
+    let p=r.project.clone()
+    let last=p.sheets[0].parts.len()-1
+    assert last<150
+    for part in p.sheets[0].parts { assert part.ports<=8 }
+    let sim=Sim {}
+    settle(p,0,mut sim)
+    assert signal(sim,last,0).value==0
+    for i in 0..64u64 { p.sheets[0].parts[i].value=1 }
+    settle(p,0,mut sim)
+    assert signal(sim,last,0).known && signal(sim,last,0).value==1
+    assert signal(sim,last-1,0).value==0
+}
+
+test "PLA supports more than eight minterms in one output" {
+    let src=".i 5\n.o 1\n"
+    for i in 0..32u64 {
+        if i.popcount()%2==0 { continue }
+        for j in 0..5u64 { src.push("${(i>>(4-j))&1}") }
+        src.push(" 1\n")
+    }
+    let r=read_pla(src)
+    assert r.error==""
+    for part in r.project.sheets[0].parts { assert part.ports<=8 }
+    let t=truth(r.project,0)
+    assert t.rows.len()==32
+    for i in 0..32u64 { assert t.rows[i][5].value==i.popcount()%2 }
+}
+
+test "PLA rejects bad dimensions, unsupported directives, trailing content and malformed cubes" {
+    let invalid=["", ".i 0", ".o 67", ".i 2\n.o 1\n.e", ".i 2\n.o 1\n00 1\n.e\n01 1", ".i 2\n.o 1\n10 1\n.i 2", ".i 2\n.o 1\n00 1\n.p 1",
+        ".i 2\n.o 1\n.ilb A\n00 1", ".i 2\n.o 1\n.ilb A A\n00 1", ".i 2\n.o 1\n.ilb A B\n.ob B\n00 1",
+        ".i 2\n.o 1\n.type fr\n00 1", ".i 2\n.o 1\n.phase z\n00 1", ".i 2\n.o 1\n.mv 3\n00 1",
+        ".i 2\n.o 1\n.p 2\n00 1\n.e", ".i 2\n.o 1\n.p 0\n00 1", ".i 2\n.o 1\n.p 4097",
+        ".i 2\n.o 1\n00 12", ".i 2\n.o 1\n01 X", ".i 2\n.o 1\n100 1", ".i 2\n.o 1\n0x 1", ".i 2\n.o 1\n-- 0 1"]
+    for src in invalid {
+        let r=read_pla(src)
+        assert r.error!="" && r.project.sheets.is_empty()
+    }
+    assert read_pla(".i 2\n.o 1\n0x 1").error.starts_with("PLA line 3")
+}
+
+test "PLA opens as a copy on desktop and accepts files and stdin on the CLI" {
+    provide { std.sys.MemFs,std.sys.Stdio.Capture } {
+        std.sys.write_text("adder.PLA",PLA_ADDER)?
+        let a=fresh(example(0))
+        a.read_file("adder.PLA","Open")
+        assert a.dirty && a.file=="" && a.p.sheets[0].name=="PLA"
+        assert cli_run(["--truth","adder.PLA"])==.Some(0)
+        assert std.sys.Stdio.Capture.stdout_text()?==table_csv(a.table)
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(PLA_ADDER)
+        assert cli_run(["--convert","-"])==.Some(0)
+        let copy=read_project(std.sys.Stdio.Capture.stdout_text()?)
+        assert copy.native && table_csv(truth(copy.project,0))==table_csv(a.table)
+    }
+}
+
+test "PLA chip import keeps named pins and isolates failure from the active project" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        let before=write_project(a.p)
+        std.sys.write_text("/adder.pla",PLA_ADDER)?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/adder.pla"]))
+        import_chip(mut a)
+        assert a.ic==1 && a.tool=="chip" && a.modal==""
+        let chip=Part { kind:"chip",chip:1,x:0.0,y:0.0 }
+        assert inputs(a.p,chip)==2 && outputs(a.p,chip)==3
+        assert pin_name(a.p,chip,false,0)=="A" && pin_name(a.p,chip,true,1)=="Carry"
+        a.restore(false)
+        assert write_project(a.p)==before
+        std.sys.write_text("/bad.pla",".i 1\n.o 1\n1 x")?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/bad.pla"]))
+        import_chip(mut a)
+        assert a.modal=="Report" && a.info[0].contains("line 3")
+        assert write_project(a.p)==before && a.undo.is_empty()
+    }
+}

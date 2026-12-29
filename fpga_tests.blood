@@ -1,0 +1,36 @@
+namespace loom
+
+test "FPGA projects isolate reachable sheets and pack RTL, pin map, notes and source" {
+    let p=example(1)
+    for ice in [false,true] {
+        let plan=board_plan(p,ice,2)
+        assert plan.issue=="" && plan.lanes.len()==5
+        let bytes=board_zip(p,plan)?
+        let archive=zip.Archive.from_bytes(bytes)?
+        assert archive.entries().len()==4
+        assert archive.find(if ice { "pins.pcf" } else { "pins.xdc" }).is_some()
+        assert archive.bytes("source.bitloom",zip.Options.default())?==std.bytes.of_str(write_project(p))
+        let rtl=board_rtl(p,plan)
+        assert rtl.contains("module board(") && rtl.contains("module chip_1(") && rtl.contains("top core(")
+        assert rtl.contains("assign p0_A = ~pad0;")==ice
+        let pins=board_constraints(plan)
+        assert pins.contains(if ice { "set_io pad0 10" } else { "PACKAGE_PIN V17" })
+    }
+}
+
+test "FPGA swaps preserve unique pads, refuse overflow and keep polarity tied to physical pads" {
+    let p=example(0)
+    let plan=board_plan(p,true,2)
+    swap_pad(mut plan,0,false)
+    assert plan.lanes[0].slot==1 && plan.lanes[1].slot==0
+    assert board_rtl(p,plan).contains("assign p1_B = ~pad1;")
+    swap_pad(mut plan,0,true)
+    assert plan.lanes[0].slot==0 && plan.lanes[1].slot==1
+    assert !board_plan(example(5),false,2).issue.is_empty()
+    assert !board_plan(example(2),true,2).issue.is_empty()
+    let clocked=example(4)
+    let clock=board_plan(clocked,true,2)
+    assert clock.clock && clock.issue==""
+    assert board_rtl(clocked,clock).contains("phase == 2999999")
+    assert board_constraints(clock).contains("set_io osc 35")
+}

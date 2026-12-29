@@ -1,0 +1,27 @@
+namespace loom
+
+// Keep the remainder of the frame when ticking. At 32 Hz the host can be
+// a few milliseconds late on every edge without losing a whole clock cycle.
+priv fn play_interval(a:Studio) -> u64 {
+    if a.cycling { return 1_000_000_000u64/a.hz }
+    if a.playing { return 500_000_000u64/a.hz }
+    0
+}
+
+priv fn play_wait(interval:u64,elapsed:u64) -> u64 {
+    if interval==0 { return 100 }
+    if elapsed>=interval { return 1 }
+    std.num.min(100u64,(interval-elapsed+999999)/1000000)
+}
+
+priv fn play_frame(mut a:Studio,interval:u64,last:u64,now:u64) -> u64 {
+    if interval==0 || play_interval(a)!=interval || now<last { return now }
+    let due=(now-last)/interval
+    // Never attempt to replay hours of steps after the laptop wakes up.
+    // Check the run flag between steps so a breakpoint stops on its sample.
+    for _ in 0..std.num.min(4u64,due) {
+        a.advance()
+        if !a.playing && !a.cycling { return now }
+    }
+    if due>4 { now } else { last+interval*due }
+}

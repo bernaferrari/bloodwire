@@ -319,3 +319,173 @@ test "circuits list duplicates a chip and asks before deleting an unused sheet" 
     assert t.app.p.sheets.len()==2 && t.app.sheet==0
     assert io_validate(t.app.p)==""
 }
+test "FPGA picker works in a compact window and cancel keeps assignments" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let t=scene_session(example(0),1024.0,660.0)
+        t.app.act("FPGA export")
+        t.scene.invalidate()
+        t.send(.Tick { now_ns:1 })
+        t.dialog_click("target/ice")
+        t.dialog_click("assign/rows/pad0/next")
+        assert t.app.fpga.lanes[0].slot==1
+        t.dialog_click("save/export")
+        t.app.file_request("/recovery")
+        assert t.app.modal=="FPGA export" && t.app.fpga.lanes[0].slot==1
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/test.zip"))
+        t.app.act("FPGA zip")
+        t.app.file_request("/recovery")
+        assert t.app.modal=="" && !t.app.dirty
+        let z=zip.Archive.from_bytes(std.sys.Fs.read("/test.zip")?)?
+        assert z.find("pins.pcf").is_some()
+    }
+}
+
+test "draw a shared box with four lines as one reversible gesture and print both instances" {
+    let t=scene_session(example(1),1024.0,660.0)
+    t.app.selected=[3]
+    t.app.act("Chip appearance")
+    t.scene.invalidate()
+    t.send(.Tick { now_ns:1 })
+    t.dialog_click("palette/draw")
+    t.dialog_click("tools/t2")
+    let pad=ui.key("root").child("overlay").child("dialog").child("pad")
+    let r=t.scene.rect_of(pad) ?? ui.Rect.zero()
+    assert r.w==464.0 && r.h==312.0
+    t.send(.Down { x:r.x+160.0,y:r.y+120.0 })
+    t.send(.Move { x:r.x+320.0,y:r.y+200.0 })
+    t.send(.Up { x:r.x+320.0,y:r.y+200.0 })
+    assert t.app.sketch.lines.len()==4
+    assert t.app.sketch.lines[0].x == -12.0
+    t.dialog_click("tools/undo")
+    assert t.app.sketch.lines.is_empty()
+    t.dialog_click("tools/redo")
+    t.dialog_click("buttons/done")
+    t.dialog_click("buttons/apply")
+    assert t.app.p.sheets[1].marks.len()==4
+    assert schematic_svg(t.app.p,0,t.app.sim).split("stroke-width='2.25'").len()>=9
+    let opened=read_project(write_project(t.app.p))
+    assert opened.project.sheets[1].marks==t.app.p.sheets[1].marks
+    t.press("bar/edit/undo")
+    assert t.app.p.sheets[1].marks.is_empty()
+}
+
+test "inspect a live adder instance without leaving its simulation or changing its definition" {
+    let t=scene_session(example(1),1024.0,660.0)
+    let original=write_project(cli_extract(t.app.p,1))
+    t.app.selected=[3]
+    t.scene.invalidate()
+    t.send(.Tick { now_ns:1 })
+    t.press("body/rightpanel/scroll/body/inspect")
+    assert t.app.sheet==1 && t.app.path.len()==1
+    for i in 0..8u64 {
+        t.app.apply_row(i)
+        assert t.app.observed(4,0,true)==signal(t.app.sim,3,0)
+        assert t.app.observed(5,0,true)==signal(t.app.sim,3,1)
+    }
+    live_control(mut t.app,.Pick("Drive",0))
+    assert t.app.current_row()==3
+    t.send(.Key { key:.Delete })
+    assert write_project(cli_extract(t.app.p,1))==original
+    t.send(.Key { key:.Escape })
+    assert t.app.path.is_empty() && t.app.sheet==0 && t.app.selected[0]==3
+    assert t.app.traces.len()==10
+}
+
+test "compact native keyboard sends bytes through an editable uppercase ROM and undoes the demo" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.press("bar/menu")
+    t.dialog_click("choices/content/fileGrid/files/terminal")
+    assert t.app.modal=="Terminal"
+    t.dialog_click("type/send")
+    assert !t.app.problem.is_empty() && !t.app.playing
+    t.dialog_click("controls/demo")
+    assert t.app.sheet==1 && t.app.console.targets[0]==0 && t.app.console.targets[1]==2
+    t.dialog_click("type/send")
+    assert t.app.playing
+    for _ in 0..16u64 { t.app.advance() }
+    assert !t.app.playing && t.app.console.lines[0]=="HELLO, BITLOOM!"
+    assert t.app.console.sent==16 && t.app.console.received==16
+    t.app.act("Escape")
+    t.app.act("Undo")
+    assert t.app.sheet==0 && t.app.p.sheets.len()==1 && !t.app.console.ready
+}
+
+test "an input can tap an existing wire and its connection survives removal of the original branch" {
+    let c=Circuit { name:"Branch",parts:[
+        lab_part("input","A",0.0,0.0,1,1),lab_part("output","Y",384.0,0.0,1,0),
+        lab_part("output","Z",384.0,128.0,1,0)],wires:[lab_wire(0,1,0)] }
+    let t=scene_session(Project { sheets:[move c] },1024.0,660.0)
+    t.world_click(336.0,128.0)
+    t.world_click(160.0,0.0)
+    assert t.app.p.sheets[0].wires.len()==2
+    assert t.app.p.sheets[0].wires[1].bend==160.0
+    assert signal(t.app.sim,2,0)==Signal { value:1 }
+    t.app.wire=0
+    t.app.act("Delete")
+    assert t.app.p.sheets[0].wires.len()==1
+    assert signal(t.app.sim,2,0)==Signal { value:1 }
+    t.app.act("Undo")
+    t.app.act("Undo")
+    assert t.app.p.sheets[0].wires.len()==1
+    assert !signal(t.app.sim,2,0).known
+}
+
+test "a wire tap cannot silently choose between two different drivers at a crossing" {
+    let c=Circuit { name:"Cross",parts:[
+        lab_part("input","A",0.0,0.0,1,1),lab_part("output","Y",384.0,0.0,1,0),
+        lab_part("input","B",0.0,-128.0,1,0),lab_part("output","Z",384.0,128.0,1,0)],
+        wires:[lab_wire(0,1,0),lab_wire(2,3,0)] }
+    let a=fresh(Project { sheets:[move c] })
+    assert a.tap_wire(Pt { x:192.0,y:0.0 }).id==NONE
+    assert a.tap_wire(Pt { x:192.0,y:64.0 }).id==2
+    assert a.branch==192.0
+}
+
+test "row picker drives a hexadecimal address without paging through the table" {
+    let t=scene_session(example(10),1024.0,660.0)
+    t.press("body/rightpanel/scroll/body/actions/jump")
+    assert t.app.modal=="Go to truth row"
+    t.app.draft="0x10"
+    t.app.act("Apply")
+    assert t.app.problem!="" && t.app.page==0
+    t.app.draft="0xA"
+    t.app.act("Apply")
+    assert t.app.modal=="" && t.app.page==1 && t.app.current_row()==10
+}
+
+test "project search finds a gate on another sheet, and opens the selected result with Return" {
+    let t=scene_session(example(1),1024.0,660.0)
+    t.send(.Key { key:.Char { ch:'f' },mods:ui.Mods { cmd:true } })
+    assert t.app.modal=="Find in project" && t.app.finder.hits.len()==2
+    t.send(.Commit { text:"xor" })
+    assert t.app.finder.hits.len()==1
+    t.send(.Key { key:.Enter })
+    assert t.app.sheet==1 && t.app.selected==[2u64] && t.app.modal==""
+    assert t.app.center==Pt { x:304.0,y:0.0 }
+    assert t.app.undo.is_empty() && !t.app.dirty
+}
+
+test "search can locate two instances of one chip and keeps the current simulation running" {
+    let t=scene_session(example(1),1024.0,660.0)
+    t.app.advance()
+    t.press("bar/find")
+    t.send(.Commit { text:"HALF ADDER" })
+    assert t.app.finder.hits.len()==3 && t.app.finder.hits[0].part==3
+    t.send(.Key { key:.Down })
+    assert t.app.finder.cursor==1
+    t.send(.Key { key:.Enter })
+    assert t.app.selected==[4u64] && t.app.sim.ticks==1
+}
+
+test "a delayed host frame stops on the watched row without skipping over it" {
+    let a=fresh(example(0))
+    a.choose("Watch",0)
+    a.choose("Trace break",0)
+    a.draft="0"
+    a.act("Apply")
+    a.act("Run")
+    let d=play_interval(a)
+    assert d>0
+    let _=play_frame(mut a,d,0,4*d)
+    assert a.current_row()==0 && !a.cycling && a.watch.hit
+}

@@ -1,0 +1,139 @@
+namespace loom
+
+priv fn hdl_event(mut t:StudioSession,move event:ui.Input) {
+    t.scene.input_with(mut t.app,event,draw,update)
+    let _=t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+}
+
+priv fn hdl_press(mut t:StudioSession,path:str) {
+    let root=ui.key("root").child("overlay").child("dialog")
+    let id=root
+    for key in path.split("/") { id=id.child(key) }
+    let bounds=t.scene.rect_of(root) ?? ui.Rect.zero()
+    let r=t.scene.rect_of(id) ?? ui.Rect.zero()
+    assert r.w>0.0 && r.h>0.0
+    assert r.x>=bounds.x && r.y>=bounds.y && r.x+r.w<=bounds.x+bounds.w && r.y+r.h<=bounds.y+bounds.h
+    let x=r.x+r.w*0.5
+    let y=r.y+r.h*0.5
+    hdl_event(mut t,.Move { x,y })
+    hdl_event(mut t,.Down { x,y })
+    hdl_event(mut t,.Up { x,y })
+}
+
+test "HDL editor scene edits, splits, merges and builds in compact mode" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.app.act("HDL editor")
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick { now_ns:1 })
+    hdl_press(mut t,"buttons/check")
+    assert t.app.hdl.status.contains("Ready to build")
+    hdl_press(mut t,"tools/blank")
+    hdl_press(mut t,"code/row0/source")
+    hdl_event(mut t,.Commit { text:"module demo(input x,output y);" })
+    assert t.app.hdl.rows[0].value=="module demo(input x,output y);"
+    hdl_event(mut t,.Key { key:.Enter })
+    assert t.app.hdl.rows.len()==2 && t.app.hdl.active==1
+    hdl_event(mut t,.Key { key:.Backspace })
+    assert t.app.hdl.rows.len()==1 && t.app.hdl.active==0
+    hdl_event(mut t,.Key { key:.Enter })
+    hdl_event(mut t,.Key { key:.Char { ch:'v' },mods:ui.Mods { cmd:true } })
+    assert t.app.request=="HDL paste"
+    t.app.request=""
+    hdl_paste(mut t.app,"assign y=~x;\r\nendmodule")
+    hdl_resume(mut t.app,mut t.scene,mut t.window)
+    hdl_event(mut t,.Tick { now_ns:2 })
+    assert !t.app.hdl.focus && t.scene.focused()==hdl_focus_id(2)
+    hdl_event(mut t,.Commit { text:" // after paste" })
+    assert t.app.hdl.rows[2].value=="endmodule // after paste"
+    assert t.app.hdl.rows.len()==3
+    hdl_press(mut t,"buttons/build")
+    assert t.app.sheet==1 && t.app.modal==""
+    assert t.app.table.rows.len()==2 && t.app.table.rows[0][1].value==1 && t.app.table.rows[1][1].value==0
+    t.app.act("Undo")
+    assert t.app.sheet==0 && t.app.p.sheets.len()==1
+}
+
+test "HDL editor opens and saves source separately from the project" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(1))
+        a.file="/circuit.bitloom"
+        a.act("HDL editor")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/lantern.v"))
+        a.choose("HDL",2)
+        a.file_request("")
+        assert std.sys.Fs.read_text("/lantern.v")?==HDL_SAMPLE
+        a.choose("HDL",4)
+        assert hdl_text(a.hdl)==""
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/lantern.v"]))
+        a.choose("HDL",1)
+        a.file_request("")
+        assert hdl_text(a.hdl)==HDL_SAMPLE
+        assert a.file=="/circuit.bitloom" && !a.dirty
+        a.choose("HDL",6)
+        assert a.sheet==2 && a.p.sheets[2].name=="lantern" && a.dirty
+        assert a.file=="/circuit.bitloom"
+        a.act("Undo")
+        assert a.sheet==0 && a.p.sheets.len()==2
+    }
+}
+
+test "HDL editor protects unsaved text, rejects errors and reindexes nested chip references" {
+    let a=fresh(example(0))
+    a.act("HDL editor")
+    a.choose("HDL",4)
+    hdl_paste(mut a,"module broken(input x,output y);\n  assign y=z;\nendmodule")
+    a.choose("HDL",6)
+    assert a.problem.starts_with("Line 2") && a.hdl.active==1
+    assert !a.dirty && a.undo.is_empty()
+    a.choose("HDL",4)
+    assert a.hdl.dirty && a.hdl.rows.len()==3
+    a.choose("HDL",4)
+    hdl_paste(mut a,verilog(example(1)))
+    a.choose("HDL",6)
+    assert a.sheet==1 && a.p.sheets.len()==3
+    for part in a.p.sheets[1].parts {
+        if part.kind=="chip" { assert part.chip==2 }
+    }
+    assert io_validate(a.p)==""
+    assert a.table.rows.len()==8
+}
+
+test "HDL editor offers a VHDL majority example and compiles it into editable gates" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.app.act("HDL editor")
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick { now_ns:1 })
+    hdl_press(mut t,"tools/vhdl")
+    assert t.app.hdl.label=="voting.vhd"
+    hdl_press(mut t,"buttons/check")
+    assert t.app.hdl.status.contains("1 entity")
+    hdl_press(mut t,"buttons/build")
+    assert t.app.sheet==1 && t.app.table.rows.len()==8
+    for i in 0..8u64 {
+        let expected=if i==3 || i>=5 { 1u64 } else { 0u64 }
+        assert t.app.table.rows[i][3]==Signal { value:expected }
+    }
+    t.app.act("Undo")
+    assert t.app.sheet==0 && t.app.p.sheets.len()==1
+}
+
+test "VHDL export, open and source save keep the original project target" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(1))
+        a.file="/Original.bitloom"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/full.vhd"))
+        a.act("VHDL")
+        a.file_request("")
+        assert std.sys.Fs.read_text("/full.vhd")?==vhd_export(a.p)
+        assert a.file=="/Original.bitloom"
+        a.act("HDL editor")
+        a.choose("HDL",11)
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/voting.vhdl"))
+        a.choose("HDL",2)
+        a.file_request("")
+        assert std.sys.Fs.read_text("/voting.vhdl")?==HDL_SAMPLE_VHDL
+        a.act("Escape")
+        a.read_file("/voting.vhdl","Open")
+        assert a.file=="" && a.table.rows.len()==8
+    }
+}

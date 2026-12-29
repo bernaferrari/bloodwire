@@ -70,7 +70,10 @@ test "CLI traces sequential designs and reports bad arguments without a partial 
         assert trace.starts_with("Step,") && trace.contains("\r\n4,")
         std.sys.Stdio.Capture.clear_stdout()
         assert cli_run(["--truth","--example","4"]) == .Some(2)
-        assert cli_run(["--to-circ","--example","5"]) == .Some(2)
+        assert cli_run(["--to-circ","--example","5"]) == .Some(0)
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("LED")
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("<project")
+        std.sys.Stdio.Capture.clear_stdout()
         assert cli_run(["--check","--example","99"]) == .Some(2)
         assert cli_run(["--trace","4097","--example","2"]) == .Some(2)
         assert cli_run(["--check","--truth","--example","0"]) == .Some(2)
@@ -92,5 +95,22 @@ test "CLI checks all definitions and flags missing connections" {
         assert cli_run(["--check","-"]) == .Some(1)
         assert std.sys.Stdio.Capture.stdout_text()?.contains("FAIL")
         assert std.sys.Stdio.Capture.stderr_text()?.contains("needs")
+    }
+}
+
+test "VHDL text from a file and standard input yields identical truth rows and exports VHDL-2008" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("vote.vhd",HDL_SAMPLE_VHDL)?
+        assert cli_run(["--truth","vote.vhd"]) == .Some(0)
+        let csv=std.sys.Stdio.Capture.stdout_text()?
+        assert csv.ends_with("1,1,1,1\r\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(HDL_SAMPLE_VHDL)
+        assert cli_run(["--truth","-"]) == .Some(0)
+        assert csv==std.sys.Stdio.Capture.stdout_text()?
+        std.sys.Stdio.Capture.clear_stdout()
+        assert cli_run(["--vhdl","--example","1","--sheet","Half adder"]) == .Some(0)
+        let rtl=std.text.lower(std.sys.Stdio.Capture.stdout_text()?)
+        assert rtl.contains("entity top is") && !rtl.contains("entity chip_1 is")
     }
 }

@@ -1,0 +1,326 @@
+namespace loom
+
+// Tokens refer to source lines so a parser or elaboration failure can send
+// the user directly back to the offending statement.
+priv struct HdlToken { text:str, line:u64 }
+pub struct HdlParser {
+    tokens:Vec<HdlToken> = []
+    pos:u64 = 0
+    error:str = ""
+}
+
+priv struct HdlExpr {
+    op:str
+    line:u64
+    bits:u64
+    name:str = ""
+    value:u64 = 0
+    args:Vec<u64> = []
+}
+priv struct HdlInstance {
+    kind:str
+    name:str
+    line:u64
+    pins:Map<str,u64> = Map.new()
+}
+priv struct HdlModule {
+    name:str
+    ports:Vec<str> = []
+    inputs:Set<str> = Set.new()
+    outputs:Set<str> = Set.new()
+    widths:Map<str,u64> = Map.new()
+    nodes:Vec<HdlExpr> = []
+    drivers:Map<str,u64> = Map.new()
+    instances:Vec<HdlInstance> = []
+}
+
+priv fn hdl_digit(b:u8) -> bool { b >= '0' && b <= '9' }
+priv fn hdl_letter(b:u8) -> bool { b == '_' || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+
+priv fn hdl_scan(src:str) -> HdlParser {
+    let p = HdlParser {}
+    let i:u64 = if src.starts_with("\u{feff}") { 3 } else { 0 }
+    let line:u64 = 1
+    while i < src.len() {
+        if p.tokens.len() >= 32768 { p.error="Line $line · Reduce the source to 32,768 tokens."; break }
+        let c = src.byte(i)
+        let start = i
+        i += 1
+        if c == '\n' { line+=1; continue }
+        if c == ' ' || c == '\t' || c == '\r' { continue }
+        if c == '/' && i < src.len() && src.byte(i) == '/' {
+            while i < src.len() && src.byte(i) != '\n' { i+=1 }
+            continue
+        }
+        if c == '/' && i < src.len() && src.byte(i) == '*' {
+            i+=1
+            while i+1 < src.len() && !(src.byte(i)=='*' && src.byte(i+1)=='/') {
+                if src.byte(i)=='\n' { line+=1 }
+                i+=1
+            }
+            if i+1 >= src.len() { p.error="Line $line · Close the block comment with */."; break }
+            i+=2
+            continue
+        }
+        if c > 127 { p.error="Line $line · Use ASCII names and operators."; break }
+        if hdl_letter(c) || hdl_digit(c) {
+            while i < src.len() {
+                let d = src.byte(i)
+                if !hdl_letter(d) && !hdl_digit(d) && d != 39 { break }
+                i+=1
+            }
+        } else if i < src.len() && src.byte(i)<128 {
+            let pair=src[start..i+1]
+            if pair is "==" | "!=" | "<=" | ">=" | "&&" | "||" | "<<" | ">>" | "~^" | "^~" | "~&" | "~|" { i+=1 }
+        }
+        if i-start>128 { p.error="Line $line · Token exceeds 128 bytes."; break }
+        p.tokens.push(HdlToken { text:src[start..i].clone(),line })
+    }
+    p.tokens.push(HdlToken { text:"",line })
+    move p
+}
+
+pub fn HdlParser.line(p:HdlParser) -> u64 { p.tokens[p.pos].line }
+pub fn HdlParser.peek(p:HdlParser) -> str { p.tokens[p.pos].text.clone() }
+pub fn HdlParser.reject(mut p:HdlParser,s:str) {
+    if p.error=="" { p.error="Line ${p.line()} · $s" }
+}
+pub fn HdlParser.take(mut p:HdlParser,s:str) -> bool {
+    if p.error!="" || p.tokens[p.pos].text!=s { return false }
+    p.pos+=1
+    true
+}
+pub fn HdlParser.expect(mut p:HdlParser,s:str) {
+    if !p.take(s) { p.reject("Expected '$s' here.") }
+}
+pub fn HdlParser.ident(mut p:HdlParser) -> str {
+    let s=p.peek()
+    if s=="" || !hdl_letter(s.byte(0)) || s.contains("'") || (s is "module" | "endmodule" | "input" | "output" | "wire" | "assign" | "reg" | "signed" | "logic" | "inout") {
+        p.reject("Expected an identifier here.")
+        return ""
+    }
+    p.pos+=1
+    move s
+}
+pub fn HdlParser.index(mut p:HdlParser) -> u64 {
+    let n=std.num.parse_u64(p.peek()) ?? 64
+    if n>63 { p.reject("Use an index from 0 to 63."); return 0 }
+    p.pos+=1
+    n
+}
+pub fn HdlParser.bus(mut p:HdlParser) -> u64 {
+    if !p.take("[") { return 1 }
+    let n=p.index()
+    p.expect(":")
+    if p.index()!=0 { p.reject("Use a descending range ending in 0.") }
+    p.expect("]")
+    n+1
+}
+
+priv fn hdl_precedence(op:str) -> u64 {
+    match op {
+        "?" => 1, "||" => 2, "&&" => 3, "|" => 4, "^" | "~^" | "^~" => 5,
+        "&" => 6, "==" | "!=" => 7, "<" | "<=" | ">" | ">=" => 8,
+        "<<" | ">>" => 9, "+" | "-" => 10, "*" | "/" | "%" => 11, _ => 0,
+    }
+}
+priv fn HdlModule.node(mut m:HdlModule,move e:HdlExpr) -> u64 {
+    m.nodes.push(move e)
+    m.nodes.len()-1
+}
+
+priv fn hdl_number(mut p:HdlParser,s:str) -> HdlExpr {
+    let e=HdlExpr { op:"literal",line:p.line(),bits:32 }
+    let parts=s.replace("_","").split("'")
+    if parts.len()==1 {
+        e.value=std.num.parse_u64(parts[0]) ?? { p.reject("Invalid decimal constant."); return e }
+        if e.value>0xffffffff { e.bits=64 }
+    } else {
+        if parts.len()!=2 || parts[1].len()<2 { p.reject("Use a sized literal such as 8'hFF."); return e }
+        e.bits=std.num.parse_u64(parts[0]) ?? 0
+        if e.bits<1 || e.bits>64 { p.reject("Use a literal width from 1 to 64."); return e }
+        let base:u8=match parts[1].byte(0) {
+            'b' | 'B' => 2, 'o' | 'O' => 8, 'd' | 'D' => 10, 'h' | 'H' => 16, _ => 0,
+        }
+        if base==0 { p.reject("Use binary, octal, decimal or hex."); return e }
+        e.value=std.num.parse_u64_radix(parts[1][1..parts[1].len()],base) ?? { p.reject("Use a known numeric constant."); return e }
+        e.value &= io_mask(e.bits)
+    }
+    p.pos+=1
+    move e
+}
+
+// Pratt parser. Each node knows its self-determined width, and synthesis
+// passes assignment context back down through arithmetic and bitwise nodes.
+priv fn hdl_expr(mut p:HdlParser,mut m:HdlModule,min:u64,depth:u64) -> u64 {
+    if p.error!="" || depth>=64 { p.reject("Simplify this nested expression."); return 0 }
+    let line=p.line()
+    let tok=p.peek()
+    let lhs:u64=0
+    if p.take("(") {
+        lhs=hdl_expr(mut p,mut m,1,depth+1)
+        p.expect(")")
+    } else if p.take("{") {
+        let bits:u64=0
+        let args:Vec<u64>=[]
+        loop {
+            let i=hdl_expr(mut p,mut m,1,depth+1)
+            if p.error!="" { return 0 }
+            bits+=m.nodes[i].bits
+            if bits>64 { p.reject("Concatenations can contain at most 64 bits."); return 0 }
+            args.push(i)
+            if !p.take(",") { break }
+        }
+        p.expect("}")
+        lhs=m.node(HdlExpr { op:"concat",line,bits,args:move args })
+    } else if tok is "~" | "!" | "+" | "-" | "^" | "~^" | "^~" | "&" | "|" | "~&" | "~|" {
+        p.pos+=1
+        let i=hdl_expr(mut p,mut m,12,depth+1)
+        if p.error!="" { return 0 }
+        let bits=if tok is "~" | "+" | "-" { m.nodes[i].bits } else { 1 }
+        lhs=m.node(HdlExpr { op:"u$tok",line,bits,args:[i] })
+    } else if tok!="" && hdl_digit(tok.byte(0)) {
+        lhs=m.node(hdl_number(mut p,tok))
+    } else {
+        let name=p.ident()
+        let bits=m.widths.lookup(name) ?? { p.reject("Declare '$name' before using it."); return 0 }
+        lhs=m.node(HdlExpr { op:"net",line,bits,name:move name })
+    }
+    if p.take("[") {
+        let hi=p.index()
+        let lo=if p.take(":") { p.index() } else { hi }
+        p.expect("]")
+        if p.error!="" { return 0 }
+        if hi>=m.nodes[lhs].bits || lo>hi { p.reject("Slice is outside the declared width."); return 0 }
+        lhs=m.node(HdlExpr { op:"slice",line,bits:hi-lo+1,value:lo,args:[lhs] })
+    }
+    while p.error=="" {
+        let op=p.peek()
+        let prec=hdl_precedence(op)
+        if prec<min { break }
+        p.pos+=1
+        let rhs=hdl_expr(mut p,mut m,prec+1,depth+1)
+        if p.error!="" { return 0 }
+        if op=="?" {
+            p.expect(":")
+            let other=hdl_expr(mut p,mut m,prec,depth+1)
+            if p.error!="" { return 0 }
+            let bits=std.num.max(m.nodes[rhs].bits,m.nodes[other].bits)
+            lhs=m.node(HdlExpr { op:"?",line,bits,args:[lhs,rhs,other] })
+        } else {
+            let bits=if prec==2 || prec==3 || prec==7 || prec==8 { 1 }
+                else if prec==9 { m.nodes[lhs].bits } else { std.num.max(m.nodes[lhs].bits,m.nodes[rhs].bits) }
+            lhs=m.node(HdlExpr { op:move op,line,bits,args:[lhs,rhs] })
+        }
+    }
+    lhs
+}
+
+priv fn hdl_bind(mut p:HdlParser,mut m:HdlModule,name:str,id:u64) {
+    if !m.widths.contains(name) { p.reject("Declare '$name' before driving it.") }
+    else if m.inputs.contains(name) { p.reject("Cannot drive input '$name'.") }
+    else if m.drivers.contains(name) { p.reject("Multiple drivers for '$name'.") }
+    else { m.drivers.insert(name.clone(),id) }
+}
+
+priv fn hdl_declare(mut p:HdlParser,mut m:HdlModule,name:str,kind:str,bits:u64,header:bool) {
+    if m.widths.contains(name) { p.reject("Duplicate signal '$name'."); return }
+    if kind!="wire" {
+        if header { m.ports.push(name.clone()) }
+        else if !m.ports.contains(name) { p.reject("Add '$name' to the module's port list."); return }
+        if kind=="input" { let _=m.inputs.insert(name.clone()) }
+        else { let _=m.outputs.insert(name.clone()) }
+    } else if m.ports.contains(name) { p.reject("Specify a direction for '$name'."); return }
+    m.widths.insert(name.clone(),bits)
+}
+
+priv fn hdl_module(mut p:HdlParser) -> HdlModule {
+    p.expect("module")
+    let m=HdlModule { name:p.ident() }
+    p.expect("(")
+    let kind=""
+    let bits:u64=1
+    if !p.take(")") {
+        loop {
+            if p.peek() is "input" | "output" {
+                kind=p.peek()
+                p.pos+=1
+                let _=p.take("wire") || p.take("logic")
+                bits=p.bus()
+            }
+            let name=p.ident()
+            if m.ports.len()>=128 { p.reject("Use at most 128 ports per module.") }
+            if kind=="" {
+                if m.ports.contains(name) { p.reject("Duplicate port '$name'.") }
+                m.ports.push(name.clone())
+            } else { hdl_declare(mut p,mut m,name,kind,bits,true) }
+            if !p.take(",") { break }
+        }
+        p.expect(")")
+    }
+    p.expect(";")
+    while p.error=="" && !p.take("endmodule") {
+        let op=p.peek()
+        let line=p.line()
+        if op is "input" | "output" | "wire" | "logic" {
+            p.pos+=1
+            if op=="input" || op=="output" { let _=p.take("wire") || p.take("logic") }
+            let width=p.bus()
+            loop {
+                let name=p.ident()
+                hdl_declare(mut p,mut m,name,if op=="logic" { "wire" } else { op },width,false)
+                if p.take("=") {
+                    let id=hdl_expr(mut p,mut m,1,0)
+                    hdl_bind(mut p,mut m,name,id)
+                }
+                if !p.take(",") { break }
+            }
+        } else if p.take("assign") {
+            let names:Vec<str>=[]
+            if p.take("{") {
+                loop {
+                    names.push(p.ident())
+                    if !p.take(",") { break }
+                }
+                p.expect("}")
+            } else { names.push(p.ident()) }
+            p.expect("=")
+            let id=hdl_expr(mut p,mut m,1,0)
+            if names.len()==1 { hdl_bind(mut p,mut m,names[0],id) }
+            else {
+                let size:u64=0
+                for name in names { size+=m.widths.lookup(name) ?? 0 }
+                if size>64 { p.reject("Assignment target exceeds 64 bits."); break }
+                let offset=size
+                for name in names {
+                    let n=m.widths.lookup(name) ?? 0
+                    offset-=n
+                    let piece=m.node(HdlExpr { op:"unpack",line,bits:n,value:offset,args:[id,size] })
+                    hdl_bind(mut p,mut m,name,piece)
+                }
+            }
+        } else if op is "always" | "always_comb" | "always_ff" | "initial" | "reg" | "parameter" | "generate" | "function" {
+            p.reject("Use combinational assign statements in this editor.")
+        } else if op=="" { p.reject("Expected endmodule.") }
+        else {
+            let inst=HdlInstance { kind:p.ident(),name:p.ident(),line }
+            p.expect("(")
+            loop {
+                p.expect(".")
+                let pin=p.ident()
+                if inst.pins.contains(pin) { p.reject("Repeated pin '$pin'.") }
+                p.expect("(")
+                let arg=hdl_expr(mut p,mut m,1,0)
+                p.expect(")")
+                inst.pins.insert(move pin,arg)
+                if !p.take(",") { break }
+            }
+            p.expect(")")
+            m.instances.push(move inst)
+        }
+        p.expect(";")
+    }
+    for name in m.ports { if !m.widths.contains(name) { p.reject("Declare the direction of '$name'.") } }
+    if m.outputs.len()==0 { p.reject("Add at least one output to ${m.name}.") }
+    move m
+}

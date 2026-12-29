@@ -1,0 +1,130 @@
+namespace loom
+
+priv fn lowered_fixture(kind:str,bits:u64,count:u64) -> Project {
+    let a = Part {kind:kind.clone(),bits,ports:count,label:"Unit",x:256.0,y:0.0}
+    let p = Project {sheets:[Circuit {name:"Test",parts:[a.clone()]}]}
+    let ni = inputs(p,a)
+    let no = outputs(p,a)
+    for j in 0..ni {
+        let w = width(p,a,false,j)
+        p.sheets[0].parts.push(Part {kind:"input",bits:w,x:0.0,y:j.to_f64()*160.0})
+        p.sheets[0].wires.push(Wire {src:j+1,dst:0,slot:j})
+    }
+    for j in 0..no {
+        let w = width(p,a,true,j)
+        p.sheets[0].parts.push(Part {kind:"output",bits:w,x:512.0,y:j.to_f64()*160.0})
+        p.sheets[0].wires.push(Wire {src:0,pin:j,dst:1+ni+j})
+    }
+    move p
+}
+
+priv fn lower_verify(kind:str,bits:u64,count:u64,trials:u64) {
+    let p = lowered_fixture(kind,bits,count)
+    let ni = inputs(p,p.sheets[0].parts[0])
+    let no = outputs(p,p.sheets[0].parts[0])
+    let before = write_project(p)
+    let doc = to_circ(p)
+    assert !doc.is_empty() && write_project(p) == before
+    let loaded = read_project(doc)
+    assert loaded.error == "" && loaded.warnings.len() == 1
+    let q = loaded.project
+    let actual = Sim {}
+    let expected = Sim {}
+    for t in 0..trials {
+        for i in 0..ni {
+            let mask = io_mask(p.sheets[0].parts[i+1].bits)
+            let data = if i==0 && (kind is "barrel" | "ashr" | "shift" | "rotate" | "bitselect") { 0xb385273ad99eabba & mask }
+                else if i==1 && (kind is "barrel" | "ashr" | "shift" | "rotate" | "bitselect") { t & mask }
+                else if kind == "barrel" && i == 2 { (t>>sim_select(bits)) & 7 }
+                else if kind == "sub" { if i==0 { t & mask } else if i==1 { (t>>bits) & mask } else { (t>>(bits*2))&1 } }
+                else if kind == "priority" { (t >> i)&1 }
+                else if kind == "popcount" && t==0 { mask }
+                else { (t*17+i*3) & mask }
+            p.sheets[0].parts[i+1].value = data
+            q.sheets[0].parts[i+1].value = data
+        }
+        settle(p,0,mut expected)
+        settle(q,0,mut actual)
+        assert expected.error == "" && actual.error == ""
+        for j in 0..no {
+            let id = ni+1+j
+            assert signal(expected,id,0) == signal(actual,id,0)
+        }
+    }
+}
+
+test "XML makes custom lane counts and irregular selector codes explicit" {
+    for kind in ["mux","demux","decoder"] {
+        for n in [3u64,9,17,32] { lower_verify(kind,5,n,32) }
+    }
+    lower_verify("priority",1,7,128)
+    lower_verify("bitselect",1,2,2)
+    lower_verify("bitselect",37,2,64)
+}
+
+test "XML staged shift and rotation preserve both outputs at every 5-bit distance" {
+    for kind in ["rotate","ashr","shift","barrel"] { lower_verify(kind,5,2,64) }
+}
+
+test "XML subtractor matches every four-bit subtraction including borrow in and out" {
+    lower_verify("sub",4,2,512)
+    lower_verify("neg",5,2,32)
+}
+
+test "XML popcount has room for the all-ones count at full width" {
+    lower_verify("popcount",64,2,18)
+    lower_verify("popcount",1,2,2)
+}
+
+test "XML groups large gates and applies output inversion only once" {
+    for k in ["and","or","nand","nor","xor","xnor"] {
+        lower_verify(k,4,9,16)
+        lower_verify(k,1,32,2)
+    }
+}
+
+test "XML register replacements track both edges and the serial output" {
+    for k in ["jkff","tff","shiftreg"] {
+        let p = lowered_fixture(k,5,2)
+        let q = read_project(to_circ(p)).project
+        assert q.sheets.len()==1
+        let a = Sim {}
+        let b = Sim {}
+        let n = inputs(p,p.sheets[0].parts[0])
+        for t in 0..36 {
+            for j in 1..=n {
+                let value = if j==n { t&1 } else if k=="shiftreg" { (t/3)&1 } else { (t*3+j*7)&31 }
+                p.sheets[0].parts[j].value = value
+                q.sheets[0].parts[j].value = value
+            }
+            settle(p,0,mut a)
+            settle(q,0,mut b)
+            for id in n+1..p.sheets[0].parts.len() { assert signal(a,id,0)==signal(b,id,0) }
+        }
+    }
+}
+
+test "XML resolves controlled switches only when every destination has a matching pull" {
+    for kind in ["invtri","tristate","pmos","nmos","cmos"] {
+        for pull in ["pullup","pulldown"] {
+            let p = lowered_fixture(kind,4,2)
+            assert to_circ(p)==""
+            let id = p.sheets[0].parts.len()-1
+            p.sheets[0].parts[id].kind = pull.clone()
+            let q = read_project(to_circ(p)).project
+            assert q.sheets.len()==1
+            let a = Sim {}
+            let b = Sim {}
+            for t in 0..8 {
+                for j in 1..id {
+                    let value = if j==1 { 5 } else { (t>>(j-2))&1 }
+                    p.sheets[0].parts[j].value = value
+                    q.sheets[0].parts[j].value = value
+                }
+                settle(p,0,mut a)
+                settle(q,0,mut b)
+                assert signal(a,id,0)==signal(b,id,0)
+            }
+        }
+    }
+}

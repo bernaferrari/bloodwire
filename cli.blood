@@ -8,7 +8,7 @@ Bitloom · Digital circuit editor
   Bitloom ACTION [--sheet NAME_OR_INDEX] SOURCE         Run without a window
   Bitloom --examples                                   List built-in designs
 
-SOURCE is a project path, - for stdin, --example N or --formula EXPRESSION.
+SOURCE is a project, HDL or .pla path, - for stdin, --example N or --formula EXPRESSION.
 Use a zero-based number or an exact circuit name with --sheet.
 
   --truth          Emit a CSV truth table
@@ -17,6 +17,8 @@ Use a zero-based number or an exact circuit name with --sheet.
   --check          Check wiring and simulate the initial state
   --svg            Print an SVG of the selected sheet
   --verilog        Print hierarchical Verilog-2005
+  --vhdl           Print VHDL-2008
+  --fpga BOARD     Write a ZIP to stdout for basys3 or icebreaker
   --to-circ        Print a supported .circ schematic
   --convert        Print a native .bitloom project
   --help           Show this guide
@@ -37,7 +39,7 @@ priv struct CliOptions {
 }
 
 priv fn cli_action(s: str) -> bool {
-    s is "--truth" | "--trace" | "--vectors" | "--check" | "--svg" | "--verilog" | "--to-circ" | "--convert" | "--examples" | "--help" | "-h"
+    s is "--truth" | "--trace" | "--vectors" | "--check" | "--fpga" | "--svg" | "--verilog" | "--vhdl" | "--to-circ" | "--convert" | "--examples" | "--help" | "-h"
 }
 
 // Keep native launches and screenshot arguments in the GUI parser.
@@ -64,7 +66,7 @@ priv fn cli_parse(args: Vec<str>, mut opts: CliOptions) -> str {
             if !opts.action.is_empty() { return "Choose one action per command." }
             opts.action = key.clone()
         }
-        if !positional && (key is "--sheet" | "--example" | "--formula" | "--trace" | "--vectors") {
+        if !positional && (key is "--sheet" | "--example" | "--formula" | "--trace" | "--vectors" | "--fpga") {
             if i >= args.len() || args[i] == "" || args[i].starts_with("--") { return "Supply a value after $key." }
             let param = args[i]
             i += 1
@@ -118,7 +120,7 @@ priv fn cli_input(opts: CliOptions) -> Import needs { std.sys.Fs, std.sys.Stdio 
         return Import { project: move p }
     }
     let .Some(raw) = cli_read(opts.input,16777216) else { return io_error("Could not read '${opts.input}' as a UTF-8 project up to 16 MiB.") }
-    read_project(raw)
+    read_design(raw,opts.input)
 }
 
 priv fn cli_sheet(p: Project, name: str) -> Option<u64> {
@@ -173,9 +175,10 @@ priv fn cli_print(raw: str) -> u8 needs {std.sys.Stdio} {
 
 priv fn cli_export(p: Project, action: str) -> u8 needs {std.sys.Stdio} {
     if action == "--convert" { return cli_print(write_project(p)) }
-    let issues = if action == "--verilog" { hdl_issues(p) } else { circ_issues(p) }
+    let issues = if action == "--verilog" { hdl_issues(p) } else if action=="--vhdl" { vhd_issues(p) } else { circ_issues(p) }
     if !issues.is_empty() { return cli_fail(std.text.join(issues,"\n")) }
-    cli_print(if action == "--verilog" { verilog(p) } else { to_circ(p) })
+    if action=="--to-circ" { for note in circ_notices(p) { std.sys.Stdio.eprintln(note) } }
+    cli_print(if action == "--verilog" { verilog(p) } else if action=="--vhdl" { vhd_export(p) } else { to_circ(p) })
 }
 
 priv fn cli_check(p: Project, sheet: u64, all: bool) -> u8 needs {std.sys.Stdio} {
@@ -258,6 +261,15 @@ priv fn cli_dispatch(args: Vec<str>) -> u8 needs {std.sys.Fs, std.sys.Stdio} {
         "--trace" => cli_trace(p,sheet,std.num.parse_u64(opts.parameter) ?? std.u64.MAX),
         "--vectors" => cli_vectors(p,sheet,opts.parameter),
         "--check" => cli_check(p,sheet,opts.sheet.is_empty()),
+        "--fpga" => {
+            if opts.parameter!="basys3" && opts.parameter!="icebreaker" { return cli_fail("Choose basys3 or icebreaker.") }
+            let design=cli_extract(p,sheet)
+            let plan=board_plan(design,opts.parameter=="icebreaker",2)
+            if !plan.issue.is_empty() { return cli_fail(plan.issue) }
+            let data=board_zip(design,plan) ?? return cli_fail("Could not create the archive.")
+            std.sys.Stdio.write_out(data) ?? return cli_fail("Could not write stdout.")
+            0
+        }
         "--svg" => {
             let s = Sim {}
             settle(p,sheet,mut s)
