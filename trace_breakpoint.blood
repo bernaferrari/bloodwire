@@ -1,0 +1,87 @@
+namespace loom
+
+@derive(Copy, Eq)
+priv enum WatchTrigger { Value, Change, Rising, Falling }
+
+priv fn watch_condition(mode: WatchTrigger, level: u64) -> str {
+    match mode {
+        .Value => "0x${std.text.fmt_hex_u64_upper(level, 1)}"
+        .Change => "Any change"
+        .Rising => "Rising edge"
+        .Falling => "Falling edge"
+    }
+}
+
+priv fn watch_modes(bits: u64) -> Vec<WatchTrigger> {
+    if bits == 1 { [.Value, .Change, .Rising, .Falling] }
+    else { [.Value, .Change] }
+}
+
+priv fn watch_dialog(a: Studio, mut v: ui.View<Msg>) {
+    let i = a.watch.editing
+    if i >= a.watch.items.len() { return }
+    let bits = watch_width(a, a.watch.items[i])
+    let modes = watch_modes(bits)
+    let pending = a.watch.pending
+    let name = watch_name(a, i)
+    v.row("signal",ui.Box { h:fixed(18.0),align:.Center,gap:8.0 }) { mut v =>
+        symbol(mut v,"waveform.path.ecg",14.0,CYAN)
+        text(mut v,"name",short(mut v,name,330.0,13.0),INK)
+        spring(mut v)
+        sub(mut v,"width",if bits==1 { "1 bit" } else { "$bits bits" })
+    }
+    v.row("modes",ui.Box { h:fixed(36.0),gap:3.0,pad:ui.Insets.all(3.0),style:card(mut v,CANVAS,8.0,HAIR) }) { mut v =>
+        for k in 0..modes.len() {
+            let selected = pending==modes[k]
+            let label = if k==0 { "Value" } else { watch_condition(modes[k],0) }
+            v.row("mode$k",ui.Box { w:.Fill,h:.Fill,align:.Center,justify:.Center,style:hot(mut v,selected) }) { mut v =>
+                word(mut v,"label",label,12.0,if selected { ACCENT } else { SOFT },ui.FACE_SEMIBOLD)
+            }
+            v.on_click(.Pick("Trace trigger",k))
+            v.describe_click_label("Pause on $label")
+        }
+    }
+    if pending==.Value { field(mut v,"value","Enter a value",a.draft,false) }
+    else {
+        let hint = match pending {
+            .Rising => "Pause on a transition from 0 to 1."
+            .Falling => "Pause on a transition from 1 to 0."
+            _ => "Pause whenever the signal changes."
+        }
+        v.row("when",ui.Box { h:fixed(34.0),align:.Center }) { mut v => text(mut v,"detail",hint,INK) }
+    }
+    let info = match pending {
+        .Value => "Use decimal, binary (0b) or hexadecimal (0x)."
+        .Change => "Includes changes to or from unknown, floating or fault states."
+        _ => "Both samples must have known logic levels."
+    }
+    word(mut v,"error",if a.problem=="" { info } else { a.problem },12.0,if a.problem=="" { MUTED } else { BAD },ui.FACE_MEDIUM)
+    v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0,justify:.End }) { mut v =>
+        action(mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(mut v,"apply","Apply",true,.Act("Apply"))
+    }
+}
+
+// Value triggers latch while the level is held. Edges and changes are
+// discrete events, including consecutive changes on adjacent ticks.
+priv fn watch_test(mut a: Studio, row: u64) {
+    let lane = a.watch.armed
+    if lane >= a.watch.items.len() || row >= a.traces.len() { return }
+    let now = a.traces[row][lane]
+    let old = if row>0 { a.traces[row-1][lane] } else { now }
+    let mode = a.watch.trigger
+    let matches = match mode {
+        .Value => now.known && !now.fault && !now.floating && now.value==a.watch.level
+        .Change => old!=now
+        .Rising => old.known && now.known && old.value==0 && now.value==1
+        .Falling => old.known && now.known && old.value==1 && now.value==0
+    }
+    if !matches || mode!=.Value { a.watch.hit=false }
+    if matches && !a.watch.hit && (a.playing || a.cycling) {
+        a.watch.hit = true
+        a.halt()
+        a.pane = 1
+        let status = if mode==.Value { "= 0x${trace_value(now)}" } else { "${trace_value(old)} → ${trace_value(now)}" }
+        a.toast = "Paused · ${watch_name(a,lane)} $status"
+    }
+}

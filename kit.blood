@@ -120,3 +120,7 @@ priv fn formatted(s: Signal, radix: u64) -> str {
     }
     "${s.value}"
 }
+
+priv fn signed_symbol(k:str) -> str {
+    match k { "compare" => "SCMP", "div" => "SDIV", _ => "SMUL" }
+}

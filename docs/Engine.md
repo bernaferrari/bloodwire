@@ -1,10 +1,10 @@
 # Simulation in Bitloom
 
-Bitloom evaluates digital logic in Blood. A net carries an unsigned word of 1 to 64 bits. The solver models ideal logic and simultaneous sampling on clock edges. Electrical timing, propagation delay in seconds, setup and hold time, analog voltages and metastability are outside its scope.
+Bitloom evaluates digital logic in Blood. A net carries 1 to 64 bits. Each component decides how to interpret them. The solver models ideal logic and simultaneous sampling on clock edges. Electrical timing, propagation delay in seconds, setup and hold time, analog voltages and metastability are outside its scope.
 
 ## Following a signal
 
-Each tick advances every clock in the project by one step. By default a clock alternates low and high, so two ticks make a full cycle. A clock signal can also come from a switch, a chip or another logic output. A register only samples a known 0 to known 1 transition. Its initial value comes from the part, so opening a drawing with a high clock does not cause a spurious write.
+Each tick advances every clock in the project by one step. By default a clock alternates low and high, so two ticks make a full cycle. A clock signal can also come from a switch, a chip or another logic output. Flip-flops, registers, counters, random sources and RAM respond to the **Clock edge** selected for each part. Rising, the default, needs a known 0 followed by a known 1. Falling needs a known 1 followed by a known 0. The startup level alone never triggers a write.
 
 - A floating input has no active driver. A disabled tri-state output is floating. **Pull-up** and **Pull-down** supply all ones or all zeros when their input floats.
 - An unknown signal can have some known bits. Split a bus to inspect each bit. Joining a known one to a floating bit keeps that known bit. A controlling zero on an AND or one on an OR determines that lane even if another input is unknown.
@@ -61,13 +61,15 @@ Slice uses a fixed zero-based offset between 0 and 63. Set First bit to 4 and Ou
 | Arithmetic | Inputs | Outputs |
 | --- | --- | --- |
 | Add, subtract | A, B, carry or borrow in (1) | Low W bits of the result and carry or borrow out (1). An unwired carry or borrow input defaults to zero. |
-| Multiply | A, B | Low W bits and high W bits of the full unsigned product |
+| Multiply | A, B | Low W bits and high W bits of the full 2W-bit product |
 | Divide | A, B | Quotient and remainder |
 | Compare | A, B | Greater, equal, less, one bit each |
 | Negate | A | Two’s complement modulo 2 to the power W |
 | Shift, rotate | A, amount | Left and right results. Shifts fill with zero, rotations wrap modulo W. |
 | Arithmetic right shift | A, amount | Copies the most significant bit into vacated positions. |
 | Barrel shifter | A, amount, Op (3) | One result chosen by Op. 0 shifts left, 1 shifts right, 2 shifts right with sign extension, 3 rotates left, 4 rotates right. Other codes return zero. |
+
+**Operands** selects unsigned or two’s complement arithmetic for Multiply, Divide and Compare. Existing circuits default to unsigned. Signed division truncates toward zero. A nonzero remainder has the sign of the dividend. The quotient wraps to W bits, including when dividing the most negative number by −1. Division by zero faults both outputs. Signed multiplication keeps both halves of the full product. For example, four-bit `D × 2` gives `FA` in signed mode (−3 × 2) and `1A` in unsigned mode (13 × 2).
 
 Amount has the same width as a bit index into A. A shift of at least W places fills the output with zeros or copies of the sign bit. A rotation by W places returns A.
 
@@ -77,12 +79,12 @@ Amount has the same width as a bit index into A. A shift of at least W places fi
 | D flip-flop, register | D, CLK (1) | Q captures D |
 | T flip-flop | T, CLK (1) | Q toggles where T is high |
 | JK, SR flip-flops | J and K or S and R, CLK (1) | First input sets, second resets. Both high toggles a JK bit and leaves an SR bit unknown. |
-| Shift register | Serial data (1), CLK (1) | Q and current most significant bit (1). Each edge shifts left and inserts the serial bit at bit zero. |
+| Shift register | Serial data (1), CLK (1) | Q and current most significant bit (1). Each selected edge shifts left and inserts the serial bit at bit zero. |
 | Counter, random | CLK (1) | Wrapping count or deterministic pseudorandom word |
 | ROM | Address | Asynchronous read. Uninitialized addresses read zero. |
-| RAM | Address, data, write enable (1), CLK (1) | Asynchronous read. The rising edge writes when enabled. |
+| RAM | Address, data, write enable (1), CLK (1) | Asynchronous read. The selected edge writes when enabled. |
 
-Memory addresses can have 1 to 16 bits. RAM writes belong to the live instance. Resetting the simulation restores the initial image. Text is a drawing annotation.
+Memory addresses can have 1 to 16 bits. RAM writes belong to the live instance. Resetting the simulation restores the initial image. The [memory editor](Memory.md) can copy the live RAM contents to this image. Text is a drawing annotation.
 
 ## Switches and latches
 

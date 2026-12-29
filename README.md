@@ -15,6 +15,10 @@ Open **Bitloom.app** from the local `out` folder, or run `blood run` in this che
 
 Use **⇧⌘P** to search commands, or right-click a part, wire or empty space to see actions for that spot. Hover over a toolbar icon to see what it does in the status bar. The **Project** menu holds files, design tools and exports.
 
+In **Examples**, hover or use ↑ and ↓ to preview any of the 14 designs. Press Space to try the preview. You can write a word to memory, advance a clock or flip an input. Press Return to open the original circuit. Experiments in the preview stay separate from your work.
+
+![The Examples browser showing a working pixel heart and its clock](docs/images/examples.png)
+
 ## Build and verify
 
 This build targets Apple silicon macOS 15 or later. Install Clang 16+ and the official [Blood toolchain](https://github.com/anomalyco/blood). The package pins Blood 0.0.26 and the lockfile records the Blood library revisions. On a machine with the Blood launcher available, run
@@ -39,6 +43,9 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 | Drag a component from the library, or click it and then click the grid | Press R to rotate the preview. Line up the pins using the guides. Hold Shift on placement for another copy. |
 | A, double-click the grid or click + beside Components | Search with **Quick add**. Use ↑ and ↓ to pick a match, Return to place it or Esc to cancel. |
 | Drag a pin onto empty space | Choose a compatible part or chip. Bitloom places it, matches the bus width and connects it in one undoable edit. |
+| Type a width or mode into search | Try `8-bit signed multiplier`, `16b input` or `falling register` in Quick add or the library. A `3-bit decoder` has eight outputs. |
+| X | [Replace a component](docs/Replace.md) with one that fits every connected and unused pin. |
+| ⌘B | Open the [test bench](docs/TestBench.md) to edit expectations and replay a failing case. |
 | Double-click a wire | Insert a component on that branch. Pick a segment away from a crossing. |
 | ⌘K / ⌘F | Search the parts library or find labels, chips and parts across every sheet. Press Return to jump to a match. |
 | Hover over a pin | See its name, direction, width and value. |
@@ -50,7 +57,7 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 | R, arrow keys, ⌘D, Delete | Rotate, nudge, duplicate or remove the selection. |
 | ⌘C / ⌘X / ⌘V | [Copy, cut or paste](docs/Transfer.md) a group with its wires and chip definitions, even across projects. |
 | ⌘Z / ⇧⌘Z | Undo or redo a design change. |
-| Trackpad scroll, Option-drag or hand tool | Pan. Use a mouse wheel, Command-scroll or the zoom controls to scale around the pointer or center. |
+| Trackpad scroll, Option-drag or hand tool | Pan. Option-drag keeps a pending connection or rotated part ready. Use a mouse wheel, Command-scroll or the zoom controls to scale around the pointer or center. |
 | M | Toggle the overview. Click or drag inside it to pan. Double-click to fit the sheet. |
 | ⇧F | Zoom to selected parts or a wire. |
 | ⌘1 / ⌘2 | Show or hide the library and inspector. |
@@ -87,6 +94,16 @@ Open **Examples → Four-bit ALU** and click **A**. Flip bit 3 to change the ini
 
 Input edits take effect live and preserve clock state and trace history. Constant edits change the design and support Undo. Select a wire, probe or display to inspect a bus without changing it. The readout distinguishes individual unknown bits (`X`), a floating bus (`Z`) and faults (`!`).
 
+Open **Temperature alarm** to see two’s complement arithmetic. The four bits `1101` represent −3. Select the comparator and switch **Operands** to **Unsigned**. The same bits now mean 13, and the **Above** light turns on. The multiplier and divider also support signed operands.
+
+## Change a gate and test it
+
+In the half adder, press **⌘B** to capture a [test bench](docs/TestBench.md) from the truth table. Close the bench. Select XOR, press **X** and [replace it](docs/Replace.md) with OR. The wires stay connected. Reopen the bench and run the original cases. **Replay case 4** shows the incorrect Sum when both inputs are high. Press **E** to follow the signal, or undo the replacement. Save cases as CSV to keep them after quitting.
+
+| Replace a gate in place | Compare expected and observed outputs |
+| --- | --- |
+| ![Compatible replacement gates and pin names](docs/images/replacement.png) | ![A deliberately incorrect Sum expectation flagged on the first row](docs/images/bench.png) |
+
 ## Work with reusable chips
 
 Open **Examples → Full adder** and select either half adder. **Appearance** previews the pin names and widths. Give the chip an eight-character title such as `HA` and choose a color. Both instances and the exported schematic share the same style. The **Label** property names just the selected instance.
@@ -121,9 +138,19 @@ Press **M** to open the overview while zoomed in. Drag the outlined window to mo
 
 ![The overview locates a zoomed-in region of the Tiny CPU circuit](docs/images/overview.png)
 
+Open **Both clock edges** and step twice. One counter advances on the rising edge, the other on the falling edge. Select a counter to change its **Clock edge**.
+
 Clocked circuits open in **Trace**. Hover over a waveform to read all lanes at the same sample. Click twice to mark A and B and see each signal’s transitions and value change. Clear the markers with **×** to follow new samples. Trace records settled values, with hexadecimal words on buses. VCD export uses synthetic sample spacing.
 
-Select a component, pick a pin and choose **Watch**. In Trace, set **Pause at value** for a breakpoint. To look for a glitch between two steady states, open **Project → Gate timing**. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
+Shift-click a waveform to restore a sample. **Go to A** and **Go to B** switch between pinned states. **Replay** stops at the end of the recording.
+
+Select a component, pick a pin and choose **Watch**. In Trace, choose **Set breakpoint…** to stop on a value or change, or on either edge of a single bit. To look for a glitch between two steady states, open **Project → Gate timing**. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
+
+Use the [memory editor](docs/Memory.md) to fill a range with a repeating pattern, search hexadecimal words, step through live changes or copy RAM into the startup image. Applying a change to the startup image resets the simulation.
+
+| Replay from an earlier tick | Inspect memory |
+| --- | --- |
+| ![Trace retains future samples while the board shows tick 10](docs/images/replay.png) | ![The memory editor shows startup and live words and the range controls](docs/images/memory.png) |
 
 ## Work with bytes and hardware
 
@@ -162,7 +189,7 @@ Choose **Project** in the toolbar to open, import, save or export a design. Use 
 
 - [Command line](docs/CLI.md) covers checks, vector replay, conversion and exports.
 - [Simulation](docs/Engine.md) lists the 66 built-in parts, pin conventions, solver behavior and reproducible benchmarks.
-- [Lab notes](docs/Examples.md) walk through all twelve examples, formulas, test vectors, maps and traces.
+- [Lab notes](docs/Examples.md) walk through all fourteen examples, formulas, test vectors, maps and traces.
 - [File exchange](docs/Exchange.md) describes web project migration, XML translation and Verilog export.
 - [Verilog](docs/HDL.md), [VHDL](docs/VHDL.md) and [PLA](docs/PLA.md) describe how to build editable circuits from text.
 - [VHDL export](docs/VHDL-export.md) covers the generated entities and simulation model.

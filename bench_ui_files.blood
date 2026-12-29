@@ -1,0 +1,73 @@
+namespace loom
+
+priv fn bench_load(mut a:Studio,content:str,name:str) {
+    let t=lab_parse_vectors(a.p.sheets[a.sheet],content)
+    if t.error!="" { a.problem=t.error.clone(); return }
+    bench_reset(mut a)
+    a.bench.draft=BenchDraft { doc:a.doc,sheet:a.sheet,circuit:a.p.sheets[a.sheet].name.clone(),source:name.clone(),data:move t }
+    bench_bind(mut a)
+    bench_run(mut a,false)
+}
+
+priv fn bench_csv(t:VectorSheet) -> str {
+    let out=std.bytes.Bytes.new()
+    for j in 0..t.names.len() {
+        if j>0 { out.push_byte(',') }
+        csv.write_field(mut out,t.names[j],csv.Options {})
+    }
+    out.push_str("\r\n")
+    for row in t.rows {
+        for j in 0..row.len() {
+            if j>0 { out.push_byte(',') }
+            csv.write_field(mut out,row[j],csv.Options {})
+        }
+        out.push_str("\r\n")
+    }
+    out.to_str() ?? ""
+}
+
+// Decline spreadsheet formulas and malformed cells before creating a file.
+// A failing expectation is valid test data and can always be saved.
+priv fn bench_validate(a:Studio) -> str {
+    let t=a.bench.draft.data
+    if t.names.is_empty() || t.rows.is_empty() { return "Create a case first." }
+    for r in 0..t.rows.len() {
+        for j in 0..t.names.len() {
+            let token=t.rows[r][j]
+            if lab_skip(token) { continue }
+            let drive=t.error=="" && lab_drive(a.p.sheets[a.sheet].parts[t.ids[j]])
+            let bits=if t.error!="" { 64u64 } else { width(a.p,a.p.sheets[a.sheet].parts[t.ids[j]],drive,0) }
+            if !drive && token is "X" | "Z" | "E" { continue }
+            if token.starts_with("+") || lab_number(token,bits).is_none() {
+                return "Case ${r+1}  ·  Check the value in ${t.names[j]} before saving."
+            }
+        }
+    }
+    ""
+}
+
+priv fn bench_io(mut a:Studio,open:bool) needs { ui.desktop.Host,std.sys.Fs } {
+    if a.modal!="Test bench" || !bench_matches(a,a.bench.draft) { return }
+    if open {
+        let opts=ui.desktop.OpenFileOptions { title:.Some("Open test cases"),allowed_extensions:["csv","txt","tsv","vec"] }
+        let .Ok(choice)=try ui.desktop.open_files(opts) else { a.problem="The file dialog is unavailable."; return }
+        let paths=choice ?? return
+        if paths.is_empty() { return }
+        let stat=std.sys.Fs.stat(paths[0]) ?? { a.problem="Cannot access this file."; return }
+        if stat.len>1048576 { a.problem="Choose a test file up to 1 MiB."; return }
+        let raw=std.sys.Fs.read_text(paths[0]) ?? { a.problem="Choose a UTF-8 text file."; return }
+        bench_load(mut a,raw,std.path.file_name(paths[0]) ?? "Cases")
+    } else {
+        a.problem=bench_validate(a)
+        if a.problem!="" { return }
+        let data=bench_csv(a.bench.draft.data)
+        if data.len()>1048576 { a.problem="Reduce the set to 1 MiB or less before saving."; return }
+        let opts=ui.desktop.SaveFileOptions { title:.Some("Save test cases"),default_name:.Some("cases.csv"),allowed_extensions:["csv"] }
+        let .Ok(choice)=try ui.desktop.save_file(opts) else { a.problem="The save dialog is unavailable."; return }
+        let path=choice ?? return
+        if (try std.sys.Fs.write_atomic(path,data)).is_err() { a.problem="Could not write the selected file."; return }
+        a.bench.draft.source=std.path.file_name(path) ?? "cases.csv"
+        a.bench.draft.dirty=false
+        a.bench.note="Saved ${a.bench.draft.data.rows.len()} cases."
+    }
+}

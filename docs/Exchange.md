@@ -39,7 +39,7 @@ The browser editor’s artwork, pin grouping, complex routes, undo history, acti
 
 The translator uses the MIT web project's exchange conventions. Blood's XML scanner reads the document locally. File-space terminals, wire endpoints and named tunnels determine connectivity before the editor redraws the circuit. A T-junction connects. A crossing without a contact or endpoint stays separate. Export generates named tunnels per driver, which keeps connections independent of the destination editor's wire routing. Input positions and annotations can shift to fit the target grid.
 
-Supported appearances include classic pin-based chips, input and output pins, switches represented by input pins, constants, clocks, lamps, probes, four-bit hex digits, text, basic gates, buffers, selectors with two, four or eight channels, adders, unsigned comparators and selected rising-edge storage and memory configurations. The reader accepts input bubbles, register and counter enables, enabled multiplexers, one-bit-per-branch splitters with reordered branches, joins, bounded hexadecimal ROM images and repeated words such as `4*ff`.
+Supported appearances include classic pin-based chips, input and output pins, switches represented by input pins, constants, clocks, lamps, probes, four-bit hex digits, text, basic gates, buffers, selectors with two, four or eight channels, adders, signed and unsigned comparators and selected storage and memory configurations with rising or falling clock edges. The reader accepts input bubbles, register and counter enables, enabled multiplexers, one-bit-per-branch splitters with reordered branches, joins, bounded hexadecimal ROM images and repeated words such as `4*ff`.
 
 Export can build equivalent editable circuits from simpler parts. The editor reports these transformations.
 
@@ -59,9 +59,9 @@ Export can build equivalent editable circuits from simpler parts. The editor rep
 | Initialized RAM | Zeroed RAM with a ROM containing the initial values. XOR gates apply the address-specific mask before writing and after reading. |
 | Reversal, extension, slicing and parity | Splitters, joins, constants and logic gates |
 
-The imported circuit retains the expanded parts. Switch levels and running state reset. XML clocks must start low with one step per level and zero phase. The generated logic targets known binary inputs. Unknown values, high impedance and propagation delays may behave differently after expansion. Custom chip faces, active-low lamps, signed comparators, grouped splitter branches, multiple drivers and unsupported control pins can block exchange. Keep the native file for a complete copy.
+The imported circuit retains the expanded parts. Switch levels and running state reset. XML clocks must start low with one step per level and zero phase. The generated logic targets known binary inputs. Unknown values, high impedance and propagation delays may behave differently after expansion. Custom chip faces, active-low lamps, grouped splitter branches, multiple drivers and unsupported control pins can block exchange. Keep the native file for a complete copy.
 
-The Blood tests export all twelve bundled examples and reopen them in Bitloom. They check the light chaser, LED banks and RAM with live signals. These checks cover this adapter only. Verify the design and the supported word widths in the destination editor before relying on it.
+The Blood tests export all fourteen bundled examples and reopen them in Bitloom. They check the light chaser, LED banks and RAM with live signals. These checks cover this adapter only. Verify the design and the supported word widths in the destination editor before relying on it.
 
 ## Working with Verilog
 

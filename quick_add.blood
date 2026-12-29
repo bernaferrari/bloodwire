@@ -35,6 +35,9 @@ priv fn part_aliases(k:str) -> str {
         "led" | "rgb" => "light lamp indicator"
         "add" => "sum plus carry"
         "sub" => "minus borrow"
+        "compare" => "signed unsigned comparison"
+        "div" => "signed unsigned quotient remainder modulo"
+        "mult" => "signed unsigned product multiply"
         "join" => "combine bus merge"
         "splitter" => "split bus"
         "tunnel" => "net label"
@@ -75,9 +78,9 @@ priv fn first_matching_pin(p:Project,n:Part,out:bool,bits:u64) -> u64 {
     NONE
 }
 
-priv fn suggested(p:Project,q:Placement,k:str,ic:u64,query:str) -> Option<Suggestion> {
+priv fn suggested(p:Project,q:Placement,k:str,ic:u64,query:PartQuery) -> Option<Suggestion> {
     let title=if k=="chip" { p.sheets[ic].name.clone() } else { kind_title(k) }
-    let score=part_match(k,title,query)
+    let score=preset_match(k,title,query)
     if score==NONE { return .None }
     let n=default_part(k,q.point)
     if k=="chip" { n.chip=ic }
@@ -94,6 +97,10 @@ priv fn suggested(p:Project,q:Placement,k:str,ic:u64,query:str) -> Option<Sugges
         }
         if k=="splitter" && q.from.id==NONE { n.bits=4 }
         if k=="join" && q.to.id==NONE { n.bits=4 }
+    }
+    if k!="chip" {
+        configure_part(mut n,query.options)
+        title=preset_title(title,query.options)
     }
     let sink=NONE
     let source=NONE
@@ -123,7 +130,7 @@ priv fn suggested(p:Project,q:Placement,k:str,ic:u64,query:str) -> Option<Sugges
 }
 
 priv fn quick_filter(mut a:Studio) {
-    let needle=std.text.lower(a.draft.trim())
+    let needle=part_query(std.text.lower(a.draft.trim()))
     let rows=Vec.with_capacity<Suggestion>(70)
     for k in kinds() {
         if suggested(a.p,a.quick,k,0,needle) is .Some(item) { rows.push(move item) }
@@ -265,7 +272,7 @@ priv fn quick_view(a:Studio,mut v:ui.View<Msg>) {
         else if q.to.id!=NONE { "Drive an input  ·  ${q.bits} bit" }
         else { "Add a component at this point" }
     v.key(.Enter,ui.Mods {},.Pick("Add suggestion",q.cursor))
-    field(mut v,"value","Search components and chips",a.draft,false)
+    field(mut v,"value","Try 8-bit adder, signed divider or falling register",a.draft,false)
     v.on_key(.Down,ui.Mods {},.Act("Quick next"))
     v.on_key(.Up,ui.Mods {},.Act("Quick previous"))
     v.row("context",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
@@ -279,7 +286,7 @@ priv fn quick_view(a:Studio,mut v:ui.View<Msg>) {
     }
     v.col("results",ui.Box { h:.Fill,gap:3.0 }) { mut v =>
         if total==0 {
-            sub(mut v,"none","No compatible components. Try a shorter name.")
+            sub(mut v,"none",if part_query(std.text.lower(a.draft.trim())).invalid { "Choose one data width from 1 to 64 bits." } else { "No compatible components. Try a shorter name." })
         }
         for i in first..end {
             let row=q.rows[i]

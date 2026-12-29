@@ -1,0 +1,226 @@
+namespace loom
+
+test "test bench compact scene edits, runs, locates a failed output and keeps cases" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.app.act("Test bench")
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick { now_ns:1 })
+    assert t.app.bench.run.checks==8 && t.app.bench.run.passed==4
+    hdl_press(mut t,"grid/case0/cell2/box/cycle")
+    assert t.app.bench.draft.data.rows[0][2]=="1" && t.app.bench.run.rows.is_empty()
+    hdl_press(mut t,"buttons/run")
+    assert t.app.bench.run.passed==3
+    assert t.app.bench.run.rows[0].failures==[2u64]
+    assert bench_case_message(t.app.bench,0,2).contains("Sum expected 1, got 0")
+    assert signal(t.app.sim,4,0)==sim_word(1)
+    hdl_press(mut t,"grid/case2/select")
+    assert t.app.bench.selected==2
+    hdl_press(mut t,"buttons/next")
+    assert t.app.bench.selected==0 && t.app.bench.focus==2
+    hdl_press(mut t,"buttons/replay")
+    assert t.app.selected==[4u64] && t.app.modal==""
+    assert signal(t.app.sim,4,0)==sim_word(0)
+    assert t.app.current_row()==0 && !t.app.dirty && t.app.undo.is_empty()
+    t.app.act("Test bench")
+    assert t.app.bench.draft.data.rows[0][2]=="1"
+}
+
+test "test bench compact scene types data and manages cases on later pages" {
+    let t=scene_session(example(1),1024.0,660.0)
+    t.app.act("Test bench")
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick { now_ns:1 })
+    hdl_press(mut t,"grid/case4/cell0/box/edit")
+    hdl_event(mut t,.Key { key:.Char { ch:'a' },mods:ui.Mods { cmd:true } })
+    hdl_event(mut t,.Commit { text:"0" })
+    assert t.app.bench.draft.data.rows[4][0]=="0"
+    hdl_event(mut t,.Key { key:.Enter })
+    assert t.app.bench.run.rows[4].failures==[3u64]
+    hdl_press(mut t,"pages/next")
+    hdl_press(mut t,"grid/case7/select")
+    hdl_press(mut t,"pages/duplicate")
+    assert t.app.bench.draft.data.rows.len()==9 && t.app.bench.selected==8
+    hdl_press(mut t,"pages/remove")
+    assert t.app.bench.draft.data.rows.len()==8 && t.app.bench.selected==7
+    hdl_press(mut t,"tools/add")
+    assert t.app.bench.draft.data.rows[8][3]=="-"
+    hdl_press(mut t,"tools/capture")
+    assert t.app.bench.draft.data.rows[9]==["1","0","1","0","1"]
+    hdl_press(mut t,"tools/new")
+    assert t.app.bench.confirm==8 && t.app.bench.draft.data.rows.len()==10
+    hdl_press(mut t,"tools/new")
+    assert t.app.bench.draft.data.rows.len()==1 && t.app.bench.draft.data.rows[0]==["0","0","0","-","-"]
+}
+
+test "test bench reproduces memory after a clock edge without editing RAM or phase" {
+    let p=example(7)
+    p.sheets[0].parts[3].clock_phase=1
+    let a=fresh(move p)
+    a.act("Test bench")
+    let text="Address Data Write Pulse Read\n0 0xF 1 0 10\n- - - 1 15\n1 0 0 0 11\n0 0 0 1 12"
+    bench_load(mut a,text,"RAM")
+    assert a.bench.run.passed==3 && a.bench.selected==3 && a.bench.focus==4
+    assert a.bench.run.rows[3].actual[4]=="15"
+    assert a.bench.run.rows[1].actual[1]=="15"
+    assert signal(a.sim,5,0).value==10 && a.sim.nodes[4].memory.len()==0
+    a.choose("Bench",2)
+    assert signal(a.sim,5,0).value==15 && a.sim.nodes[4].memory.len()==1
+    assert a.p.sheets[0].parts[4].data[0]==10 && a.p.sheets[0].parts[3].clock_phase==1
+    assert a.p.sheets[0].parts[3].value==0
+    assert a.selected==[5u64] && a.traces.len()==1
+    a.act("Test bench")
+    assert a.bench.run.passed==3 && a.bench.run.rows[0].actual[4]=="10"
+}
+
+test "test bench labels and partial suites round trip via desktop files" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let p=example(0)
+        p.sheets[0].parts[0].label="a,b"
+        p.sheets[0].parts[4].label="=Sum"
+        let a=fresh(move p)
+        a.file="/demo.bitloom"
+        a.act("Test bench")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/tests.csv"))
+        a.choose("Bench",11)
+        a.file_request("")
+        let saved=std.sys.Fs.read_text("/tests.csv")?
+        assert saved.starts_with("\"a,b\",B,'=Sum,Carry\r\n")
+        assert vectors(a.p,0,saved)[0]=="4/4 rows passed · 8 checks"
+        std.sys.write_text("/partial.txt","B '=Sum\n0 -> 1\n1 -> 0")?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/partial.txt"]))
+        a.choose("Bench",6)
+        a.file_request("")
+        assert a.bench.draft.data.names==["B","'=Sum"] && a.bench.run.passed==2
+        assert a.file=="/demo.bitloom" && a.modal=="Test bench" && !a.dirty
+        bench_load(mut a,"Bogus B\n1 0","bad.vec")
+        assert a.problem.contains("No pin") && a.bench.draft.data.names==["B","'=Sum"]
+    }
+}
+
+test "test bench validation leaves the board intact and recovers after editing" {
+    let a=fresh(example(0))
+    a.act("Test bench")
+    bench_edit(mut a,0,"2")
+    a.choose("Bench",0)
+    assert a.problem.contains("1-bit") && a.bench.run.row==0 && a.bench.run.col==0
+    a.choose("Bench",2)
+    assert a.modal=="Test bench" && signal(a.sim,0,0).value==1
+    bench_edit(mut a,0,"0b0")
+    bench_edit(mut a,2,"=BAD")
+    assert bench_validate(a)!=""
+    bench_edit(mut a,2,"0x0")
+    a.choose("Bench",0)
+    assert a.bench.run.passed==4 && a.problem==""
+    a.act("Escape")
+    a.p.sheets[0].parts[2].kind="and"
+    a.refresh()
+    a.act("Test bench")
+    assert a.bench.run.passed==1 && a.bench.selected==1
+}
+
+test "test bench navigates multiple failures and retains a draft for each sheet" {
+    let a=fresh(example(1))
+    a.act("Test bench")
+    bench_load(mut a,"A B Cin Sum Cout\n000 -> 11\n111 -> 00","Cases")
+    assert a.bench.focus==3 && a.bench.selected==0
+    a.choose("Bench",3)
+    assert a.bench.focus==4 && a.bench.selected==0
+    a.choose("Bench",3)
+    assert a.bench.focus==3 && a.bench.selected==1
+    a.act("Escape")
+    a.show_sheet(1)
+    a.act("Test bench")
+    assert a.bench.run.passed==4
+    a.act("Escape")
+    a.show_sheet(0)
+    a.act("Test bench")
+    assert a.bench.draft.data.rows.len()==2 && a.bench.run.passed==0
+}
+
+test "test bench protects reordered drafts and bounds inactive grids" {
+    let a=fresh(example(1))
+    a.act("Test bench")
+    bench_edit(mut a,0,"1")
+    a.act("Escape")
+    sheet_reorder(mut a,1,0)
+    a.show_sheet(0)
+    a.act("Test bench")
+    assert a.bench.draft.circuit=="Half adder" && a.bench.draft.data.rows.len()==4
+    a.act("Escape")
+    a.show_sheet(1)
+    a.act("Test bench")
+    assert a.bench.draft.circuit=="Full adder" && a.bench.draft.data.rows[0][0]=="1"
+    for _ in 0..12 {
+        a.replace_project(example(0))
+        a.act("Test bench")
+        assert !a.bench.draft.dirty && a.bench.draft.data.rows[0][0]=="0"
+    }
+    assert a.bench.other.len()==8
+}
+
+test "test bench first row holds follow current project drives on reopen and replay" {
+    let a=fresh(example(0))
+    let csv="A,B,Sum\n-,0,1"
+    a.act("Test bench")
+    bench_load(mut a,csv,"held.csv")
+    assert a.bench.run.passed==1
+    a.act("Escape")
+    a.p.sheets[0].parts[0].value=0
+    a.live()
+    a.act("Test bench")
+    assert a.bench.draft.data.rows[0][0]=="-"
+    assert a.bench.run.passed==0 && a.bench.run.rows[0].actual==["0","0","0"]
+    assert vectors(a.p,0,csv)[0].starts_with("0/1")
+    a.choose("Bench",0)
+    assert a.bench.run.passed==0
+    a.choose("Bench",2)
+    assert a.p.sheets[0].parts[0].value==0 && signal(a.sim,4,0)==sim_word(0)
+    assert a.selected==[4u64]
+}
+
+test "test bench startup case ignores prior edges and capture copies live pins only" {
+    let a=fresh(example(13))
+    a.advance()
+    a.advance()
+    assert a.sim.ticks==2 && signal(a.sim,3,0).value==1 && signal(a.sim,4,0).value==1
+    a.act("Test bench")
+    assert a.bench.draft.source=="Startup · tick 0"
+    assert a.bench.draft.data.rows[0]==["0","0","0"]
+    assert a.bench.run.passed==1 && a.bench.run.checks==2
+    assert a.sim.ticks==2 && signal(a.sim,3,0).value==1 && signal(a.sim,4,0).value==1
+    a.choose("Bench",9)
+    assert a.bench.draft.data.rows[1]==["0","1","1"] && a.bench.note.contains("pin values only")
+    a.choose("Bench",100)
+    a.choose("Bench",10)
+    bench_edit(mut a,256,"1")
+    bench_edit(mut a,257,"1")
+    a.choose("Bench",0)
+    assert a.bench.run.passed==3 && a.bench.run.checks==6
+    assert vectors(a.p,0,bench_csv(a.bench.draft.data))[0]=="3/3 rows passed · 6 checks"
+    a.choose("Bench",7)
+    a.choose("Bench",7)
+    assert a.bench.draft.data.rows.len()==1 && a.bench.run.passed==1
+    assert a.bench.draft.data.rows[0]==["0","0","0"] && a.sim.ticks==2
+}
+
+test "test bench catches a replaced gate, explains a mismatch and passes again after undo" {
+    let a=fresh(example(0))
+    a.act("Test bench")
+    assert a.bench.run.passed==4
+    a.act("Escape")
+    a.selected=[2]
+    a.act("Replace component")
+    replace_pick(mut a,replacement_index(a,"or",0))
+    assert a.p.sheets[0].parts[2].kind=="or"
+    a.act("Test bench")
+    assert a.bench.run.passed==3 && a.bench.selected==3 && a.bench.focus==2
+    assert bench_case_message(a.bench,3,2).contains("Sum expected 0, got 1")
+    bench_pick(mut a,2)
+    assert a.current_row()==3 && a.selected==[4u64] && signal(a.sim,4,0)==sim_word(1)
+    a.act("Explain signal")
+    assert a.modal=="Explain signal"
+    a.act("Escape")
+    a.act("Undo")
+    a.act("Test bench")
+    assert a.p.sheets[0].parts[2].kind=="xor" && a.bench.run.passed==4
+}

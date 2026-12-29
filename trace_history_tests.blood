@@ -1,0 +1,204 @@
+namespace loom
+
+test "trace history restores full state, keeps both pins and replays to the exact endpoint" {
+    let a=fresh(sim_history_fixture())
+    for _ in 0..32 { a.advance() }
+    let original=trace_vcd(a)
+    a.choose("Trace mark",4)
+    a.choose("Trace mark",28)
+    a.choose("Trace restore",4)
+    assert sim_matches_fresh(a.p,a.sim,4)
+    assert a.watch.ahead==28 && a.traces.len()==33
+    assert a.watch.cursor.anchor==4 && a.watch.cursor.second==28
+    a.choose("Trace restore",28)
+    assert sim_matches_fresh(a.p,a.sim,28)
+    a.act("Step back")
+    assert sim_matches_fresh(a.p,a.sim,27) && a.traces.len()==33
+    a.act("Step")
+    assert sim_matches_fresh(a.p,a.sim,28) && a.traces.len()==33
+    a.choose("Trace replay",0)
+    assert a.playing && a.watch.replaying
+    for i in 29..33 {
+        a.advance()
+        assert sim_matches_fresh(a.p,a.sim,i)
+    }
+    assert !a.playing && !a.watch.replaying && a.watch.ahead==0
+    assert a.watch.cursor.anchor==4 && a.watch.cursor.second==28
+    assert trace_vcd(a)==original
+    a.choose("Trace replay",0)
+    assert a.playing && a.sim.ticks==4
+    a.act("Run")
+    assert !a.watch.replaying && !a.playing
+}
+
+test "trace history excludes nonclock events and invalidates a branch without stale samples" {
+    let p=sim_board([
+        sim_component("clock",1,0),sim_component("input",8,42),sim_component("register",8,3),
+    ],[sim_link(1,2,0),sim_link(0,2,1)])
+    let a=fresh(move p)
+    a.advance()
+    a.p.sheets[0].parts[1].value=24
+    a.live()
+    for _ in 0..6 { a.advance() }
+    assert !trace_can_restore(a,1) && trace_can_restore(a,2)
+    a.choose("Trace restore",1)
+    assert a.sim.ticks==7 && a.watch.ahead==0
+    a.choose("Trace mark",3)
+    a.choose("Trace mark",6)
+    a.choose("Trace restore",3)
+    assert a.sim.ticks==2 && a.traces.len()==9 && signal(a.sim,2,0)==sim_word(42)
+    a.p.sheets[0].parts[1].value=55
+    a.live()
+    assert a.traces.len()==5 && a.watch.ahead==0 && a.traces[4][1]==sim_word(55)
+    assert a.watch.cursor.anchor==3 && a.watch.cursor.second==NONE
+    assert rewind_count(a,true)==0 && rewind_count(a,false)==0
+    a.advance()
+    assert signal(a.sim,2,0)==sim_word(55)
+}
+
+test "trace history scene restores A and B, shift clicks a sample and replays in both layouts" {
+    for width in [1024.0f32,1440.0] {
+        let t=scene_session(example(8),width,if width==1024.0 { 660.0 } else { 870.0 })
+        for _ in 0..16 { t.app.advance() }
+        t.scene.invalidate()
+        cursor_event(mut t,.Move { x:20.0,y:70.0 })
+        cursor_sample(mut t,0,10,true)
+        cursor_sample(mut t,0,15,true)
+        lab_scene_press(mut t,"body/rightpanel/scroll/body/cursor/history/A")
+        assert t.app.sim.ticks==10 && t.app.watch.ahead==6
+        lab_scene_press(mut t,"body/rightpanel/scroll/body/cursor/history/B")
+        assert t.app.sim.ticks==15 && t.app.watch.ahead==1
+        let r=cursor_box(t,0)
+        let x=r.x+trace_window(t.app).dx*3.5
+        let y=r.y+r.h*0.5
+        cursor_event(mut t,.Move { x,y })
+        // Headless ui.Input.Down carries only x/y. Feed the native event
+        // with its modifier directly through the plot's input handler.
+        let ev=mouse_event(.Down {button:.Left,clicks:1},Pt { x:(x-r.x).to_f64(),y:(y-r.y).to_f64() })
+        ev.mods.shift=true
+        if trace_pointer(trace_window(t.app),ev) is .Send(.Pick(key,index)) { t.app.choose(key,index) }
+        t.scene.invalidate()
+        cursor_event(mut t,.Move { x:20.0,y:70.0 })
+        assert t.app.sim.ticks==12 && t.app.watch.cursor.anchor==10 && t.app.watch.cursor.second==15
+        lab_scene_press(mut t,"body/rightpanel/scroll/body/cursor/history/replay")
+        assert t.app.playing && t.app.watch.replaying
+        for _ in 0..4 { t.app.advance() }
+        assert !t.app.playing && t.app.sim.ticks==16
+    }
+}
+
+test "trace history breakpoints on rising falling and successive bus changes also stop replay" {
+    let a=fresh(example(4))
+    for _ in 0..8 { a.advance() }
+    a.choose("Watch",0)
+    a.choose("Trace break",0)
+    a.choose("Trace trigger",2)
+    a.draft="ignored for edge triggers"
+    a.act("Apply")
+    assert a.watch.trigger==.Rising && a.watch.armed==0
+    a.choose("Trace restore",0)
+    a.choose("Trace replay",0)
+    a.advance()
+    assert a.sim.ticks==1 && a.watch.hit && !a.playing && !a.watch.replaying
+    a.choose("Trace break",0)
+    a.choose("Trace trigger",3)
+    a.act("Apply")
+    a.choose("Trace replay",0)
+    a.advance()
+    assert a.sim.ticks==2 && a.watch.hit && a.watch.trigger==.Falling
+    a.choose("Trace break",0)
+    a.choose("Trace trigger",1)
+    a.act("Apply")
+    for i in 3..9 {
+        a.choose("Trace replay",0)
+        a.advance()
+        assert !a.playing && a.watch.hit && a.sim.ticks==i
+    }
+    a.choose("Watch",1)
+    a.choose("Trace break",1)
+    a.choose("Trace trigger",2)
+    assert a.watch.pending==.Value
+    a.choose("Trace trigger",1)
+    a.act("Apply")
+    assert a.watch.trigger==.Change && a.watch.armed==1
+    a.act("Run")
+    a.advance()
+    assert a.watch.hit && !a.playing
+}
+
+priv fn trace_press_mode(mut t: StudioSession, mode: u64) {
+    let root=ui.key("root").child("overlay").child("dialog")
+    let rect=t.scene.rect_of(root.child("modes").child("mode$mode")) ?? ui.Rect.zero()
+    assert rect.w>0.0 && rect.h>0.0
+    let x=rect.x+rect.w*0.5
+    let y=rect.y+rect.h*0.5
+    cursor_event(mut t,.Move { x,y })
+    cursor_event(mut t,.Down { x,y })
+    cursor_event(mut t,.Up { x,y })
+}
+
+test "trace history compact breakpoint picker handles apply, cancellation and bus widths" {
+    let t=scene_session(example(4),1024.0,660.0)
+    t.app.choose("Watch",0)
+    t.scene.invalidate()
+    cursor_event(mut t,.Move { x:10.0,y:10.0 })
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/controls0/break")
+    trace_press_mode(mut t,2)
+    assert t.app.watch.pending==.Rising
+    cursor_event(mut t,.Key { key:.Enter })
+    assert t.app.watch.trigger==.Rising && t.app.modal==""
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/controls0/break")
+    trace_press_mode(mut t,1)
+    cursor_event(mut t,.Key { key:.Escape })
+    assert t.app.watch.trigger==.Rising && t.app.modal==""
+    t.app.choose("Watch",1)
+    t.app.choose("Trace break",1)
+    t.scene.invalidate()
+    cursor_event(mut t,.Move { x:10.0,y:10.0 })
+    let modes=ui.key("root").child("overlay").child("dialog").child("modes")
+    assert t.scene.rect_of(modes.child("mode2")).is_none()
+    trace_press_mode(mut t,1)
+    cursor_event(mut t,.Key { key:.Enter })
+    assert t.app.watch.trigger==.Change && t.app.watch.armed==1
+}
+
+test "trace history ignores floating levels for edges but reports any change into Z" {
+    let p=sim_board([
+        sim_component("input",1,1),sim_component("input",1,0),sim_component("tristate",1,0),
+    ],[sim_link(0,2,0),sim_link(1,2,1)])
+    let a=fresh(move p)
+    a.choose("Watch",2)
+    a.choose("Trace break",0)
+    a.choose("Trace trigger",2)
+    a.act("Apply")
+    a.playing=true
+    a.p.sheets[0].parts[1].value=1
+    a.live()
+    assert a.playing && !a.watch.hit
+    a.p.sheets[0].parts[0].value=0
+    a.live()
+    assert a.playing && !a.watch.hit
+    a.p.sheets[0].parts[0].value=1
+    a.live()
+    assert !a.playing && a.watch.hit
+    a.choose("Trace break",0)
+    a.choose("Trace trigger",1)
+    a.act("Apply")
+    a.playing=true
+    a.p.sheets[0].parts[1].value=0
+    a.live()
+    assert !a.playing && a.watch.hit && a.traces[a.traces.len()-1][0].floating
+}
+
+test "trace history changing the watch list mid replay still stops at the saved end" {
+    let a=fresh(example(4))
+    a.choose("Watch",1)
+    for _ in 0..12 { a.advance() }
+    a.choose("Trace restore",7)
+    a.choose("Trace replay",0)
+    a.advance()
+    a.choose("Trace clear",0)
+    assert a.watch.replaying && a.traces.len()==1
+    for _ in 0..4 { a.advance() }
+    assert a.sim.ticks==12 && !a.playing && !a.watch.replaying
+}

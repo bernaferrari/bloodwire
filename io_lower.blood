@@ -429,6 +429,8 @@ priv fn io_patch(mut c:Circuit,i:u64,x:f64) -> f64 {
 priv fn io_register_patch(mut p:IoPatch,a:Part) {
     let first = p.port(if a.kind=="shiftreg" { 1 } else { a.bits })
     let store = p.node("register",a.bits)
+    let at=p.parts.len()-1
+    p.parts[at].falling=a.falling
     p.outs.push(store)
     let data = if a.kind=="shiftreg" {
         let bus = p.unpack(store,a.bits)

@@ -65,3 +65,44 @@ test "branch and insert gestures at a crossing leave both signals alone" {
     a.pointer(mouse_event(.Down { button:.Left,clicks:2 },at))
     assert a.wire==NONE && a.modal=="" && a.toast.contains("crossing")
 }
+
+test "dropping the same wire keeps simulation and the exact hand routed geometry" {
+    let a=fresh(example(13))
+    a.p.sheets[0].wires[2].manual=.Some(ManualRoute {offsets:[352.0,80.0,400.0]})
+    a.advance()
+    a.advance()
+    let doc=write_project(a.p)
+    let count=a.traces.len()
+    a.link=Port { id:3 }
+    a.connect(Port { id:1,out:true })
+    assert write_project(a.p)==doc && !a.dirty && a.undo.is_empty()
+    assert a.link.id==NONE && a.traces.len()==count && rewind_count(a,false)==2 && a.sim.ticks==2
+    a.link=Port { id:2,out:true }
+    a.connect(Port { id:3 })
+    assert a.undo.len()==1 && a.p.sheets[0].wires.len()==4
+}
+
+test "temporary panning preserves a rotated tool or a partial branch and updates its endpoint" {
+    let a=fresh(example(0))
+    let start=Pt {x:300.0,y:260.0}
+    let end=Pt {x:404.0,y:420.0}
+    let down=mouse_event(.Down {button:.Left,clicks:1},start)
+    down.mods.opt=true
+    a.tool="or"
+    a.turn=3
+    let anchor=a.world(start)
+    a.pointer(down)
+    a.pointer(mouse_event(.Move,end))
+    a.pointer(mouse_event(.Up {button:.Left},end))
+    assert a.drag==.Idle && a.tool=="or" && a.turn==3 && a.mouse==a.world(end)
+    assert (a.mouse.x-anchor.x).abs()<0.001 && (a.mouse.y-anchor.y).abs()<0.001
+    a.clear_tool()
+    a.link=Port {id:0,out:true}
+    a.branch=112.0
+    a.pointer(down)
+    a.pointer(mouse_event(.Move,end))
+    a.pointer(mouse_event(.Up {button:.Left},end))
+    assert a.link.id==0 && a.branch==112.0 && a.undo.is_empty()
+    a.pointer(mouse_event(.Down {button:.Right,clicks:1},end))
+    assert a.link.id==NONE && a.modal==""
+}

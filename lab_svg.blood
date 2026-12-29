@@ -165,7 +165,7 @@ priv fn svg_symbol(mut doc: str, p: Project, a: Part, s: Signal, half: f64) {
 priv fn svg_caption(mut doc: str, p: Project, a: Part, s: Signal, half: f64) {
     let k = a.kind
     let value = svg_level(s, a.bits)
-    let label = svg_name(p, a)
+    let label = if a.falling { "↓  ${svg_name(p,a)}" } else { svg_name(p, a) }
     if k == "text" {
         doc.push("<text y='5' font-size='16'>${svg_short(label, 48)}</text>")
         return
@@ -192,7 +192,7 @@ priv fn svg_caption(mut doc: str, p: Project, a: Part, s: Signal, half: f64) {
         code = chip_code(p.sheets[a.chip].chip_title)
         ink = chip_print(p.sheets[a.chip].chip_color)
     } else if !(k is "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel") && s.known {
-        code = std.text.ascii_upper_str(k)
+        code = if a.signed_mode { signed_symbol(k) } else { std.text.ascii_upper_str(k) }
     }
     if code.len() > 8 && (k is "rom" | "ram" | "register" | "counter" | "random") {
         code = std.text.ascii_upper_str(k)

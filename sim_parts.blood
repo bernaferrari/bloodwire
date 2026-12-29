@@ -15,6 +15,14 @@ pub fn kinds() -> Vec<str> {
     ]
 }
 
+priv fn edge_sensitive(k:str) -> bool {
+    k is "dff" | "tff" | "register" | "jkff" | "srff" | "counter" | "random" | "ram" | "shiftreg"
+}
+
+priv fn index_from_ports(k:str) -> bool { k is "encoder" | "priority" | "decoder" }
+
+priv fn arithmetic_mode(k:str) -> bool { k is "mult" | "div" | "compare" }
+
 priv fn sim_bits(a: Part) -> u64 { std.num.clamp(a.bits, 1, 64) }
 priv fn sim_ports(a: Part) -> u64 { std.num.clamp(a.ports, 2, 32) }
 

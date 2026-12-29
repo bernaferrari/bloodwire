@@ -26,9 +26,7 @@ priv fn label_new(c:Circuit,mut n:Part) {
 }
 
 pub fn Studio.place(mut a: Studio, at: Pt, again: bool) {
-    let n = default_part(a.tool,at)
-    n.turn=a.turn
-    if n.kind == "chip" { n.chip = a.ic }
+    let n = tool_part(a,at)
     let id = a.p.sheets[a.sheet].parts.len()
     label_new(a.p.sheets[a.sheet],mut n)
     a.checkpoint()
@@ -59,6 +57,11 @@ pub fn Studio.connect(mut a: Studio, end: Port) {
     }
     a.link = Port {}
     a.branch = 0.0
+    // Dropping onto the existing endpoint must not discard hand-routed
+    // bends or clear a running design's RAM, history and breakpoints.
+    for old in a.p.sheets[a.sheet].wires {
+        if old.src==w.src && old.pin==w.pin && old.dst==w.dst && old.slot==w.slot { return }
+    }
     a.deselect()
     a.checkpoint()
     let wires: Vec<Wire> = []
@@ -91,6 +94,18 @@ pub fn Studio.nudge(mut a: Studio, dx: f64, dy: f64) {
     cache_routes(mut a)
 }
 
+priv fn update_cursor(mut a:Studio,loc:Pt) {
+    let pt=a.world(loc)
+    a.mouse=pt
+    a.hover=Port {}
+    if in_map(a,loc) || a.drag==.Pan || a.drag==.Overview { return }
+    a.hover=a.find_pin(pt)
+    if a.link.id!=NONE && !a.link.out {
+        a.branch=0.0
+        if a.hover.id==NONE { a.hover=a.tap_wire(pt) }
+    }
+}
+
 pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
     // Leave and cancellation may come from a removed hit target with
     // an empty rectangle. They must never resize the board under a menu.
@@ -101,13 +116,8 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
         a.w = e.rect.w.to_f64()
         a.h = e.rect.h.to_f64()
     }
-    let pt = a.world(loc)
-    a.mouse = pt
-    a.hover = if in_map(a,loc) { Port {} } else { a.find_pin(pt) }
-    if a.link.id!=NONE && !a.link.out {
-        a.branch=0.0
-        if a.hover.id==NONE { a.hover=a.tap_wire(pt) }
-    }
+    update_cursor(mut a,loc)
+    let pt=a.mouse
     match e.kind {
         .Down { button, clicks } => {
             a.moved = false
@@ -124,7 +134,12 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
                 else { open_commands(mut a,true) }
                 return
             }
-            if button != .Left || a.hand || e.mods.opt {
+            if button==.Left && e.mods.opt {
+                a.drag=.Pan
+                a.hover=Port {}
+                return
+            }
+            if button != .Left || a.hand {
                 if a.link.id != NONE || a.tool != "" { a.clear_tool(); return }
                 a.drag = .Pan
                 return
@@ -204,11 +219,17 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
                     a.center.x -= dx/a.scale
                     a.center.y -= dy/a.scale
                     a.origin = loc
+                    a.mouse=a.world(loc)
                 }
                 _ => {}
             }
         }
         .Up { .. } => {
+            if a.drag==.Pan || a.drag==.Overview {
+                a.drag=.Idle
+                update_cursor(mut a,loc)
+                return
+            }
             if a.drag == .Route && a.hover.id!=NONE && a.link!=a.hover { a.connect(a.hover) }
             else if a.drag==.Route && a.moved && a.hover.id==NONE && a.link.id!=NONE &&
                 loc.x>0.0 && loc.x<a.w && loc.y>0.0 && loc.y<a.h && a.find_part(pt)==NONE && a.find_wire(pt)==NONE {
@@ -243,6 +264,7 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
                 a.center.x += dx.to_f64()/a.scale
                 a.center.y += dy.to_f64()/a.scale
             } else { a.zoom(std.num.clamp(1.0-dy.to_f64()*0.012,0.72,1.35),loc) }
+            update_cursor(mut a,loc)
         }
         _ => {}
     }

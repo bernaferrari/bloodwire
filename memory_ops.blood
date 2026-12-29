@@ -1,0 +1,148 @@
+namespace loom
+
+// The grid and its tools consistently use hexadecimal, including bare
+// values such as 10 and 0B. The separate word dialog accepts other bases.
+priv fn memory_parse(token:str) -> Option<u64> {
+    let s=token.trim()
+    let start:u64=if s.starts_with("0x") || s.starts_with("0X") { 2 } else { 0 }
+    if start==s.len() { return .None }
+    (try std.num.parse_u64_radix(s[start..s.len()],16)).ok()
+}
+
+priv fn memory_pattern(n:Part,raw:str) -> Option<Vec<u64>> {
+    let words:Vec<u64>=[]
+    let limit=1u64<<n.ports
+    for item in raw.replace(","," ").replace("\t"," ").replace("\n"," ").replace("\r"," ").split(" ") {
+        if item=="" { continue }
+        let .Some(value)=memory_parse(item) else { return .None }
+        if value>mask_bits(n.bits) || words.len()>=limit { return .None }
+        words.push(value)
+    }
+    if words.is_empty() { .None } else { .Some(move words) }
+}
+
+priv fn memory_search(mut a:Studio,id:u64,next:bool) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    let .Some(value)=memory_parse(a.memory.query) else { a.problem="Enter one hexadecimal word to find."; return }
+    if value>mask_bits(n.bits) { a.problem="Choose a value that fits in ${n.bits} bits."; return }
+    let size=1u64<<n.ports
+    for step in 1..=size {
+        let pos=if next { (a.address+step)%size } else { (a.address+size-step)%size }
+        let word=if a.memory.live { memory_at(a,id,pos) } else { sim_word(memory_word(n,pos)) }
+        if word.known && word.value==value {
+            memory_cursor(mut a,id,pos)
+            let found=std.text.fmt_hex_u64_upper(value,(n.bits+3)/4)
+            a.memory.note="Found $found at 0x${a.memory.first}."
+            return
+        }
+    }
+    a.problem=if a.memory.live { "No matching live word." } else { "No matching startup word." }
+}
+
+// Writes are sparse. Walk only touched RAM addresses, excluding writes
+// which restored the startup value, and wrap in either direction.
+priv fn memory_changed(mut a:Studio,id:u64,next:bool) {
+    let size=1u64<<a.p.sheets[a.sheet].parts[id].ports
+    let distance=NONE
+    let address=NONE
+    if id<a.sim.nodes.len() {
+        for pos in a.sim.nodes[id].memory.keys_view() {
+            if pos>=size || !memory_diff(a,id,pos) { continue }
+            let gap=if pos==a.address { size } else if next { (pos+size-a.address)%size } else { (a.address+size-pos)%size }
+            if gap<distance { distance=gap; address=pos }
+        }
+    }
+    if address==NONE { a.memory.note="Live memory matches startup."; return }
+    memory_cursor(mut a,id,address)
+    a.memory.note="Live data differs at 0x${a.memory.first}."
+}
+
+// Build the entire new image before creating the history entry. A no-op
+// leaves the running instance, its RAM writes and its timeline intact.
+priv fn memory_commit(mut a:Studio,id:u64,move image:Vec<u64>,pos:u64) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    if image.len()>(1u64<<n.ports) { a.problem="The image is too large for this memory."; return }
+    let changed:u64=0
+    let keep:u64=0
+    for j in 0..std.num.max(image.len(),n.data.len()) {
+        let value=image.get(j) ?? 0
+        if value>mask_bits(n.bits) { a.problem="A word exceeds the configured bit width."; return }
+        if value!=0 { keep=j+1 }
+        if value!=memory_word(n,j) { changed+=1 }
+    }
+    if changed==0 {
+        if a.modal=="Edit word" || a.modal=="Memory" { memory_resume(mut a) }
+        a.memory.note="Startup data is already up to date."
+        return
+    }
+    let project=a.p.clone()
+    project.sheets[a.sheet].parts[id].data=if keep==image.len() { move image } else { image.slice(0,keep) }
+    if write_project(project).len()>MAX_DOCUMENT { a.problem="This edit would exceed the 16 MiB project limit."; return }
+    a.halt()
+    a.checkpoint()
+    a.p=move project
+    a.refresh()
+    a.memory.back=std.num.min(a.memory.back+1,a.undo.len())
+    a.memory.forward=0
+    a.address=pos
+    memory_resume(mut a)
+    a.memory.note=if changed==1 { "Updated 1 startup word. Simulation reset." } else { "Updated $changed startup words. Simulation reset." }
+}
+
+priv fn memory_apply(mut a:Studio,id:u64,mode:u64) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    let size=1u64<<n.ports
+    let .Some(start)=memory_parse(a.memory.first) else { a.problem="Enter a hexadecimal start address."; return }
+    if start>=size { a.problem="The start address is outside this memory."; return }
+    let words:Vec<u64>=if mode==10 { [0u64] } else {
+        memory_pattern(n,a.memory.pattern) ?? { a.problem="Enter hexadecimal words of up to ${n.bits} bits each."; return }
+    }
+    let end=if mode==8 { start+words.len()-1 } else {
+        memory_parse(a.memory.last) ?? { a.problem="Enter a hexadecimal end address."; return }
+    }
+    if end>=size { a.problem="The edit would go past the last address."; return }
+    if end<start { a.problem="End address must be at or after the start."; return }
+    if words.len()>end-start+1 { a.problem="Select enough addresses for the whole pattern."; return }
+    let image=Vec.filled<u64>(std.num.max(n.data.len(),end+1),0)
+    for j in 0..n.data.len() { image[j]=memory_word(n,j) }
+    for j in start..=end { image[j]=words[(j-start)%words.len()] }
+    let pattern=a.memory.pattern.clone()
+    memory_commit(mut a,id,move image,start)
+    if a.problem=="" {
+        a.memory.first=std.text.fmt_hex_u64_upper(start,1)
+        a.memory.last=std.text.fmt_hex_u64_upper(end,1)
+        a.memory.pattern=move pattern
+    }
+}
+
+priv fn memory_capture(mut a:Studio,id:u64) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    if n.kind!="ram" || id>=a.sim.nodes.len() { return }
+    let image=Vec.filled<u64>(1u64<<n.ports,0)
+    for j in 0..n.data.len() { image[j]=memory_word(n,j) }
+    for pos in a.sim.nodes[id].memory.keys_view() {
+        let value=memory_at(a,id,pos)
+        if !value.known || pos>=image.len() {
+            a.problem="Live memory contains unknown words. Startup was left unchanged."
+            return
+        }
+        image[pos]=value.value
+    }
+    memory_commit(mut a,id,move image,a.address)
+}
+
+priv fn memory_history(mut a:Studio,id:u64,redo:bool) {
+    if redo {
+        if a.memory.forward==0 || a.redo.is_empty() { return }
+        a.memory.forward-=1
+        a.memory.back+=1
+    } else {
+        if a.memory.back==0 || a.undo.is_empty() { return }
+        a.memory.back-=1
+        a.memory.forward+=1
+    }
+    a.restore(redo)
+    a.selected=[id]
+    memory_resume(mut a)
+    a.memory.note=if redo { "Redid the memory edit." } else { "Undid the memory edit." }
+}

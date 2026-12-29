@@ -1,0 +1,130 @@
+namespace loom
+
+priv fn replacement_index(a:Studio,kind:str,chip:u64) -> u64 {
+    for i in 0..a.quick.rows.len() {
+        let n=a.quick.rows[i].part
+        if n.kind==kind && (kind!="chip" || n.chip==chip) { return i }
+    }
+    NONE
+}
+
+test "replace component keeps manual wiring, geometry and labels in one undo step" {
+    let p=example(0)
+    p.sheets[0].parts[2].label="Pair"
+    p.sheets[0].parts[2].turn=3
+    p.sheets[0].parts[2].x=312.5
+    p.sheets[0].wires[0].bend=0.0
+    p.sheets[0].wires[0].manual=.Some(ManualRoute {offsets:[80.0,112.0,224.0]})
+    let a=fresh(move p)
+    a.selected=[2]
+    let original=write_project(a.p)
+    let wires=a.p.sheets[0].wires.clone()
+    replace_open(mut a)
+    assert a.modal=="Replace component" && !a.dirty
+    assert replacement_index(a,"xor",0)==NONE
+    let index=replacement_index(a,"nor",0)
+    assert index!=NONE
+    replace_pick(mut a,index)
+    assert a.modal=="" && a.selected==[2u64] && a.undo.len()==1 && a.dirty && a.recovery
+    let changed=a.p.sheets[0].parts[2]
+    assert changed.kind=="nor" && changed.turn==3 && changed.label=="Pair" && changed.x==312.5
+    assert a.p.sheets[0].wires==wires && io_validate(a.p)==""
+    assert signal(a.sim,2,0).value==0
+    a.act("Undo")
+    assert write_project(a.p)==original
+    a.act("Redo")
+    assert a.p.sheets[0].parts[2].kind=="nor" && a.p.sheets[0].wires==wires
+}
+
+test "replace component preserves bus widths, signed arithmetic and active clock edge" {
+    let a=fresh(sim_board([
+        Part {kind:"and",bits:13,ports:11,x:0.0,y:0.0},
+        Part {kind:"dff",bits:16,value:1234,falling:true,x:240.0,y:0.0},
+        Part {kind:"mult",bits:32,signed_mode:true,x:480.0,y:0.0},
+        Part {kind:"add",bits:8,x:720.0,y:0.0},
+    ],[]))
+    let kinds_after=["xnor","register","div","sub"]
+    for i in 0..kinds_after.len() {
+        a.selected=[i]
+        replace_open(mut a)
+        let pins=replace_pins(a.p,a.p.sheets[0].parts[i])
+        for row in a.quick.rows {
+            let other=replace_pins(a.p,row.part)
+            assert other.ins==pins.ins && other.outs==pins.outs
+        }
+        if i==1 { assert replacement_index(a,"dlatch",0)==NONE && replacement_index(a,"tristate",0)==NONE }
+        let choice=replacement_index(a,kinds_after[i],0)
+        assert choice!=NONE
+        replace_pick(mut a,choice)
+        assert a.p.sheets[0].parts[i].kind==kinds_after[i]
+    }
+    let c=a.p.sheets[0]
+    assert c.parts[0].ports==11 && c.parts[0].bits==13
+    assert c.parts[1].falling && c.parts[1].value==1234 && c.parts[1].bits==16
+    assert c.parts[2].signed_mode && c.parts[2].bits==32
+    assert c.parts[3].bits==8 && io_validate(a.p)==""
+}
+
+test "replace component excludes recursive chips and checks even unused ports again before applying" {
+    let p=example(1)
+    let other=p.sheets[1].clone()
+    other.name="Alternate"
+    let wide=other.clone()
+    wide.name="Wrong width"
+    wide.parts[1].bits=2
+    let ancestor=other.clone()
+    ancestor.name="Ancestor"
+    ancestor.parts.push(Part {kind:"chip",chip:0,x:900.0,y:0.0})
+    p.sheets.push(move other)
+    p.sheets.push(move wide)
+    p.sheets.push(move ancestor)
+    let a=fresh(move p)
+    a.selected=[3]
+    replace_open(mut a)
+    let index=replacement_index(a,"chip",2)
+    assert index!=NONE
+    assert replacement_index(a,"chip",1)==NONE && replacement_index(a,"chip",3)==NONE
+    assert replacement_index(a,"chip",4)==NONE && replacement_index(a,"chip",0)==NONE
+    a.p.sheets[2].parts[1].bits=4
+    replace_pick(mut a,index)
+    assert a.problem!="" && a.undo.is_empty() && a.p.sheets[0].parts[3].chip==1
+    a.p.sheets[2].parts[1].bits=1
+    replace_open(mut a)
+    let wires=a.p.sheets[0].wires.clone()
+    replace_pick(mut a,replacement_index(a,"chip",2))
+    assert a.p.sheets[0].parts[3].chip==2 && a.p.sheets[0].parts[4].chip==1
+    assert a.p.sheets[0].wires==wires && io_validate(a.p)==""
+}
+
+test "replace component protects memory, interface pins, tunnel labels and configured data" {
+    let a=fresh(example(7))
+    for i in [0u64,3,4] {
+        a.selected=[i]
+        assert !replace_available(a)
+        replace_open(mut a)
+        assert a.modal=="" && !a.dirty
+    }
+    for k in ["rom","output","tunnel","text"] {
+        a.p.sheets[0].parts[4]=default_part(k,Pt {})
+        assert !replace_available(a)
+    }
+    a.p.sheets[0].parts[4]=Part {kind:"not",x:0.0,y:0.0,data:[1]}
+    assert !replace_available(a)
+    a.p.sheets[0].parts[4]=Part {kind:"slice",bits:8,ports:4,value:2,x:0.0,y:0.0}
+    assert !replace_available(a)
+    a.selected=[0,1]
+    assert !replace_available(a)
+}
+
+test "replace component compact chooser filters with keyboard and dispatches a row click" {
+    let t=scene_session(example(0),970.0,610.0)
+    t.app.selected=[2]
+    replace_open(mut t.app)
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick {now_ns:1})
+    hdl_press(mut t,"value")
+    hdl_event(mut t,.Commit {text:"nand"})
+    assert t.app.quick.rows.len()==1 && t.app.quick.rows[0].part.kind=="nand"
+    hdl_press(mut t,"matches/choice0")
+    assert t.app.modal=="" && t.app.p.sheets[0].parts[2].kind=="nand" && t.app.undo.len()==1
+}

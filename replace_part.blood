@@ -1,0 +1,209 @@
+namespace loom
+
+// Public terminals affect all parent instances. Tunnels also have a hidden
+// connection by name. Neither can be treated as ordinary visible pins.
+priv fn replace_kind(k:str) -> bool {
+    !(k is "input" | "output" | "clock" | "constant" | "power" | "ground" | "button" | "text" | "tunnel" | "ram" | "rom")
+}
+
+priv fn replace_state(k:str) -> bool { edge_sensitive(k) || k=="dlatch" }
+
+priv fn replace_available(a:Studio) -> bool {
+    if !a.path.is_empty() || a.selected.len()!=1 || a.sheet>=a.p.sheets.len() { return false }
+    let i=a.selected[0]
+    if i>=a.p.sheets[a.sheet].parts.len() { return false }
+    let n=a.p.sheets[a.sheet].parts[i]
+    replace_kind(n.kind) && n.data.is_empty() && (n.value==0 || replace_state(n.kind)) &&
+        n.clock_low==1 && n.clock_high==1 && n.clock_phase==0
+}
+
+priv struct ReplacePins { ins:Vec<u64>=[], outs:Vec<u64>=[] }
+
+// Read each chip definition once, even when a chip has hundreds of pins.
+priv fn replace_pins(p:Project,n:Part) -> ReplacePins {
+    let pins=ReplacePins {}
+    if n.kind=="chip" {
+        if n.chip<p.sheets.len() {
+            for port in p.sheets[n.chip].parts {
+                if port.kind=="input" { pins.ins.push(port.bits) }
+                if port.kind=="output" { pins.outs.push(port.bits) }
+            }
+        }
+    } else {
+        for i in 0..inputs(p,n) { pins.ins.push(width(p,n,false,i)) }
+        for i in 0..outputs(p,n) { pins.outs.push(width(p,n,true,i)) }
+    }
+    move pins
+}
+
+priv fn replace_variant(p:Project,old:Part,pins:ReplacePins,k:str,chip:u64) -> Option<Part> {
+    if !replace_kind(k) || (k==old.kind && (k!="chip" || chip==old.chip)) { return .None }
+    if old.signed_mode && !arithmetic_mode(k) || old.falling && !edge_sensitive(k) { return .None }
+    if old.value!=0 && !replace_state(k) { return .None }
+    let ins=pins.ins.len()
+    let outs=pins.outs.len()
+    if ins==0 && outs==0 { return .None }
+    let input=pins.ins.get(0) ?? 1
+    let output=pins.outs.get(0) ?? 1
+    let n=Part {kind:k.clone(),x:old.x,y:old.y,turn:old.turn,label:old.label.clone(),
+        bits:input,signed_mode:old.signed_mode,falling:old.falling,value:old.value}
+    if k=="chip" {
+        if chip>=p.sheets.len() { return .None }
+        n.chip=chip
+        n.bits=1
+    } else if io_gate(k) || k=="encoder" || k=="priority" {
+        if ins<2 || ins>32 { return .None }
+        n.ports=ins
+    } else if k=="mux" {
+        if ins<3 || ins>33 { return .None }
+        n.ports=ins-1
+    } else if k=="demux" || k=="decoder" {
+        if outs<2 || outs>32 { return .None }
+        n.ports=outs
+        if k=="decoder" { n.bits=1 }
+    } else if k=="slice" { n.ports=output }
+    else if k=="zeroext" || k=="signext" { n.ports=input; n.bits=output }
+    else if k is "join" | "counter" | "random" | "shiftreg" { n.bits=output }
+    else if k is "led" | "rgb" | "seven" | "hex" | "matrix" { n.bits=default_part(k,Pt {}).bits }
+    if old.value!=0 && n.bits!=old.bits { return .None }
+    let other=replace_pins(p,n)
+    if other.ins!=pins.ins || other.outs!=pins.outs { return .None }
+    .Some(move n)
+}
+
+priv fn replace_family(k:str) -> u64 {
+    if io_gate(k) { return 1 }
+    if replace_state(k) { return 2 }
+    if chip_display(k) { return 3 }
+    match k {
+        "add" | "sub" | "mult" | "div" | "compare" | "neg" => 4
+        "rotate" | "shift" | "ashr" | "barrel" | "reverse" => 5
+        "tristate" | "invtri" | "nmos" | "pmos" | "cmos" => 6
+        "not" | "buffer" | "pullup" | "pulldown" => 7
+        "zeroext" | "signext" | "slice" => 8
+        "encoder" | "priority" | "decoder" | "mux" | "demux" => 9
+        "chip" => 10
+        _ => 11
+    }
+}
+
+priv fn replace_caption(p:Project,n:Part) -> str {
+    if n.kind=="chip" { p.sheets[n.chip].name.clone() } else { kind_title(n.kind) }
+}
+
+priv fn replace_names(p:Project,n:Part,out:bool) -> str {
+    let count=if out { outputs(p,n) } else { inputs(p,n) }
+    if count==0 { return "–" }
+    let names:Vec<str>=[]
+    for i in 0..std.num.min(3u64,count) { names.push(pin_name(p,n,out,i)) }
+    if count>3 { names.push("…") }
+    std.text.join(names,", ")
+}
+
+priv fn replace_filter(mut a:Studio) {
+    if a.modal!="Replace component" || !replace_available(a) { return }
+    let old=a.p.sheets[a.sheet].parts[a.selected[0]]
+    let pins=replace_pins(a.p,old)
+    let query=std.text.lower(a.draft.trim())
+    let library=kinds()
+    let rows:Vec<Suggestion>=[]
+    for i in 0..library.len()+a.p.sheets.len() {
+        let k=if i<library.len() { library[i].clone() } else { "chip" }
+        let chip=if k=="chip" { i-library.len() } else { 0u64 }
+        if k=="chip" && (chip>=a.available.len() || !a.available[chip]) { continue }
+        let .Some(n)=replace_variant(a.p,old,pins,k,chip) else { continue }
+        let title=replace_caption(a.p,n)
+        let score=part_match(k,title,query)
+        if score==NONE { continue }
+        let rank=score*3+if replace_family(k)==replace_family(old.kind) { 0u64 } else if k=="chip" { 1u64 } else { 2u64 }
+        let detail="${replace_names(a.p,n,false)} → ${replace_names(a.p,n,true)}"
+        rows.push(Suggestion {part:move n,title:move title,detail:move detail,rank})
+    }
+    rows.sort_by { l,r => if l.rank==r.rank { l.title.cmp(r.title) } else { l.rank.cmp(r.rank) } }
+    a.quick.rows=move rows
+    a.quick.cursor=0
+}
+
+priv fn replace_open(mut a:Studio) {
+    if !replace_available(a) { a.toast="Select one component with a replaceable pin layout."; return }
+    a.halt()
+    a.dialog("Replace component","")
+    a.quick=Placement {from:Port {id:a.selected[0]}}
+    replace_filter(mut a)
+}
+
+priv fn replace_pick(mut a:Studio,i:u64) {
+    if a.modal!="Replace component" || !replace_available(a) || i>=a.quick.rows.len() { return }
+    let id=a.selected[0]
+    if id!=a.quick.from.id { a.problem="The selection changed. Reopen the chooser."; return }
+    let old=a.p.sheets[a.sheet].parts[id]
+    let choice=a.quick.rows[i].part
+    if choice.kind=="chip" && (choice.chip>=a.p.sheets.len() || !available_chips(a.p,a.sheet)[choice.chip]) {
+        a.problem="This chip would introduce a recursive connection."
+        return
+    }
+    let .Some(n)=replace_variant(a.p,old,replace_pins(a.p,old),choice.kind,choice.chip) else {
+        a.problem="The pin layout changed. Reopen the chooser."
+        return
+    }
+    let description="${replace_caption(a.p,old)} → ${replace_caption(a.p,n)}"
+    let next=a.p.clone()
+    next.sheets[a.sheet].parts[id]=move n
+    let error=io_validate(next)
+    if error!="" { a.problem=move error; return }
+    if write_project(next).len()>MAX_DOCUMENT { a.problem="This change exceeds the 16 MiB project limit."; return }
+    a.checkpoint()
+    a.p=move next
+    a.quick=Placement {}
+    a.clear_tool()
+    a.deselect()
+    a.selected=[id]
+    a.modal=""
+    a.draft=""
+    a.refresh()
+    a.toast=move description
+}
+
+priv fn replace_view(a:Studio,mut v:ui.View<Msg>) {
+    if !replace_available(a) { sub(mut v,"missing","Select a component again."); return }
+    let n=a.p.sheets[a.sheet].parts[a.selected[0]]
+    let total=a.quick.rows.len()
+    let first=a.quick.cursor/6*6
+    let end=std.num.min(total,first+6)
+    v.key(.Enter,ui.Mods {},.Pick("Replace",a.quick.cursor))
+    field(mut v,"value","Search compatible components and chips",a.draft,false)
+    v.on_key(.Down,ui.Mods {},.Act("Quick next"))
+    v.on_key(.Up,ui.Mods {},.Act("Quick previous"))
+    v.row("context",ui.Box {h:fixed(32.0),gap:8.0,align:.Center}) { mut v =>
+        palette_icon(mut v,n.kind,ACCENT)
+        text(mut v,"name",short(mut v,replace_caption(a.p,n),150.0,13.0),INK)
+        sub(mut v,"shape","${inputs(a.p,n)} in  ·  ${outputs(a.p,n)} out")
+        spring(mut v)
+        if total>6 {
+            icon(mut v,"back","chevron.left","Previous choices",false,.Act("Quick back"))
+            sub(mut v,"pages","${first+1}–$end / $total")
+            icon(mut v,"more","chevron.right","More choices",false,.Act("Quick more"))
+        }
+    }
+    v.col("matches",ui.Box { h:.Fill,gap:3.0 }) { mut v =>
+        if total==0 {
+            sub(mut v,"empty",if a.draft.trim()=="" { "No other component matches every pin and setting." } else { "No compatible matches. Try another name." })
+        }
+        for i in first..end {
+            let row=a.quick.rows[i]
+            let active=i==a.quick.cursor
+            v.row("choice$i",ui.Box {h:fixed(44.0),align:.Center,gap:9.0,style:hot(mut v,active),pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
+                palette_icon(mut v,row.part.kind,if active { ACCENT } else if row.part.kind=="chip" { LILAC } else { CYAN })
+                text(mut v,"name",short(mut v,row.title,172.0,13.0),if active { ACCENT } else { INK })
+                spring(mut v)
+                sub(mut v,"pins",short(mut v,row.detail,178.0,12.0))
+                symbol(mut v,if active { "return" } else { "arrow.left.arrow.right" },13.0,if active { ACCENT } else { MUTED })
+            }
+            v.on_click(.Pick("Replace",i))
+            v.describe_click_label("Replace with ${row.title} · ${row.detail}")
+        }
+    }
+    rule(mut v,"divider",false)
+    let hint=if a.problem!="" { a.problem.clone() } else { "Wires keep their pin numbers. Replacing resets the simulation." }
+    text(mut v,"hint",short(mut v,hint,472.0,13.0),if a.problem!="" { BAD } else { MUTED })
+}

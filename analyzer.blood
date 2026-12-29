@@ -26,21 +26,24 @@ priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
     }
     watch_inspector(a,mut v,id)
     if k!="text" { action(mut v,"explain","Explain signal",false,.Act("Explain signal")) }
+    if replace_available(a) { item(mut v,"replace",MenuEntry {glyph:"arrow.triangle.2.circlepath",label:"Replace component",hint:"X"},.Act("Replace component")) }
     if k=="chip" {
         let chip=a.p.sheets[n.chip]
         action(mut v,"inspect","Inspect live instance",true,.Pick("Inspect",id))
         property(mut v,"open","Edit circuit",chip.name,LILAC,.Pick("Sheet",n.chip))
         property(mut v,"style","Appearance",chip_color_name(chip.chip_color),chip_ink(chip.chip_color),.Act("Chip appearance"))
     }
-    if k!="chip" && k!="clock" && k!="text" {
+    if k!="chip" && k!="clock" && k!="text" && !index_from_ports(k) {
         property(mut v,"bits",if k=="slice" { "Input bits" } else if k is "signext" | "zeroext" { "Output bits" } else { "Data bits" },"${n.bits}",ACCENT,.Act("Data bits"))
     }
+    if arithmetic_mode(k) { property(mut v,"signed","Operands",if n.signed_mode { "Signed" } else { "Unsigned" },ACCENT,.Act("Signed mode")) }
+    if edge_sensitive(k) { property(mut v,"edge",if k=="ram" { "Write edge" } else { "Clock edge" },if n.falling { "Falling ↓" } else { "Rising ↑" },ACCENT,.Act("Clock edge")) }
     if k=="clock" {
         property(mut v,"periodL","Low ticks","${n.clock_low}",ACCENT,.Act("Low ticks"))
         property(mut v,"periodH","High ticks","${n.clock_high}",ACCENT,.Act("High ticks"))
         property(mut v,"phase","Phase","${n.clock_phase}",ACCENT,.Act("Clock phase"))
     }
-    if shows_ports(k) { property(mut v,"ports",if memory { "Address bits" } else if k=="slice" { "Output bits" } else if k is "signext" | "zeroext" { "Input bits" } else if k is "mux" | "demux" { "Channels" } else { "Ports" },"${n.ports}",ACCENT,.Act("Ports")) }
+    if shows_ports(k) { property(mut v,"ports",if memory { "Address bits" } else if k=="slice" { "Output bits" } else if k is "signext" | "zeroext" { "Input bits" } else if k is "mux" | "demux" { "Channels" } else if k=="decoder" { "Outputs" } else if k is "encoder" | "priority" { "Inputs" } else { "Ports" },"${n.ports}",ACCENT,.Act("Ports")) }
     if k=="slice" { property(mut v,"offset","First bit","${n.value}",ACCENT,.Act("Value")) }
     if memory {
         property(mut v,"memory","Memory","${1u64<<n.ports} × ${n.bits} bits",ACCENT,.Act("Memory viewer"))
@@ -96,9 +99,13 @@ priv fn properties(a: Studio,mut v: ui.View<Msg>) {
 
 priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
     let t=a.table
+    let here=a.current_row()
     v.row("titlebar",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
         heading(mut v,"title","Truth table")
         spring(mut v)
+        if here!=NONE && t.rows.len()>8 {
+            icon(mut v,"locate","scope","Show the live row",a.page==here/8,.Act("Live row"))
+        }
         icon(mut v,"build","pencil.and.list.clipboard","Build from truth table",false,.Act("Build from table"))
         if !t.rows.is_empty() { icon(mut v,"export","square.and.arrow.up","Save table as CSV",false,.Act("CSV")) }
     }
@@ -107,7 +114,6 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
         action(mut v,"scope","View timing trace",false,.Pick("Pane",1))
         return
     }
-    let here=a.current_row()
     let start_col=a.column*6
     let limit=std.num.min(6u64,t.headers.len()-start_col)
     let cell=(LAB-43.0)/limit.to_f32()
@@ -132,7 +138,7 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
                 }
             }
             v.on_click(.Pick("Row",i))
-            v.describe_click_label("Set inputs to row ${i+1}")
+            v.describe_click_label("Set inputs to row $i")
         }
     }
     if t.headers.len()>6 {
@@ -199,7 +205,12 @@ priv fn inspector(a: Studio,mut v: ui.View<Msg>) {
         if !selected {
             rule(mut v,"foot",false)
             v.row("verify",ui.Box { h:fixed(52.0),align:.Center,pad:ui.Insets.xy(10.0,0.0) }) { mut v =>
-                item(mut v,"vectors",MenuEntry { glyph:"checkmark.circle", label:"Run test vectors", hint:"CSV" },.Act("Vectors"))
+                v.row("tests",ui.Box { w:.Fill,h:fixed(34.0),gap:6.0,align:.Center }) { mut v =>
+                    v.col("launch",ui.Box { w:.Fill }) { mut v =>
+                        item(mut v,"bench",MenuEntry { glyph:"checklist", label:"Test bench",hint:"⌘B" },.Act("Test bench"))
+                    }
+                    icon(mut v,"vectors","square.and.arrow.down","Run test vectors from a file",false,.Act("Vectors"))
+                }
             }
         }
     }

@@ -61,6 +61,8 @@ pub fn hdl_issues(p: Project) -> Vec<str> {
     issues
 }
 
+priv fn verilog_edge(a:Part) -> str { if a.falling { "negedge" } else { "posedge" } }
+
 priv fn io_hdl_memory(mut body: str, a: Part, i: u64, ins: Vec<str>, y: str) {
     let size = 1u64 << a.ports
     body.push("  reg [${a.bits - 1}:0] mem$i [0:${size - 1}];\n  integer j$i;\n  initial begin\n")
@@ -71,7 +73,7 @@ priv fn io_hdl_memory(mut body: str, a: Part, i: u64, ins: Vec<str>, y: str) {
         }
     }
     body.push("  end\n  assign $y = mem$i[${ins[0]}];\n")
-    if a.kind == "ram" { body.push("  always @(posedge ${ins[3]}) if (${ins[2]}) mem$i[${ins[0]}] <= ${ins[1]};\n") }
+    if a.kind == "ram" { body.push("  always @(${verilog_edge(a)} ${ins[3]}) if (${ins[2]}) mem$i[${ins[0]}] <= ${ins[1]};\n") }
 }
 
 priv fn step_clock(p:Project) -> bool {
@@ -90,6 +92,10 @@ priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>, stepped:bool
     let z = io_hdl_wire(i, 1)
     let l = ins.get_cloned(0) ?? ""
     let r = ins.get_cloned(1) ?? ""
+    if a.signed_mode {
+        l="$$signed($l)"
+        r="$$signed($r)"
+    }
     let s = ins.get_cloned(2) ?? ""
     if k == "random" {
         let seed = if a.value == 0 { 0xb51b246ce8013a5b } else { a.value }
@@ -98,7 +104,7 @@ priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>, stepped:bool
         body.push("  wire [63:0] b$i = a$i ^ (a$i >> 7);\n")
         body.push("  wire [63:0] c$i = b$i ^ (b$i << 17);\n")
         body.push("  initial begin state$i = 64'd$seed; word$i = 64'd${a.value}; end\n")
-        body.push("  always @(posedge $l) begin state$i <= c$i; word$i <= c$i; end\n")
+        body.push("  always @(${verilog_edge(a)} $l) begin state$i <= c$i; word$i <= c$i; end\n")
         body.push("  assign $y = word$i;\n")
         return
     }
@@ -119,7 +125,7 @@ priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>, stepped:bool
             _ => l.clone(),
         }
         body.push("  initial $y = ${n}'d${a.value & io_mask(n)};\n")
-        body.push("  always @(posedge ${ins[ins.len() - 1]}) $y <= $next;\n")
+        body.push("  always @(${verilog_edge(a)} ${ins[ins.len() - 1]}) $y <= $next;\n")
         if k == "shiftreg" { body.push("  assign $z = $y >> ${n - 1};\n") }
         return
     }

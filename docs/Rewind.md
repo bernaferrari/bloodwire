@@ -9,6 +9,29 @@ Open **Tiny CPU**, choose **Trace**, then press **S** a few times. Press **Shift
 
 Project **Undo** and **Redo** operate separately. A simulation step leaves the drawing and its saved startup values untouched. History lasts for the current session.
 
+## Jump to a recorded sample
+
+1. Open **Tiny CPU** and run it for several ticks. Click a waveform to pin **A**. Click another sample to pin **B**. The trace compares their values and counts transitions.
+2. Choose **Go to A** or **Go to B** to restore that sample. **Shift-click** anywhere on a waveform to restore a sample directly. The green marker follows the circuit's current position while both comparison pins stay in place.
+3. Choose **Replay** to play the saved ticks at the selected speed. Replay stops at a breakpoint or at the end of the recording. From the end, choose **Replay** again to start from the earlier available pin. The skip-to-end button jumps directly to the latest displayed sample.
+
+**Run** continues computing new ticks after the saved ones finish. **Step back** ordinarily shortens the visible trace. After a jump, the trace keeps the later samples visible while you move between saved ticks. Changing an input from that position removes the abandoned samples. **Save VCD** exports the displayed history, including any later samples retained for comparison.
+
+Trace numbers count events. Several interactive changes can occur in one tick. A sample before an input change, an edit or the retained history window can still be compared even when it has no saved state to restore.
+
+## Pause on a signal
+
+Select a part, choose an output if needed and click **Watch**. Under its waveform choose **Set breakpoint…**. Apply one of these conditions and press **Run** or **Replay**.
+
+| Condition | When simulation pauses |
+| --- | --- |
+| Value | A known word matches the chosen decimal, binary or hexadecimal value. Resuming skips repeated samples at the same level. |
+| Any change | The sampled signal changes, including transitions involving unknown, floating or fault states. |
+| Rising edge | A one-bit signal changes from a known 0 to a known 1. |
+| Falling edge | A one-bit signal changes from a known 1 to a known 0. |
+
+Only one breakpoint is active at a time. Use the × beside it to disarm it. Jumping directly to a sample skips intermediate triggers. Replay checks every tick. For changes between settled samples, see [Gate timing](Timing.md).
+
 ## How far back can I go?
 
 Bitloom keeps up to **128 ticks** and **131,072 individual changes** across the available past and future. It drops the oldest complete ticks as needed. A single tick that exceeds the change limit still runs to completion. Its result becomes the new starting point, so stepping back can never expose a partially updated circuit.
@@ -21,6 +44,7 @@ Run these commands from the repository root.
 
 ```sh
 blood test -k rewind
+blood test -k "trace history"
 blood bench -k 1024 --samples 16 --warmup-ms 200 --min-ms 200
 ```
 

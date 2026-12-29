@@ -37,6 +37,28 @@ pub fn main() -> u8 {
             for _ in 0..16u64 { a.advance() }
             if mode=="Cursors" { a.choose("Trace mark",10); a.choose("Trace mark",15) }
         }
+        else if mode=="Examples" { if sample<example_names().len() { a.gallery.index=sample }; a.act(mode) }
+        else if mode=="Replay" {
+            a.pane=1
+            for _ in 0..16u64 { a.advance() }
+            a.choose("Trace mark",10)
+            a.choose("Trace mark",15)
+            a.choose("Trace restore",10)
+        }
+        else if mode=="Replace component" {
+            for j in 0..a.p.sheets[0].parts.len() {
+                a.selected=[j]
+                if replace_available(a) { replace_open(mut a); break }
+            }
+        }
+        else if mode=="Test bench" { a.act(mode) }
+        else if mode=="Test failure" {
+            a.act("Test bench")
+            if sample==0 && path=="" && a.bench.draft.data.rows.len()>0 && a.bench.draft.data.ids.len()>=3 {
+                bench_edit(mut a,2,"1")
+                bench_pick(mut a,0)
+            }
+        }
         else if mode=="Explain signal" { explain_open(mut a) }
         else if mode=="Commands" { a.act("Commands") }
         else if mode=="Context" && !a.p.sheets[0].parts.is_empty() {

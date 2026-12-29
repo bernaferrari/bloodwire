@@ -28,12 +28,8 @@ priv fn guides(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
 
 priv fn ghost(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
     if a.tool=="" || a.drag==.Pan { return }
-    let n=default_part(a.tool,a.mouse)
-    n.turn=a.turn
-    if n.kind=="chip" {
-        if a.ic>=a.p.sheets.len() { return }
-        n.chip=a.ic
-    }
+    if a.tool=="chip" && a.ic>=a.p.sheets.len() { return }
+    let n=tool_part(a,a.mouse)
     let at=a.screen(Pt { x:n.x,y:n.y })
     if at.x<0.0 || at.y<0.0 || at.x>=a.w || at.y>=a.h { return }
     let pen=Pen { x:at.x.to_f32(),y:at.y.to_f32(),z:a.scale.to_f32(),turn:n.turn }

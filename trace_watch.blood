@@ -13,6 +13,10 @@ priv struct WatchState {
     level: u64 = 0
     editing: u64 = NONE
     hit: bool = false
+    trigger: WatchTrigger = .Value
+    pending: WatchTrigger = .Value
+    ahead: u64 = 0
+    replaying: bool = false
 }
 
 priv fn watch_port(a: Studio, lane: u64) -> Port {
@@ -44,6 +48,7 @@ priv fn watch_sample(s: Sim, pt: Port) -> Signal {
 }
 
 priv fn trace_record(mut a: Studio) {
+    trace_discard_future(mut a)
     let count = a.p.sheets[a.root_sheet()].parts.len()
     a.trace_offset = 0
     if a.traces.is_empty() { a.watch.cursor=TraceCursor {} }
@@ -53,9 +58,12 @@ priv fn trace_record(mut a: Studio) {
         let valid = count >= a.watch.parts
         for pt in a.watch.items { if watch_width(a,pt) == 0 { valid = false } }
         if !valid { a.watch = WatchState {}; a.toast = "Watch list reset after circuit changes" }
-        if a.watch.armed < a.watch.items.len() && a.watch.level > mask_bits(watch_width(a,a.watch.items[a.watch.armed])) {
-            a.watch.armed = NONE
-            a.toast = "Breakpoint removed after the signal width changed"
+        if a.watch.armed < a.watch.items.len() {
+            let bits = watch_width(a,a.watch.items[a.watch.armed])
+            if (a.watch.trigger==.Value && a.watch.level>mask_bits(bits)) || (bits!=1 && a.watch.trigger is .Rising | .Falling) {
+                a.watch.armed = NONE
+                a.toast = "Breakpoint removed after the signal width changed"
+            }
         }
         a.watch.parts = count
         a.watch.hit = false
@@ -65,28 +73,19 @@ priv fn trace_record(mut a: Studio) {
         for i in 0..std.num.min(128u64,count) { row.push(signal(a.sim,i,0)) }
     } else {
         for pt in a.watch.items { row.push(watch_sample(a.sim,pt)) }
-        let lane = a.watch.armed
-        if lane < row.len() {
-            let s = row[lane]
-            if !s.known || s.floating || s.fault || s.value != a.watch.level {
-                a.watch.hit = false
-            } else if !a.watch.hit && (a.playing || a.cycling) {
-                a.watch.hit = true
-                a.halt()
-                a.pane = 1
-                a.toast = "Paused · ${watch_name(a,lane)} = 0x${trace_value(s)}"
-            }
-        }
     }
     if a.traces.len() >= 128 {
         let _ = a.traces.remove(0) ?? []
         trace_evict(mut a.watch.cursor)
     }
     a.traces.push(move row)
+    watch_test(mut a,a.traces.len()-1)
 }
 
 priv fn watch_auto(mut a: Studio) {
-    a.watch = WatchState {}
+    // Rebuilding the lanes must not turn a bounded replay into a free run.
+    let replaying = a.watch.replaying
+    a.watch = WatchState { replaying }
     a.traces.clear()
     trace_record(mut a)
 }
@@ -102,8 +101,9 @@ priv fn watch_add(mut a: Studio, pt: Port) {
     let first = a.watch.items.is_empty()
     let current = watch_sample(a.sim,pt)
     let last = a.traces.len()
+    let at = trace_playhead(a)
     for j in 0..last {
-        let value = if j+1 == last { current }
+        let value = if j == at { current }
             else if first && pt.pin == 0 && pt.id < a.traces[j].len() { a.traces[j][pt.id] }
             else { sim_x() }
         if first { a.traces[j].clear() }
@@ -134,7 +134,12 @@ priv fn watch_selected(a: Studio, id: u64) -> Port {
 }
 
 priv fn watch_choice(mut a: Studio, key: str, i: u64) {
-    if key is "Trace hover" | "Trace mark" | "Trace live" | "Trace seek" {
+    if key=="Trace restore" { trace_restore(mut a,i,false) }
+    else if key=="Trace replay" { trace_replay(mut a) }
+    else if key=="Trace trigger" && a.modal=="Pause at value" && a.watch.editing<a.watch.items.len() {
+        let modes = watch_modes(watch_width(a,a.watch.items[a.watch.editing]))
+        if i<modes.len() { a.watch.pending=modes[i]; a.problem="" }
+    } else if key is "Trace hover" | "Trace mark" | "Trace live" | "Trace seek" {
         trace_choice(mut a,key,i)
     } else if key == "Trace pin" && a.selected.is_empty() && i < a.watch.items.len() {
         let pt = a.watch.items[i]
@@ -163,9 +168,10 @@ priv fn watch_choice(mut a: Studio, key: str, i: u64) {
         if key == "Trace break" {
             a.halt()
             a.watch.editing = i
+            a.watch.pending = if a.watch.armed==i { a.watch.trigger } else { .Value }
             let point = a.watch.items[i]
             let sample = watch_sample(a.sim,point)
-            let level = if a.watch.armed == i { a.watch.level } else if watch_width(a,point)==1 && sample.known { 1-sample.value } else { 0 }
+            let level = if a.watch.armed == i && a.watch.trigger==.Value { a.watch.level } else if watch_width(a,point)==1 && sample.known { 1-sample.value } else { 0 }
             a.dialog("Pause at value","0x${std.text.fmt_hex_u64_upper(level,1)}")
         }
     }
@@ -175,15 +181,23 @@ priv fn watch_commit(mut a: Studio) {
     let lane = a.watch.editing
     if lane >= a.watch.items.len() { a.problem = "Select a watched signal first."; return }
     let bits = watch_width(a,a.watch.items[lane])
-    let .Some(level) = number(a.draft.trim()) else { a.problem = "Use decimal, binary (0b) or hexadecimal (0x)."; return }
-    if bits == 0 || level > mask_bits(bits) { a.problem = "Choose a value that fits in $bits bits."; return }
+    let mode = a.watch.pending
+    let level:u64 = 0
+    if mode==.Value {
+        level = number(a.draft.trim()) ?? { a.problem = "Use decimal, binary (0b) or hexadecimal (0x)."; return }
+        if bits == 0 || level > mask_bits(bits) { a.problem = "Choose a value that fits in $bits bits."; return }
+    } else if bits!=1 && mode is .Rising | .Falling {
+        a.problem="Choose a one-bit signal for an edge breakpoint."
+        return
+    }
     a.watch.armed = lane
+    a.watch.trigger = mode
     a.watch.level = level
     a.watch.hit = false
     a.watch.editing = NONE
     a.modal = ""
     a.problem = ""
-    a.toast = "Press Run to pause at ${watch_name(a,lane)} = 0x${std.text.fmt_hex_u64_upper(level,1)}"
+    a.toast = "Press Run to pause · ${watch_name(a,lane)} · ${watch_condition(mode,level)}"
 }
 
 priv fn watch_inspector(a: Studio,mut v: ui.View<Msg>,id: u64) {
@@ -210,11 +224,12 @@ priv fn watch_inspector(a: Studio,mut v: ui.View<Msg>,id: u64) {
 priv fn watch_controls(a: Studio,mut v: ui.View<Msg>,i: u64) {
     let armed = a.watch.armed == i
     v.row("controls$i",ui.Box {h:fixed(32.0),align:.Center,gap:3.0}) { mut v =>
-        let trigger = if armed { "0x${std.text.fmt_hex_u64_upper(a.watch.level,1)}" } else { "Pause at value…" }
-        let hint = if armed { "Edit breakpoint at $trigger" } else { "Pause when ${watch_name(a,i)} reaches a value" }
+        let trigger = if armed { watch_condition(a.watch.trigger,a.watch.level) } else { "Set breakpoint…" }
+        let hint = if armed { "Edit breakpoint at $trigger" } else { "Set a breakpoint for ${watch_name(a,i)}" }
         v.row("break",ui.Box {w:.Fill,h:.Fill,align:.Center,gap:6.0,pad:ui.Insets.xy(4.0,0.0),style:hot(mut v,armed)}) { mut v =>
             symbol(mut v,if armed { "pause.circle.fill" } else { "pause.circle" },14.0,if armed { ACCENT } else { SOFT })
-            word(mut v,"value",trigger,if armed { 10.0 } else { 12.0 },if armed { ACCENT } else { SOFT },if armed { ui.FACE_MONO } else { ui.FACE_MEDIUM })
+            let numeric=armed && a.watch.trigger==.Value
+            word(mut v,"value",trigger,if numeric { 10.0 } else { 12.0 },if armed { ACCENT } else { SOFT },if numeric { ui.FACE_MONO } else { ui.FACE_MEDIUM })
         }
         v.on_click(.Pick("Trace break",i))
         v.describe_click_label(hint)

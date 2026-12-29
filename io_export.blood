@@ -70,10 +70,10 @@ priv fn io_write_node(mut doc: str, p: Project, a: Part, pos: IoPoint) {
             io_property(mut doc,"select",if a.ports == 8 { "3" } else if a.ports == 4 { "2" } else { "1" })
             io_property(mut doc,"enable","false")
         },
-        "compare" => io_property(mut doc,"mode","unsigned"),
+        "compare" => io_property(mut doc,"mode",if a.signed_mode { "twosComplement" } else { "unsigned" }),
         "dff" | "counter" | "register" => {
             io_property(mut doc,"appearance","classic")
-            io_property(mut doc,"trigger","rising")
+            io_property(mut doc,"trigger",if a.falling { "falling" } else { "rising" })
             if k == "counter" {
                 io_property(mut doc,"max","0x${std.text.fmt_hex_u64(io_mask(a.bits),0)}")
                 io_property(mut doc,"ongoal","wrap")
@@ -93,7 +93,7 @@ priv fn io_write_node(mut doc: str, p: Project, a: Part, pos: IoPoint) {
             } else {
                 io_property(mut doc,"asyncread","true")
                 io_property(mut doc,"databus","bibus")
-                io_property(mut doc,"trigger","rising")
+                io_property(mut doc,"trigger",if a.falling { "falling" } else { "rising" })
             }
         },
         _ => {},

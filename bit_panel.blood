@@ -35,8 +35,6 @@ priv fn set_word(mut a:Studio,id:u64,next:u64) {
     a.p.sheets[a.sheet].parts[id].value=next
     a.cycling=false
     if constant { a.refresh() } else { a.live() }
-    let row=a.current_row()
-    if row!=NONE { a.page=row/8 }
 }
 
 priv fn bit_glyph(s:Signal,bit:u64) -> str {

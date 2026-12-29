@@ -140,6 +140,7 @@ priv fn library(a: Studio,mut v: ui.View<Msg>,mut help:str) {
                 let headings=["Inputs & outputs","Logic gates","Displays","Wiring","Routing","Arithmetic","Memory"]
                 let inks=[HIGH,CYAN,ACCENT,LILAC,0x83dce7u32,0xffbc85u32,0xe29ad4u32]
                 let needle=std.text.lower(a.query.trim())
+                let search=part_query(needle)
                 let count: u64=0
                 for i in 0..7u64 {
                     let collapsed=needle=="" && a.folded.contains(i)
@@ -154,11 +155,12 @@ priv fn library(a: Studio,mut v: ui.View<Msg>,mut help:str) {
                     if collapsed { continue }
                     for k in groups(i) {
                         let label=kind_title(k)
-                        if part_match(k,label,needle)==NONE { continue }
+                        if preset_match(k,label,search)==NONE { continue }
+                        label=preset_title(label,search.options)
                         count+=1
                         v.row("add$k",ui.Box { h:fixed(30.0),gap:11.0,pad:ui.Insets.xy(12.0,0.0),align:.Center,style:hot(mut v,a.tool==k) }) { mut v =>
                             palette_icon(mut v,k,inks[i])
-                            text(mut v,"name",label,if a.tool==k { ACCENT } else { INK })
+                            text(mut v,"name",short(mut v,label,if a.tool==k { 102.0 } else { 124.0 },13.0),if a.tool==k { ACCENT } else { INK })
                             if a.tool==k { spring(mut v); word(mut v,"check","✓",13.0,ACCENT,ui.FACE_BOLD) }
                         }
                         v.on_click(.Pick(k.clone(),NONE))
@@ -173,7 +175,7 @@ priv fn library(a: Studio,mut v: ui.View<Msg>,mut help:str) {
                         v.on_drag { ev => .Some(Msg.Palette("IC",i,ev)) }
                     }
                 }
-                if count==0 { sub(mut v,"none","No matching parts") }
+                if count==0 { sub(mut v,"none",if search.invalid { "Choose 1–64 bits" } else { "No matching parts" }) }
             }
         }
         rule(mut v,"chipline",false)
@@ -188,12 +190,13 @@ priv fn library(a: Studio,mut v: ui.View<Msg>,mut help:str) {
 priv fn tabs(a: Studio,mut v: ui.View<Msg>,w: f32,mut help:str) {
     v.row("tabs",ui.Box { h:fixed(44.0),gap:4.0,align:.Center,pad:ui.Insets.xy(9.0,0.0),style:bg(mut v,PANEL) }) { mut v =>
         status_icon(mut v,mut help,"lib","sidebar.left","Component library · ⌘1",false,.Act("Library"))
-        let many=a.p.sheets.len().to_f32()*162.0>w-355.0
+        let many=a.p.sheets.len()>1 && a.p.sheets.len().to_f32()*162.0>w-355.0
+        let name_width=if a.p.sheets.len()==1 { std.num.clamp(w-348.0,110.0f32,232.0f32) } else { 110.0f32 }
         for i in 0..a.p.sheets.len() {
             if many && i!=a.sheet { continue }
             v.row("tab$i",ui.Box { w:.Hug,h:fixed(30.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),gap:7.0,style:hot(mut v,i==a.sheet) }) { mut v =>
                 symbol(mut v,if i==0 { "point.3.connected.trianglepath.dotted" } else { "cpu" },13.0,if i==a.sheet { ACCENT } else { MUTED })
-                text(mut v,"name",short(mut v,a.p.sheets[i].name,110.0,13.0),if i==a.sheet { ACCENT } else { SOFT })
+                text(mut v,"name",short(mut v,a.p.sheets[i].name,name_width,13.0),if i==a.sheet { ACCENT } else { SOFT })
             }
             v.on_click(.Pick("Sheet",i))
             v.describe_click_label(a.p.sheets[i].name)
@@ -220,7 +223,7 @@ priv fn hint(a: Studio) -> str {
         return "$name  ·  $size bit  ·  ${formatted(val,a.radix)}"
     }
     if a.link.id!=NONE { return if a.link.out { "Choose an input to finish the wire    ·    Esc to cancel" } else { "Connect to an output or a wire    ·    Esc to cancel" } }
-    if a.tool!="" { return "Place ${kind_title(a.tool)}    ·    R to rotate    ·    Shift for more    ·    Esc to cancel" }
+    if a.tool!="" { return "Place ${preset_title(kind_title(a.tool),a.options)}    ·    R to rotate    ·    Shift for more    ·    Esc to cancel" }
     if a.sim.error!="" { return a.sim.error.clone() }
     if a.hand { return "Drag to pan    ·    Esc to select" }
     if a.wire!=NONE { return "Drag a segment to bend    ·    Shift-click to branch    ·    E to explain" }

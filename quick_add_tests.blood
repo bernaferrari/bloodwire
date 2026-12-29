@@ -107,3 +107,67 @@ test "available chip definitions exclude all direct and transitive parents" {
     a.show_sheet(3)
     assert a.available==[true,true,true,false]
 }
+
+test "component search accepts widths and modes without changing aliases or chip names" {
+    for text in ["8 bit signed multiplier","signed 8-bit multiplier","8b signed mult","signed 8bit multiply"] {
+        let a=fresh(Project {sheets:[Circuit {name:"Empty"}]})
+        quick_open(mut a,Pt {},Port {},NONE)
+        a.draft=text.clone()
+        quick_filter(mut a)
+        assert a.quick.rows.len()==1 && a.quick.rows[0].part.kind=="mult"
+        a.choose("Add suggestion",0)
+        assert a.p.sheets[0].parts[0].signed_mode && a.p.sheets[0].parts[0].bits==8
+        assert io_validate(a.p)==""
+    }
+    let a=fresh(example(1))
+    a.p.sheets[1].name="8-bit ALU"
+    quick_open(mut a,Pt {},Port {},NONE)
+    a.draft="8-bit ALU"
+    quick_filter(mut a)
+    assert a.quick.rows[0].part.kind=="chip"
+    for invalid in ["65-bit adder","0b input","32-bit 8b divider","signed falling register"] {
+        a.draft=invalid.clone()
+        quick_filter(mut a)
+        assert a.quick.rows.is_empty()
+    }
+}
+
+test "typed component presets preserve pin checks and repeated rotated placements" {
+    let a=fresh(example(2))
+    quick_open(mut a,Pt {x:352.0,y:-320.0},Port {id:0,out:true},NONE)
+    a.draft="8-bit signed divider"
+    quick_filter(mut a)
+    assert a.quick.rows.is_empty()
+    a.draft="signed div"
+    quick_filter(mut a)
+    assert a.quick.rows.len()==1 && a.quick.rows[0].part.bits==4 && a.quick.rows[0].part.signed_mode
+    a.act("Escape")
+    a.query="16-bit falling edge register"
+    a.choose("register",NONE)
+    a.act("Rotate")
+    let preview=tool_part(a,Pt {})
+    assert preview.bits==16 && preview.falling && preview.turn==1
+    a.query=""
+    a.place(Pt {x:800.0},true)
+    a.place(Pt {x:800.0,y:224.0},false)
+    let parts=a.p.sheets[0].parts
+    for i in parts.len()-2..parts.len() { assert parts[i].bits==16 && parts[i].falling && parts[i].turn==1 }
+    assert a.tool=="" && a.options.bits==0 && a.turn==0
+}
+
+test "typed decoder and encoder widths describe index pins rather than data wires" {
+    let a=fresh(example(0))
+    quick_open(mut a,Pt {},Port {},NONE)
+    for k in ["decoder","encoder","priority"] {
+        for bits in 1..=5u64 {
+            a.draft="$bits-bit $k"
+            quick_filter(mut a)
+            let n=a.quick.rows[0].part
+            assert n.kind==k && n.ports==1u64<<bits
+            assert width(a.p,n,k!="decoder",0)==bits
+        }
+        a.draft="6-bit $k"
+        quick_filter(mut a)
+        assert a.quick.rows.is_empty()
+    }
+}

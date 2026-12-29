@@ -1,6 +1,8 @@
 namespace loom
 
 priv fn rewind_clear(mut a: Studio) {
+    trace_discard_future(mut a)
+    a.watch.replaying = false
     a.sim.history = SimHistory {}
 }
 
@@ -11,9 +13,15 @@ priv fn rewind_count(a: Studio, forward: bool) -> u64 {
 // Run and Step consume any saved future before computing a new tick. The
 // recorder still sees each replayed edge, including armed breakpoints.
 priv fn play_tick(mut a: Studio) {
-    let root = a.root_sheet()
-    sim_history_tick(a.p, root, mut a.sim)
-    a.record()
+    if a.watch.ahead>0 && rewind_count(a,true)>0 {
+        let target = trace_playhead(a) + 1
+        trace_restore(mut a,target,true)
+    } else {
+        let root = a.root_sheet()
+        sim_history_tick(a.p, root, mut a.sim)
+        a.record()
+    }
+    if a.watch.replaying && rewind_count(a,true)==0 { a.halt() }
 }
 
 priv fn rewind_trace(mut a: Studio) {
@@ -26,17 +34,21 @@ priv fn rewind_trace(mut a: Studio) {
     else if c.origin > 0 { c.origin -= 1 }
     a.watch.hit = false
     a.record()
-    if c.second >= a.traces.len() { c.second = NONE }
-    if c.anchor >= a.traces.len() {
-        c.anchor = c.second
-        c.second = NONE
-    }
+    trace_trim_pins(mut c,a.traces.len())
     a.watch.cursor = c
 }
 
 priv fn rewind_step(mut a: Studio, forward: bool) {
     a.halt()
     if rewind_count(a, forward) == 0 { return }
+    if a.watch.ahead>0 {
+        let at=trace_playhead(a)
+        if forward || at>0 {
+            trace_restore(mut a,if forward { at+1 } else { at-1 },false)
+            return
+        }
+        trace_discard_future(mut a)
+    }
     sim_history_step(mut a.sim, forward)
     if forward { a.record() }
     else { rewind_trace(mut a) }

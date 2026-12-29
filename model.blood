@@ -11,7 +11,7 @@ pub struct Mark {
     pub start:bool = true
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct Part {
     pub kind: str
     pub x: f64
@@ -26,6 +26,8 @@ pub struct Part {
     pub clock_low: u64 = 1
     pub clock_high: u64 = 1
     pub clock_phase: u64 = 0
+    pub signed_mode: bool = false
+    pub falling: bool = false
 }
 
 // The first segment follows its source. Each offset gives the fixed

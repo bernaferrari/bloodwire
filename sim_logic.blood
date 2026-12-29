@@ -40,7 +40,13 @@ priv fn sim_logic_gate(kind: str, ins: Vec<Signal>, mask: u64) -> Signal {
     sim_partial(value, unknown, mask)
 }
 
-priv fn sim_arithmetic(mut node: SimNode, kind: str, bits: u64, mask: u64) {
+// Work on unsigned magnitudes so MIN / -1 wraps in the configured
+// word without invoking a signed host overflow, including at 64 bits.
+priv fn magnitude_word(x:u64,negative:bool,mask:u64) -> u64 {
+    if !negative || x==0 { x } else { (mask^x)+1 }
+}
+
+priv fn sim_arithmetic(mut node: SimNode, a:Part, bits: u64, mask: u64) {
     let valid = true
     for i in 0..node.ins.len() {
         if node.ins[i].fault {
@@ -55,7 +61,8 @@ priv fn sim_arithmetic(mut node: SimNode, kind: str, bits: u64, mask: u64) {
     }
     let x = node.ins[0].value
     let y = node.ins[1].value
-    match kind {
+    let sign=if a.signed_mode { 1u64<<(bits-1) } else { 0u64 }
+    match a.kind {
         "add" => {
             let (sum, carry) = std.u64.add_carry(x, y, node.ins[2].value)
             sim_drive(mut node, 0, sim_word(sum & mask))
@@ -69,6 +76,10 @@ priv fn sim_arithmetic(mut node: SimNode, kind: str, bits: u64, mask: u64) {
         "mult" => {
             let product = std.u64.mul_wide(x, y)
             let high = if bits == 64 { product.hi } else { (product.hi << (64 - bits)) | (product.lo >> bits) }
+            // Correct only the high word. Each sign bit subtracts
+            // the opposite operand times 2^bits from the wide result.
+            if x&sign!=0 { high=std.u64.wrapping_sub(high,y) }
+            if y&sign!=0 { high=std.u64.wrapping_sub(high,x) }
             sim_drive(mut node, 0, sim_word(product.lo & mask))
             sim_drive(mut node, 1, sim_word(high & mask))
         },
@@ -76,14 +87,18 @@ priv fn sim_arithmetic(mut node: SimNode, kind: str, bits: u64, mask: u64) {
             if y == 0 {
                 sim_fill(mut node, sim_fault())
             } else {
-                sim_drive(mut node, 0, sim_word(x / y))
-                sim_drive(mut node, 1, sim_word(x % y))
+                let nx=(x&sign)!=0
+                let ny=(y&sign)!=0
+                let dividend=magnitude_word(x,nx,mask)
+                let divisor=magnitude_word(y,ny,mask)
+                sim_drive(mut node,0,sim_word(magnitude_word(dividend/divisor,nx!=ny,mask)))
+                sim_drive(mut node,1,sim_word(magnitude_word(dividend%divisor,nx,mask)))
             }
         },
         "compare" => {
-            sim_drive(mut node, 0, sim_bool(x > y))
+            sim_drive(mut node, 0, sim_bool((x^sign) > (y^sign)))
             sim_drive(mut node, 1, sim_bool(x == y))
-            sim_drive(mut node, 2, sim_bool(x < y))
+            sim_drive(mut node, 2, sim_bool((x^sign) < (y^sign)))
         },
         _ => sim_fill(mut node, sim_fault()),
     }
@@ -231,7 +246,7 @@ priv fn sim_eval(mut n: SimNode, a: Part, ticks: u64) {
         "demux" => sim_demux(mut n, x, y, mask),
         "decoder" => sim_demux(mut n, sim_word(1), x, 1),
         "encoder" | "priority" => sim_encode(k, mut n),
-        "add" | "sub" | "mult" | "div" | "compare" => sim_arithmetic(mut n, k, bits, mask),
+        "add" | "sub" | "mult" | "div" | "compare" => sim_arithmetic(mut n, a, bits, mask),
         "ashr" | "bitselect" | "barrel" | "shift" | "rotate" => sim_shifter(mut n, k, bits),
         "zeroext" | "signext" | "slice" => sim_drive(mut n, 0, sim_resize(a, x)),
         "shiftreg" => {
@@ -262,9 +277,10 @@ priv fn sim_capture(mut n: SimNode, a: Part, i: u64, mut history: SimHistory) ->
         return false
     }
     let now = n.ins[n.ins.len() - 1]
-    let rising = n.last_clock.known && n.last_clock.value == 0 && now.known && now.value == 1
+    let level=if a.falling { 0u64 } else { 1u64 }
+    let capture=n.last_clock.known && n.last_clock.value==1-level && now.known && now.value==level
     n.last_clock = now
-    if !rising { return false }
+    if !capture { return false }
     let mask = sim_mask(sim_bits(a))
     let x = n.ins[0]
     let q = n.stored

@@ -2,7 +2,7 @@
 
 Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights up. Read Carry first and Sum second to get `10`, the binary representation of two. Try all four rows of the truth table to see why an XOR gate alone cannot add two bits.
 
-## Twelve circuits to take apart
+## Fourteen circuits to take apart
 
 | Example | Try this | What to look for |
 | --- | --- | --- |
@@ -18,8 +18,10 @@ Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights 
 | Rolling die | Pause the clock, then step twice. | A lookup table advances through six faces. The sequence repeats deterministically. |
 | Parity check | Compare Word = 7 with Word = 15. | Three set bits give odd parity. Four set bits give even parity. |
 | Majority vote | Toggle any two inputs high. | Each pair feeds one AND gate. A three-input OR combines the votes. |
+| Temperature alarm | Compare D and 2, then switch the comparator to unsigned. | Signed D is −3, below 2. Unsigned D is 13, above 2. |
+| Both clock edges | Press S twice. | The upper counter advances on the first step. The lower one advances on the second. |
 
-In these examples a clock changes level once per step. Two steps include one rising edge. Select a clock to set independent low and high durations or an initial phase. The memory and display examples use rising edges, so a single step can leave the output unchanged.
+The example clocks change level once per step. Two steps cover one rising edge and one falling edge. Select the clock to set low and high durations or an initial phase. Select a register, counter or RAM to change which [clock edge](Engine.md) it responds to.
 
 ### Reprogram Tiny CPU
 
@@ -71,7 +73,7 @@ Different = A ^ B
 
 Use parentheses to group terms. The four operator words also work in lowercase. Names start with an ASCII letter or underscore and may include digits. Constants are `0` and `1`. Use an explicit operator between terms. The parser accepts up to 2,048 bytes and 256 tokens, with a depth limit of 48.
 
-Truth tables enumerate at most twelve input bits, subject to the size of the circuit and its results. Click the page number to jump to a zero-based row by decimal, binary or hexadecimal value. Each bus gets one column and the first input changes slowest. Memory, feedback and clocks need a trace or a sequence of test vectors. Boolean reduction covers up to six single-bit inputs. It prefers essential terms and then combines remaining rows greedily, so it can produce more than the minimum possible number of gates.
+Truth tables enumerate at most twelve input bits, subject to the size of the circuit and its results. The table opens on the page containing the live input. Click the target icon to return to it, or click the page number to jump to a zero-based row by decimal, binary or hexadecimal value. Each bus gets one column and the first input changes slowest. Memory, feedback and clocks need a trace or a sequence of test vectors. Boolean reduction covers up to six single-bit inputs. It prefers essential terms and then combines remaining rows greedily, so it can produce more than the minimum possible number of gates.
 
 ## Test vectors
 
@@ -118,7 +120,7 @@ Address,Data,Write,Pulse,Read
 
 Choose **Export schematic** to save the active sheet as a standalone SVG. It captures the current signal levels and clock tick, including any components outside the viewport. Wider strokes show buses. Hover a pin in an SVG viewer that supports tooltips to see the pin name, width and value.
 
-Save a native project for further editing. The native format retains the layout, chip definitions and ROM contents of all twelve examples. All twelve also pass the app’s own `.circ` export and reimport tests. That format redraws connections and starts inputs at zero. Some devices become equivalent circuits made from simpler parts. See [File exchange](Exchange.md) for details.
+Save a native project for further editing. The native format retains the layout, chip definitions and ROM contents of all fourteen examples. All fourteen also pass the app’s own `.circ` export and reimport tests. That format redraws connections and starts inputs at zero. Some devices become equivalent circuits made from simpler parts. See [File exchange](Exchange.md) for details.
 
 ## Read a Karnaugh map
 
@@ -141,7 +143,7 @@ Open **Tiny CPU**, select **Trace** and step the clock several times. Read singl
 
 Each sample records one settled circuit state. Manual changes and clock steps each add samples regardless of how long you wait between them. Editing the circuit or switching sheets starts a new history. The trace retains the latest 128 samples. Sample numbers stay attached to their original events as the history rolls. A pin expires when its event leaves the history. If A expires first, B becomes the new A.
 
-Automatic recording follows the first 128 parts. Each contributes its first output, or its observed input for displays and output pins. For a custom list, select a component, choose a pin and click **Watch**. Pick up to 128 signals anywhere on the sheet. Move an important signal to the top and use **Pause at value** to stop playback on a known word. The trigger rearms after the value changes. Reset keeps these settings. Switching sheets or deleting parts clears the list.
+Automatic recording follows the first 128 parts. Each contributes its first output, or its observed input for displays and output pins. For a custom list, select a component, choose a pin and click **Watch**. Pick up to 128 signals anywhere on the sheet. Move an important signal to the top and use [**Set breakpoint…**](Rewind.md) to stop on a known word, a change, or a single-bit edge. Reset keeps these settings. Switching sheets or deleting parts clears the list.
 
 **Save VCD** writes the complete retained history, including samples outside the visible window. Cursor positions do not trim the export. VCD numbers restart at zero at the first retained sample. One synthetic nanosecond separates successive samples for waveform viewers. The spacing carries no physical timing information. Faults export as `x`, floating signals as `z`, and partly unknown words preserve the unknown bit positions.
 

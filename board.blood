@@ -392,10 +392,10 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part,on:
         caption(mut v,"note$i",x,y,label,16.0*z,ACCENT,ui.FACE_SEMIBOLD)
         return
     } else if !logic_gate(k) && k!="led" && k!="rgb" && k!="matrix" && k!="hex" && k!="seven" && k!="clock" {
-        let code=match k { "bitselect" => "BIT", "slice" => "SLICE", "signext" => "S-EXT", "zeroext" => "Z-EXT", "barrel" => "SHIFT", "splitter" => "SPLIT", "priority" => "PRI", "decoder" => "DEC", "encoder" => "ENC", "popcount" => "COUNT", "shiftreg" => "SREG", "pulldown" => "PULL 0", "pullup" => "PULL 1", "invtri" => "NOT · Z", "dlatch" => "LATCH", "tristate" => "3-STATE", "reverse" => "REV", "compare" => "CMP", "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel" => value.clone(), _ => std.text.ascii_upper_str(k) }
+        let code=if n.signed_mode { signed_symbol(k) } else { match k { "bitselect" => "BIT", "slice" => "SLICE", "signext" => "S-EXT", "zeroext" => "Z-EXT", "barrel" => "SHIFT", "splitter" => "SPLIT", "priority" => "PRI", "decoder" => "DEC", "encoder" => "ENC", "popcount" => "COUNT", "shiftreg" => "SREG", "pulldown" => "PULL 0", "pullup" => "PULL 1", "invtri" => "NOT · Z", "dlatch" => "LATCH", "tristate" => "3-STATE", "reverse" => "REV", "compare" => "CMP", "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel" => value.clone(), _ => std.text.ascii_upper_str(k) } }
         caption(mut v,"code$i",x,y,short(mut v,code,61.0*z,13.0*z),13.0*z,INK,ui.FACE_SEMIBOLD)
     }
-    let name=if wide_end { "$label  ·  ${n.bits}b" } else { label.clone() }
+    let name=if wide_end { "$label  ·  ${n.bits}b" } else if n.falling { "↓  $label" } else { label.clone() }
     let size_pt=if logic_gate(k) { 12.0*z } else { 14.0*z }
     caption(mut v,"name$i",x,y+(ty+17.0)*z,short(mut v,name,148.0*z,size_pt),size_pt,if on { ACCENT } else if logic_gate(k) { MUTED } else { INK },ui.FACE_SEMIBOLD)
 }

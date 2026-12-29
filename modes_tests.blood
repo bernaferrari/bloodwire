@@ -1,0 +1,123 @@
+namespace loom
+
+priv fn signed_fixture(bits:u64) -> Project {
+    sim_board([
+        lab_part("input","A",0.0,0.0,bits,0),lab_part("input","B",0.0,192.0,bits,1),
+        Part {kind:"mult",x:240.0,y:0.0,bits,signed_mode:true},
+        Part {kind:"div",x:240.0,y:192.0,bits,signed_mode:true},
+        Part {kind:"compare",x:240.0,y:384.0,bits,signed_mode:true}
+    ],[
+        lab_wire(0,2,0),lab_wire(1,2,1),lab_wire(0,3,0),lab_wire(1,3,1),
+        lab_wire(0,4,0),lab_wire(1,4,1)
+    ])
+}
+
+priv fn signed_reference(x:u64,w:u64) -> i64 {
+    let boundary=1u64<<(w-1)
+    if x>=boundary { x.to_i64()-(boundary*2).to_i64() } else { x.to_i64() }
+}
+
+test "word modes exhaust every pair of one through six bit signed inputs" {
+    for w in 1..=6u64 {
+        let p=signed_fixture(w)
+        let mask=sim_mask(w)
+        let s=Sim {}
+        for x in 0..=mask {
+            let a=signed_reference(x,w)
+            p.sheets[0].parts[0].value=x
+            for y in 0..=mask {
+                let b=signed_reference(y,w)
+                p.sheets[0].parts[1].value=y
+                settle(p,0,mut s)
+                let product=(a*b+65536).to_u64()
+                assert signal(s,2,0)==sim_word(product&mask)
+                assert signal(s,2,1)==sim_word((product>>w)&mask)
+                if b==0 {
+                    assert signal(s,3,0).fault && signal(s,3,1).fault
+                } else {
+                    assert signal(s,3,0)==sim_word((a/b+256).to_u64()&mask)
+                    assert signal(s,3,1)==sim_word((a%b+256).to_u64()&mask)
+                }
+                assert signal(s,4,0)==sim_bool(a>b) && signal(s,4,1)==sim_bool(a==b) && signal(s,4,2)==sim_bool(a<b)
+            }
+        }
+    }
+}
+
+test "word modes minimum signed word, high product and overflow at sixty four bits" {
+    let p=signed_fixture(64)
+    let s=Sim {}
+    let min=1u64<<63
+    p.sheets[0].parts[0].value=min
+    p.sheets[0].parts[1].value=std.u64.MAX
+    settle(p,0,mut s)
+    assert signal(s,2,0)==sim_word(min) && signal(s,2,1)==sim_word(0)
+    assert signal(s,3,0)==sim_word(min) && signal(s,3,1)==sim_word(0)
+    assert signal(s,4,2)==sim_word(1)
+    p.sheets[0].parts[1].value=3
+    settle(p,0,mut s)
+    assert signal(s,2,0)==sim_word(min) && signal(s,2,1)==sim_word(std.u64.MAX-1)
+    assert signal(s,3,1)==sim_word(std.u64.MAX-1)
+    assert signed_word(signal(s,3,0).value,64)=="-3074457345618258602"
+    p.sheets[0].parts[1].value=min
+    settle(p,0,mut s)
+    assert signal(s,2,0)==sim_word(0) && signal(s,2,1)==sim_word(1u64<<62)
+    assert signal(s,3,0)==sim_word(1)
+    assert verilog(p).contains("$$signed(") && vhd_export(p).contains(" signed(")
+}
+
+test "word modes retain signed comparison across undo, truth table and XML interchange" {
+    let a=fresh(example(12))
+    assert signal(a.sim,5,0)==sim_word(1)
+    let tab=a.table.rows.clone()
+    a.selected=[2]
+    a.act("Signed mode")
+    assert a.undo.len()==1 && !a.p.sheets[0].parts[2].signed_mode && signal(a.sim,3,0)==sim_word(1)
+    a.act("Undo")
+    assert a.p.sheets[0].parts[2].signed_mode && signal(a.sim,5,0)==sim_word(1)
+    let read=read_project(to_circ(a.p))
+    assert read.error==""
+    let t=truth(read.project,0)
+    assert t.rows==tab && t.rows.len()==256
+    assert schematic_svg(a.p,0,a.sim).contains("SCMP")
+}
+
+test "word modes split clock edges, rewind replay and persist in XML and HDL" {
+    let a=fresh(example(13))
+    for i in 1..=24u64 {
+        a.advance()
+        assert signal(a.sim,1,0)==sim_word((i+1)/2) && signal(a.sim,2,0)==sim_word(i/2)
+    }
+    a.act("Step back")
+    assert signal(a.sim,2,0)==sim_word(11)
+    a.act("Step")
+    assert signal(a.sim,2,0)==sim_word(12)
+    let xml=to_circ(a.p)
+    assert xml.contains("falling")
+    let read=read_project(xml)
+    assert read.error=="" && read.project.sheets[0].parts[2].falling
+    assert verilog(a.p).contains("negedge ") && vhd_export(a.p).contains("falling_edge(")
+    a.selected=[1]
+    a.act("Clock edge")
+    assert a.p.sheets[0].parts[1].falling && a.sim.ticks==0
+    a.advance()
+    assert signal(a.sim,1,0)==sim_word(0)
+}
+
+test "word modes falling edge captures only known transitions and never changes startup values" {
+    let p=sim_board([sim_component("input",1,1),sim_component("input",1,0),Part {kind:"dff",x:0.0,y:0.0,falling:true}],[sim_link(0,2,0),sim_link(1,2,1)])
+    let s=Sim {}
+    settle(p,0,mut s)
+    assert signal(s,2,0)==sim_word(0)
+    p.sheets[0].parts[1].value=1
+    settle(p,0,mut s)
+    assert signal(s,2,0)==sim_word(0)
+    p.sheets[0].parts[1].value=0
+    settle(p,0,mut s)
+    assert signal(s,2,0)==sim_word(1)
+    p.sheets[0].parts[0].falling=true
+    assert io_validate(p)!=""
+    p.sheets[0].parts[0].falling=false
+    p.sheets[0].parts[2].signed_mode=true
+    assert io_validate(p)!=""
+}

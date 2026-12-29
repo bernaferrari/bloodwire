@@ -176,6 +176,7 @@ pub fn Studio.file_request(mut a: Studio, folder: str) needs { ui.desktop.Host, 
     let action=std.mem.replace(mut a.request,"")
     if action=="" { return }
     if action=="Write recent" { recent_persist(mut a,folder); return }
+    if action=="Bench open" || action=="Bench save" { bench_io(mut a,action=="Bench open"); return }
     if action=="HDL open" || action=="HDL save" { hdl_io(mut a,action=="HDL open"); return }
     if action=="Import chip" { import_chip(mut a); return }
     if action=="FPGA zip" { fpga_save(mut a); return }

@@ -1,0 +1,105 @@
+namespace loom
+
+priv struct MemoryTools {
+    first:str=""
+    last:str=""
+    pattern:str=""
+    query:str=""
+    live:bool=false
+    save_startup:bool=false
+    changed:u64=0
+    back:u64=0
+    forward:u64=0
+    note:str=""
+}
+
+priv fn memory_id(a:Studio) -> Option<u64> {
+    if a.selected.len()!=1 || a.sheet>=a.p.sheets.len() || !a.path.is_empty() { return .None }
+    let id=a.selected[0]
+    if id>=a.p.sheets[a.sheet].parts.len() { return .None }
+    let n=a.p.sheets[a.sheet].parts[id]
+    if !(n.kind is "ram" | "rom") || n.ports==0 || n.ports>16 || n.bits==0 || n.bits>64 { return .None }
+    .Some(id)
+}
+
+priv fn memory_word(n:Part,i:u64) -> u64 {
+    (n.data.get(i) ?? 0) & mask_bits(n.bits)
+}
+
+priv fn memory_diff(a:Studio,id:u64,i:u64) -> bool {
+    let live=memory_at(a,id,i)
+    !live.known || live.value!=memory_word(a.p.sheets[a.sheet].parts[id],i)
+}
+
+priv fn memory_cursor(mut a:Studio,id:u64,addr:u64) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    let pos=std.num.min(addr,(1u64<<n.ports)-1)
+    a.address=pos
+    a.memory.first=std.text.fmt_hex_u64_upper(pos,(n.ports+3)/4)
+    a.memory.last=a.memory.first.clone()
+    a.memory.pattern=std.text.fmt_hex_u64_upper(memory_word(n,pos),(n.bits+3)/4)
+    a.memory.note=""
+    a.problem=""
+}
+
+priv fn memory_resume(mut a:Studio) {
+    let .Some(id)=memory_id(a) else { return }
+    a.dialog("Memory viewer","")
+    memory_cursor(mut a,id,a.address)
+    a.memory.changed=0
+    if id<a.sim.nodes.len() {
+        for addr in a.sim.nodes[id].memory.keys_view() {
+            if memory_diff(a,id,addr) { a.memory.changed+=1 }
+        }
+    }
+}
+
+priv fn memory_open(mut a:Studio) {
+    let .Some(id)=memory_id(a) else { return }
+    a.halt()
+    a.memory=MemoryTools {}
+    let current=incoming(a.sim,id,0)
+    a.address=if current.known { current.value } else { 0 }
+    memory_resume(mut a)
+}
+
+priv fn memory_field_edit(mut a:Studio,i:u64,move s:str) {
+    if a.modal!="Memory viewer" { return }
+    a.problem=""
+    a.memory.note=""
+    match i {
+        0 => a.memory.first=move s
+        1 => a.memory.last=move s
+        2 => a.memory.pattern=move s
+        3 => a.memory.query=move s
+        _ => {}
+    }
+}
+
+priv fn memory_action(mut a:Studio,i:u64) {
+    if a.modal!="Memory viewer" { return }
+    let .Some(id)=memory_id(a) else { return }
+    let size=1u64<<a.p.sheets[a.sheet].parts[id].ports
+    a.problem=""
+    a.memory.note=""
+    match i {
+        0 => memory_cursor(mut a,id,(a.address+size-(8%size))%size)
+        1 => memory_cursor(mut a,id,(a.address+8)%size)
+        2 => memory_cursor(mut a,id,0)
+        3 => memory_cursor(mut a,id,size-1)
+        4 => {
+            let current=incoming(a.sim,id,0)
+            if current.known { memory_cursor(mut a,id,current.value) }
+            else { a.problem="The address input is unknown." }
+        }
+        5 | 6 => memory_changed(mut a,id,i==6)
+        7 => { a.memory.first="0"; a.memory.last=std.text.fmt_hex_u64_upper(size-1,1) }
+        8 | 9 | 10 => memory_apply(mut a,id,i)
+        11 | 12 => memory_search(mut a,id,i==12)
+        19 | 20 => a.memory.live=i==20
+        14 => memory_capture(mut a,id)
+        15 => { a.memory.save_startup=true; a.request="Save hex" }
+        16 | 17 => memory_history(mut a,id,i==17)
+        _ => if i>=100 && i-100<size { memory_cursor(mut a,id,i-100) }
+    }
+}

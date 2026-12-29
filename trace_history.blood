@@ -1,0 +1,150 @@
+namespace loom
+
+// Trace samples include interactive drives and table rows. Only consecutive
+// clock steps since the last external change can cross the live playhead.
+// 'ahead' counts displayed future samples, independent of hidden future ticks
+// that a normal Step back has already removed from the trace.
+priv fn trace_playhead(a: Studio) -> u64 {
+    if a.traces.is_empty() { return NONE }
+    let end = a.traces.len() - 1
+    end - std.num.min(end, a.watch.ahead)
+}
+
+priv fn trace_can_restore(a: Studio, target: u64) -> bool {
+    if target >= a.traces.len() { return false }
+    let current = trace_playhead(a)
+    if target > current { return target - current <= rewind_count(a, true) }
+    current - target <= rewind_count(a, false)
+}
+
+// Branching from a past tick invalidates only rows beyond it. A/B positions
+// that still refer to retained samples stay attached to their original row.
+priv fn trace_discard_future(mut a: Studio) {
+    if a.watch.ahead == 0 { return }
+    if !a.traces.is_empty() {
+        let keep = trace_playhead(a) + 1
+        a.traces.truncate(keep)
+        trace_trim_pins(mut a.watch.cursor, keep)
+    }
+    a.watch.ahead = 0
+    a.watch.replaying = false
+    a.trace_offset = 0
+}
+
+priv fn trace_trim_pins(mut cursor: TraceCursor, count: u64) {
+    cursor.hover_x = NONE
+    if cursor.second >= count { cursor.second = NONE }
+    if cursor.anchor >= count {
+        cursor.anchor = cursor.second
+        cursor.second = NONE
+    }
+}
+
+priv fn trace_reveal(mut a: Studio, target: u64) {
+    let view = trace_window(a)
+    let size = view.end - view.first
+    if target < view.first { a.trace_offset = a.traces.len() - target - size }
+    else if target >= view.end { a.trace_offset = a.traces.len() - target - 1 }
+}
+
+// Seeking directly restores state without firing breakpoints on crossed
+// ticks. Timed replay visits one row at a time and does evaluate the trigger.
+priv fn trace_restore(mut a: Studio, target: u64, timed: bool) {
+    if !trace_can_restore(a, target) {
+        if !timed { a.toast = "This sample has no saved circuit state." }
+        return
+    }
+    let current = trace_playhead(a)
+    if !timed {
+        a.halt()
+        a.watch.hit = false
+        a.watch.cursor.hover_x = NONE
+    }
+    for _ in std.num.min(current,target)..std.num.max(current,target) {
+        sim_history_step(mut a.sim, target > current)
+    }
+    a.watch.ahead = a.traces.len() - 1 - target
+    // A lane added after recording has X placeholders. Replace them from
+    // the actual circuit as each saved tick becomes current.
+    for lane in 0..a.watch.items.len() {
+        let value = watch_sample(a.sim, a.watch.items[lane])
+        a.traces[target][lane] = value
+    }
+    trace_reveal(mut a,target)
+    if timed { watch_test(mut a,target) }
+}
+
+priv fn trace_replay_start(a: Studio) -> u64 {
+    let current = trace_playhead(a)
+    if rewind_count(a,true)>0 { return current }
+    let at = NONE
+    for i in [a.watch.cursor.anchor, a.watch.cursor.second] {
+        if i < current && trace_can_restore(a,i) { at = std.num.min(i,at) }
+    }
+    at
+}
+
+priv fn trace_replay(mut a: Studio) {
+    if a.playing || a.cycling { a.halt(); return }
+    let target = trace_replay_start(a)
+    if target == NONE { return }
+    if target != trace_playhead(a) { trace_restore(mut a,target,false) }
+    if rewind_count(a,true)==0 { return }
+    a.watch.replaying = true
+    a.playing = true
+}
+
+priv fn trace_display(a:Studio,view:TraceWindow) -> u64 {
+    let c=a.watch.cursor
+    if a.watch.ahead>0 && c.hover_x==NONE && c.anchor==NONE {
+        let at=trace_playhead(a)
+        if at>=view.first && at<view.end { return at }
+    }
+    trace_at(c,view)
+}
+
+priv fn trace_jump(a:Studio,mut v:ui.View<Msg>,label:str,target:u64,ink:u32) {
+    if target==NONE { return }
+    let current=target==trace_playhead(a)
+    let enabled=trace_can_restore(a,target)
+    let name=if current { "At $label" } else { "Go to $label" }
+    let st=if enabled && !current { hot(mut v,false) }
+        else { card(mut v,if current { RAISED } else { CANVAS },6.0,if current { RAISED } else { CANVAS }) }
+    v.row(label,ui.Box { w:fixed(56.0),h:fixed(28.0),align:.Center,justify:.Center,style:st }) { mut v =>
+        word(mut v,"label",name,12.0,if enabled { ink } else { MUTED },ui.FACE_SEMIBOLD)
+    }
+    if enabled && !current {
+        v.on_click(.Pick("Trace restore",target))
+        v.describe_click_label("Restore the circuit at $label, sample ${a.watch.cursor.origin+target}")
+    }
+}
+
+priv fn trace_history_controls(a:Studio,mut v:ui.View<Msg>) {
+    let c=a.watch.cursor
+    let future=rewind_count(a,true)
+    if c.anchor==NONE && future==0 { return }
+    if future==0 && rewind_count(a,false)==0 { return }
+    let playing=a.playing || a.cycling
+    let can_play=trace_replay_start(a)!=NONE
+    v.row("history",ui.Box { h:fixed(32.0),gap:2.0,align:.Center }) { mut v =>
+        trace_jump(a,mut v,"A",c.anchor,ACCENT)
+        trace_jump(a,mut v,"B",c.second,CYAN)
+        if a.watch.ahead>0 {
+            icon(mut v,"latest","forward.end.fill","Restore the latest displayed sample",false,.Pick("Trace restore",a.traces.len()-1))
+        }
+        if c.anchor==NONE { sub(mut v,"remaining","$future to replay") }
+        spring(mut v)
+        if can_play || playing {
+            let label=if playing { "Pause" } else { "Replay" }
+            let style=v.style(ui.Style { radius:6.0,bg:.Some(tint(HIGH,0.13)),hover_bg:.Some(tint(HIGH,0.21)) })
+            v.row("replay",ui.Box { w:fixed(76.0),h:fixed(28.0),gap:4.0,justify:.Center,align:.Center,style }) { mut v =>
+                symbol(mut v,if playing { "pause.fill" } else { "play.fill" },10.0,HIGH)
+                word(mut v,"label",label,12.0,HIGH,ui.FACE_SEMIBOLD)
+            }
+            v.on_click(.Pick("Trace replay",0))
+            v.describe_click_label(if playing { "Pause" } else { "Replay saved ticks and stop at the end" })
+        } else if !trace_can_restore(a,c.anchor) {
+            sub(mut v,"unavailable","Trace only")
+        }
+    }
+}

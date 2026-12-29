@@ -1,0 +1,137 @@
+namespace loom
+
+@derive(Copy)
+priv struct Gallery {
+    index:u64=0
+    phase:u64=0
+}
+
+priv fn gallery_symbol(i:u64) -> str {
+    match i {
+        0 => "plus.circle", 1 => "square.stack.3d.up", 2 => "function", 3 => "arrow.triangle.2.circlepath"
+        4 => "lightbulb", 5 => "heart", 6 => "paintpalette", 7 => "memorychip", 8 => "cpu"
+        9 => "die.face.5", 10 => "number", 11 => "person.3", 12 => "thermometer.medium"
+        _ => "waveform.path.ecg"
+    }
+}
+
+priv fn gallery_hint(i:u64) -> str {
+    match i {
+        0 => "Turn on both inputs. Carry and Sum now spell binary 10."
+        1 => "A pair of half adders shares the work of adding three bits."
+        2 => "Switch the same pair of words between addition and XOR."
+        3 => "Release Set. The two NOR gates remember the last pulse."
+        4 => "A two-bit counter lights one lamp at a time."
+        5 => "Each frame is one 64-bit word read from the ROM."
+        6 => "Three control bits mix red, green and blue light."
+        7 => "Write 7 at address zero and compare it with the startup word."
+        8 => "Follow the program counter and watch the accumulator change."
+        9 => "A lookup table turns the count into the face of a die."
+        10 => "One more set bit flips the parity of the entire word."
+        11 => "The output is high when at least two of the three inputs agree on 1."
+        12 => "The reading D is −3 in four bits. The limit is +2."
+        _ => "Each clock transition advances a different counter."
+    }
+}
+
+priv fn gallery_action(i:u64) -> str {
+    match i {
+        0 | 11 => "Toggle B", 1 => "Toggle carry in", 2 => "Switch operation"
+        3 => "Release Set", 7 => "Write 7", 10 => "Change bit 3", 12 => "Change sign bit"
+        _ => "Step clock"
+    }
+}
+
+priv fn gallery_clock(i:u64) -> bool { i is 4 | 5 | 6 | 8 | 9 | 13 }
+
+priv fn gallery_pick(mut a:Studio,index:u64) {
+    if a.modal!="Examples" { return }
+    if index==NONE {
+        a.gallery.phase=if gallery_clock(a.gallery.index) { (a.gallery.phase+1)%17 } else { 1-a.gallery.phase }
+        if gallery_clock(a.gallery.index) && a.gallery.phase!=0 {
+            // Advance only the preview. Repainting the dialog never runs the solver.
+            let old=std.mem.replace(mut a.demo,.None)
+            if move old is .Some(boxed) {
+                let preview=boxed.take()
+                tick(preview.p,0,mut preview.sim)
+                a.demo=.Some(Box.new(move preview))
+                return
+            }
+        }
+    } else if index<example_names().len() { a.gallery=Gallery {index} }
+    else { return }
+    a.demo=.Some(Box.new(gallery_preview(a.gallery)))
+}
+
+// Build a short, independent demonstration from the pristine example.
+// Even a write to RAM or a pulse into a feedback loop stays inside this view.
+priv fn gallery_preview(g:Gallery) -> Studio {
+    let a=Studio {p:example(g.index),w:484.0,h:266.0}
+    settle(a.p,0,mut a.sim)
+    if gallery_clock(g.index) {
+        for _ in 0..g.phase { tick(a.p,0,mut a.sim) }
+    } else if g.phase!=0 {
+        let id=match g.index { 0 | 3 | 11 => 1u64, 1 | 2 | 7 => 2, _ => 0 }
+        a.p.sheets[0].parts[id].value^=if g.index==10 || g.index==12 { 8 } else { 1 }
+        settle(a.p,0,mut a.sim)
+        if g.index==7 { tick(a.p,0,mut a.sim) }
+    }
+    a.fit()
+    move a
+}
+
+priv fn gallery_view(a:Studio,mut v:ui.View<Msg>) {
+    let names=example_names()
+    let n=names.len()
+    let i=a.gallery.index
+    let .Some(cached)=a.demo else { return }
+    let preview=cached.view()
+    let c=preview.p.sheets[0]
+    let size=ui.Size {w:preview.w.to_f32(),h:preview.h.to_f32()}
+    v.key(.Up,ui.Mods {},.Pick("Preview",(i+n-1)%n))
+    v.key(.Down,ui.Mods {},.Pick("Preview",(i+1)%n))
+    v.key(.Enter,ui.Mods {},.Pick("Example",i))
+    v.key(.Space,ui.Mods {},.Pick("Preview",NONE))
+    v.row("gallery",ui.Box {h:.Fill,gap:18.0}) { mut v =>
+        v.col("list",ui.Box {w:.Fill,gap:2.0}) { mut v =>
+            for j in 0..n {
+                let active=i==j
+                v.row("example$j",ui.Box { h:fixed(31.0),gap:10.0,align:.Center,pad:ui.Insets.xy(9.0,0.0),style:hot(mut v,active) }) { mut v =>
+                    symbol(mut v,gallery_symbol(j),14.0,if active { ACCENT } else if gallery_clock(j) { CYAN } else { LILAC })
+                    word(mut v,"caption",names[j],13.0,if active { ACCENT } else { INK },if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+                }
+                v.on_click(.Pick("Example",j))
+                v.describe_click_label("Open ${names[j]}")
+                v.on_input_masked(ui.InputMask.of(.Move)) { move _ => if active { .Pass } else { .Send(Msg.Pick("Preview",j)) } }
+            }
+        }
+        rule(mut v,"separator",true)
+        v.col("demo",ui.Box {w:fixed(size.w),h:.Fill,gap:10.0}) { mut v =>
+            v.row("heading",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
+                word(mut v,"name",names[i],18.0,INK,ui.FACE_BOLD)
+                spring(mut v)
+                sub(mut v,"count","${c.parts.len()} parts    ·    ${c.wires.len()} wires")
+            }
+            v.stack("preview",ui.Box {w:fixed(size.w),h:fixed(size.h),style:v.style(ui.Style {bg:.Some(color(CANVAS)),radius:10.0,clip_children:true})}) { mut v =>
+                grid_dots(preview,mut v,size)
+                draw_nets(preview,mut v,size)
+                for j in 0..c.parts.len() { draw_part(preview,mut v,size,j,c.parts[j],false) }
+            }
+            v.row("play",ui.Box {gap:8.0,h:fixed(34.0),align:.Center}) { mut v =>
+                let clock=gallery_clock(i)
+                let title=if !clock && a.gallery.phase!=0 || clock && a.gallery.phase==16 { "Reset preview" } else { gallery_action(i) }
+                action(mut v,"try",title,false,.Pick("Preview",NONE))
+                if clock { sub(mut v,"tick","Tick ${a.gallery.phase}") }
+                spring(mut v)
+                sub(mut v,"guide","Space to try")
+            }
+            text(mut v,"why",gallery_hint(i),SOFT)
+            v.spacer("gap",fixed(1.0),.Fill)
+            v.row("open",ui.Box {h:fixed(34.0),align:.Center}) { mut v =>
+                sub(mut v,"keys","↑ ↓   Preview      ↩   Open original")
+                spring(mut v)
+                action(mut v,"go","Open circuit",true,.Pick("Example",i))
+            }
+        }
+    }
+}

@@ -1,0 +1,136 @@
+namespace loom
+
+priv fn memory_field(mut v:ui.View<Msg>,id:str,i:u64,hint:str,s:str) {
+    let st=v.style(ui.Style { bg:.Some(color(CANVAS)),border:.Some(color(EDGE)),border_w:1.0,radius:6.0,pad:ui.Insets.xy(8.0,4.0),font:ui.Font.sized(13.0,ui.FACE_MONO),color:.Some(color(if s=="" { MUTED } else { INK })),caret_ink:.Some(color(ACCENT)) })
+    v.field(id,hint,s,ui.FieldSpec { w:.Fill,h:fixed(32.0),style:st }) { move raw =>
+        Msg.MemoryField(i,move raw)
+    }
+}
+
+priv fn memory_grid(a:Studio,mut v:ui.View<Msg>,id:u64,first:u64,last:u64) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    let current=incoming(a.sim,id,0)
+    let digits=(n.bits+3)/4
+    v.col("grid",ui.Box { w:fixed(422.0),h:.Fill,pad:ui.Insets.all(7.0),gap:1.0,style:card(mut v,CANVAS,9.0,HAIR) }) { mut v =>
+        v.row("header",ui.Box { h:fixed(28.0),align:.Center,pad:ui.Insets.xy(10.0,0.0) }) { mut v =>
+            v.row("addr",ui.Box { w:fixed(83.0) }) { mut v => sub(mut v,"title","Address") }
+            v.row("start",ui.Box { w:fixed(150.0) }) { mut v => sub(mut v,"title","Startup") }
+            sub(mut v,"live","Live")
+        }
+        for j in first..last {
+            let startup=memory_word(n,j)
+            let live=memory_at(a,id,j)
+            let reading=current.known && current.value==j
+            let active=a.address==j
+            let changed=!live.known || live.value!=startup
+            let address=std.text.fmt_hex_u64_upper(j,4)
+            let ink=if !live.known { ink_for(live) } else if changed { HIGH } else { SOFT }
+            v.row("addr$j",ui.Box { h:fixed(32.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),style:hot(mut v,active) }) { mut v =>
+                v.row("loc",ui.Box { w:fixed(83.0),align:.Center,gap:9.0 }) { mut v =>
+                    word(mut v,"offset",address,13.0,if active { ACCENT } else { SOFT },ui.FACE_MONO)
+                    if reading { symbol(mut v,"arrow.right",11.0,CYAN) }
+                }
+                v.row("initial",ui.Box { w:fixed(150.0) }) { mut v =>
+                    word(mut v,"word",std.text.fmt_hex_u64_upper(startup,digits),13.0,INK,ui.FACE_MONO)
+                }
+                word(mut v,"value",if live.known { std.text.fmt_hex_u64_upper(live.value,digits) } else { formatted(live,16) },13.0,ink,ui.FACE_MONO)
+                if changed { spring(mut v); word(mut v,"difference","≠",14.0,ink,ui.FACE_SEMIBOLD) }
+            }
+            v.on_click(.Pick("Memory tool",100+j))
+            v.describe_click_label("Select hexadecimal address $address")
+        }
+    }
+}
+
+priv fn memory_controls(a:Studio,mut v:ui.View<Msg>) {
+    let m=a.memory
+    v.col("edit",ui.Box { w:.Fill,h:.Fill,gap:7.0,pad:ui.Insets.all(12.0),style:card(mut v,BAR,9.0,HAIR) }) { mut v =>
+        v.row("title",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
+            text(mut v,"caption","Edit startup",INK)
+            spring(mut v)
+            action(mut v,"all","All addresses",false,.Pick("Memory tool",7))
+        }
+        v.row("range",ui.Box { h:fixed(52.0),gap:8.0 }) { mut v =>
+            v.col("start",ui.Box { w:.Fill,gap:4.0 }) { mut v =>
+                sub(mut v,"title","From")
+                memory_field(mut v,"first",0,"00",m.first)
+            }
+            v.col("end",ui.Box { w:.Fill,gap:4.0 }) { mut v =>
+                sub(mut v,"title","Through")
+                memory_field(mut v,"last",1,"FF",m.last)
+            }
+        }
+        sub(mut v,"words","Hex words or repeating pattern")
+        memory_field(mut v,"pattern",2,"AA 55",m.pattern)
+        v.row("commands",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
+            action(mut v,"write","Write",true,.Pick("Memory tool",8))
+            action(mut v,"fill","Fill range",false,.Pick("Memory tool",9))
+            action(mut v,"clear","Zero",false,.Pick("Memory tool",10))
+        }
+        rule(mut v,"divider",false)
+        v.row("find",ui.Box { h:fixed(32.0),align:.Center,gap:5.0 }) { mut v =>
+            text(mut v,"caption","Find",INK)
+            spring(mut v)
+            action(mut v,"startup","Startup",!m.live,.Pick("Memory tool",19))
+            action(mut v,"live","Live",m.live,.Pick("Memory tool",20))
+        }
+        v.row("search",ui.Box { h:fixed(32.0),align:.Center,gap:4.0 }) { mut v =>
+            memory_field(mut v,"query",3,"Hex word",m.query)
+            icon(mut v,"prev","chevron.up","Find previous word",false,.Pick("Memory tool",11))
+            icon(mut v,"next","chevron.down","Find next word",false,.Pick("Memory tool",12))
+        }
+    }
+}
+
+priv fn memory_browser(a:Studio,mut v:ui.View<Msg>) {
+    let .Some(id)=memory_id(a) else { return }
+    let part=a.p.sheets[a.sheet].parts[id]
+    let length=1u64<<part.ports
+    let first=(a.address/8)*8
+    let last=std.num.min(length,first+8)
+    let low=std.text.fmt_hex_u64_upper(first,4)
+    let high=std.text.fmt_hex_u64_upper(last-1,4)
+    let name=if part.kind=="ram" { "RAM" } else { "ROM" }
+    v.row("pages",ui.Box { h:fixed(34.0),align:.Center,gap:5.0 }) { mut v =>
+        icon(mut v,"first","chevron.left.2","First address",false,.Pick("Memory tool",2))
+        icon(mut v,"previous","chevron.left","Previous page",false,.Act("Memory previous"))
+        word(mut v,"span","$low – $high",13.0,INK,ui.FACE_MONO)
+        icon(mut v,"next","chevron.right","Next page",false,.Act("Memory next"))
+        icon(mut v,"last","chevron.right.2","Last address",false,.Pick("Memory tool",3))
+        action(mut v,"jump","Go to…",false,.Act("Go to address"))
+        action(mut v,"active","At input",false,.Pick("Memory tool",4))
+        spring(mut v)
+        let changed=a.memory.changed
+        if part.kind=="ram" {
+            icon(mut v,"back","chevron.left","Previous changed word",false,.Pick("Memory tool",5))
+            text(mut v,"changed",if changed==1 { "1 live change" } else { "$changed live changes" },if changed>0 { HIGH } else { MUTED })
+            icon(mut v,"forward","chevron.right","Next changed word",false,.Pick("Memory tool",6))
+        } else {
+            text(mut v,"format","Hexadecimal",MUTED)
+        }
+    }
+    v.row("body",ui.Box { h:fixed(312.0),gap:12.0 }) { mut v =>
+        memory_grid(a,mut v,id,first,last)
+        memory_controls(a,mut v)
+    }
+    v.row("status",ui.Box { h:fixed(28.0),align:.Center,gap:12.0 }) { mut v =>
+        text(mut v,"size","$name  ·  $length × ${part.bits} bits",SOFT)
+        spring(mut v)
+        let help=if a.problem!="" { a.problem.clone() } else if a.memory.note!="" { a.memory.note.clone() }
+            else { "Write starts at From. Fill repeats through the end. Edits reset simulation." }
+        word(mut v,"feedback",short(mut v,help,530.0,12.0),12.0,if a.problem!="" { BAD } else if a.memory.note!="" { HIGH } else { MUTED },ui.FACE_MEDIUM)
+    }
+    v.row("actions",ui.Box { gap:6.0,h:fixed(34.0),align:.Center }) { mut v =>
+        icon(mut v,"undo","arrow.uturn.backward","Undo memory edit",a.memory.back>0,.Pick("Memory tool",16))
+        icon(mut v,"redo","arrow.uturn.forward","Redo memory edit",a.memory.forward>0,.Pick("Memory tool",17))
+        action(mut v,"word","Edit word",false,.Pick("Edit word",a.address))
+        action(mut v,"load","Load hex",false,.Act("Load hex"))
+        action(mut v,"initial","Save startup",false,.Pick("Memory tool",15))
+        if part.kind=="ram" {
+            action(mut v,"dump","Save live hex",false,.Act("Save hex"))
+            if a.memory.changed>0 { action(mut v,"capture","Live → startup",false,.Pick("Memory tool",14)) }
+        }
+        spring(mut v)
+        action(mut v,"done","Done",false,.Act("Escape"))
+    }
+}

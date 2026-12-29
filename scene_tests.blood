@@ -699,3 +699,63 @@ test "hover describes tools in the status bar and leaves the drawing untouched" 
     t.send(.Move {x:300.0,y:240.0})
     assert t.rect("status/hint").w==idle && !t.app.dirty
 }
+
+test "gallery shows real settled circuits with separate clock and switch states" {
+    for i in 0..example_names().len() {
+        let preview=gallery_preview(Gallery {index:i,phase:1})
+        assert preview.sim.error=="" && preview.p.sheets[0].name==example_names()[i]
+        assert preview.undo.is_empty() && !preview.dirty
+        if gallery_clock(i) { assert preview.sim.ticks==1 }
+        if i==0 { assert signal(preview.sim,4,0).value==0 && signal(preview.sim,5,0).value==1 }
+        if i==7 { assert signal(preview.sim,5,0).value==7 && preview.p.sheets[0].parts[4].data[0]==10 }
+        if i==12 { assert signal(preview.sim,3,0).value==1 }
+    }
+}
+
+test "gallery fits all rows, previews on hover and respects the save prompt" {
+    let t=scene_session(example(0),970.0,610.0)
+    t.app.mac_controls=true
+    t.app.dirty=true
+    let before=write_project(t.app.p)
+    t.press("bar/examples")
+    assert t.app.modal=="Examples"
+    let root=ui.key("root").child("overlay").child("dialog")
+    let box=t.scene.rect_of(root) ?? ui.Rect.zero()
+    let path=root.child("gallery")
+    let last=t.scene.rect_of(path.child("list").child("example13")) ?? ui.Rect.zero()
+    let go=t.scene.rect_of(path.child("demo").child("open").child("go")) ?? ui.Rect.zero()
+    assert last.h>=30.0 && last.y+last.h<=box.y+box.h && last.x>=box.x
+    assert go.w>0.0 && go.x+go.w<=box.x+box.w && go.y+go.h<=box.y+box.h
+    t.send(.Move {x:last.x+18.0,y:last.y+12.0})
+    assert t.app.gallery.index==13
+    t.dialog_click("gallery/demo/play/try")
+    assert t.app.gallery.phase==1
+    t.send(.Key {key:.Space})
+    assert t.app.gallery.phase==2 && t.app.sim.ticks==0
+    if t.app.demo is .Some(cached) {
+        let board=cached.view()
+        assert board.sim.ticks==2 && signal(board.sim,1,0)==sim_word(1) && signal(board.sim,2,0)==sim_word(1)
+    } else { assert false }
+    t.send(.Key {key:.Up})
+    assert t.app.gallery.index==12 && t.app.gallery.phase==0
+    t.send(.Key {key:.Enter})
+    assert t.app.modal=="Unsaved changes" && write_project(t.app.p)==before
+    assert t.app.demo is .None
+    t.dialog_click("actions/cancel")
+    assert t.app.modal=="" && t.app.dirty && t.app.undo.is_empty()
+    t.press("bar/examples")
+    t.dialog_click("gallery/list/example13")
+    assert t.app.pending_index==13
+    t.dialog_click("actions/discard")
+    assert t.app.p.sheets[0].name=="Both clock edges" && t.app.sim.ticks==0
+}
+
+test "truth table opens at the live pattern and locate returns there without changing any signal" {
+    let t=scene_session(example(12),1024.0,660.0)
+    assert t.app.current_row()==210 && t.app.page==26
+    let before=t.app.traces.len()
+    t.press("body/rightpanel/scroll/body/actions/next")
+    assert t.app.page==27
+    t.press("body/rightpanel/scroll/body/titlebar/locate")
+    assert t.app.current_row()==210 && t.app.page==26 && t.app.traces.len()==before && !t.app.dirty
+}

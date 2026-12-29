@@ -8,6 +8,7 @@ priv fn bindings(mut v: ui.View<Msg>) {
     v.key(.Space,ui.Mods {},.Act("Run"))
     v.key(.Char { ch:'a' },ui.Mods {},.Act("Quick add"))
     v.key(.Char { ch:'r' },ui.Mods {},.Act("Rotate"))
+    v.key(.Char { ch:'x' },ui.Mods {},.Act("Replace component"))
     v.key(.Char { ch:'f' },ui.Mods {},.Act("Fit"))
     v.key(.Char { ch:'t' },ui.Mods {},.Act("Tidy"))
     v.key(.Char { ch:'e' },ui.Mods {},.Act("Explain signal"))
@@ -37,6 +38,7 @@ priv fn bindings(mut v: ui.View<Msg>) {
     v.key(.Char { ch:'=' },cmd,.Act("Zoom in"))
     v.key(.Char { ch:'-' },cmd,.Act("Zoom out"))
     v.key(.Char { ch:'k' },cmd,.Act("Search"))
+    v.key(.Char { ch:'b' },cmd,.Act("Test bench"))
     v.key(.Char { ch:'f' },cmd,.Act("Find in project"))
     v.key(.Char { ch:'/' },cmd,.Act("Help"))
     v.key(.Up,ui.Mods {},.Act("Up"))
@@ -146,10 +148,11 @@ pub fn Studio.commit_dialog(mut a: Studio) {
             if k=="Go to address" {
                 if value>=(1u64<<n.ports) { a.problem="This address is outside the memory."; return }
                 a.address=value
-                a.dialog("Memory viewer","")
+                memory_resume(mut a)
                 return
             }
             if value>mask_bits(n.bits) { a.problem="This value does not fit the word size."; return }
+            if a.address>=(1u64<<n.ports) { a.problem="This address is outside the memory."; return }
             if n.data.len()<=a.address {
                 n.data.reserve(a.address+1-n.data.len())
                 while n.data.len()<=a.address { n.data.push(0) }
@@ -193,6 +196,12 @@ pub fn Studio.commit_dialog(mut a: Studio) {
                 n.value=value
             }
         }
+        if k=="Edit word" || k=="Memory" {
+            a.problem=""
+            memory_commit(mut a,id,move n.data,a.address)
+            return
+        }
+        if n==a.p.sheets[a.sheet].parts[id] { a.modal=""; return }
         a.checkpoint()
         let ins=inputs(a.p,n)
         let outs=outputs(a.p,n)
@@ -209,13 +218,16 @@ pub fn Studio.commit_dialog(mut a: Studio) {
         a.p.sheets[a.sheet].parts[id]=move n
         a.p.sheets[a.sheet].wires=move wires
         a.refresh()
-        if k=="Edit word" || k=="Memory" { a.dialog("Memory viewer",""); return }
     }
     a.modal=""
 }
 pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
     match key {
         "Command" => run_command(mut a,i)
+        "Memory tool" => memory_action(mut a,i)
+        "Bench" => bench_pick(mut a,i)
+        "Replace" => replace_pick(mut a,i)
+        "Preview" => gallery_pick(mut a,i)
         "Explain" => explain_pick(mut a,i)
         "Recent" => a.navigate("Recent",i)
         "Forget recent" => a.forget_recent(i)
@@ -230,7 +242,7 @@ pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
         }
         "Row" => { a.halt(); a.apply_row(i) }
         "Pane" => a.pane=i
-        "Watch" | "Trace pin" | "Trace remove" | "Trace clear" | "Trace break" | "Trace disarm" | "Trace up" | "Trace hover" | "Trace mark" | "Trace live" | "Trace seek" => watch_choice(mut a,key,i)
+        "Watch" | "Trace pin" | "Trace remove" | "Trace clear" | "Trace break" | "Trace disarm" | "Trace up" | "Trace hover" | "Trace mark" | "Trace live" | "Trace seek" | "Trace restore" | "Trace replay" | "Trace trigger" => watch_choice(mut a,key,i)
         "Import choice" => choose_chip(mut a,i)
         "Terminal" => terminal_action(mut a,i)
         "Timing" => delay_action(mut a,i)
@@ -276,7 +288,8 @@ pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
         _ => {
             a.clear_tool()
             a.deselect()
-            if key=="IC" { a.ic=i; a.tool="chip" } else { a.tool=key.clone() }
+            if key=="IC" { a.ic=i; a.tool="chip" }
+            else { a.tool=key.clone(); a.options=part_query(std.text.lower(a.query.trim())).options }
         }
     }
 }
@@ -285,7 +298,7 @@ pub fn Studio.act(mut a: Studio,k: str) {
     match k {
         "Escape" => {
             if a.modal=="Terminal" { a.halt() }
-            if a.modal=="Quick add" { a.quick=Placement {} }
+            if a.modal=="Quick add" || a.modal=="Replace component" { a.quick=Placement {} }
             if a.modal!="" { a.importing=.None; a.pending=""; a.modal=""; return }
             a.release_buttons()
             a.clear_tool()
@@ -298,6 +311,9 @@ pub fn Studio.act(mut a: Studio,k: str) {
         "Trace older" | "Trace newer" => trace_page(mut a,k=="Trace older")
         "Apply" => a.commit_dialog()
         "HDL editor" => hdl_open(mut a)
+        "Test bench" => bench_open(mut a)
+        "Replace component" => replace_open(mut a)
+        "Examples" => { a.dialog(k,""); gallery_pick(mut a,a.gallery.index) }
         "Terminal" => terminal_open(mut a)
         "Gate timing" => delay_open(mut a)
         "FPGA export" => fpga_open(mut a,a.fpga.ice)
@@ -318,16 +334,8 @@ pub fn Studio.act(mut a: Studio,k: str) {
         "Open" | "Restore" | "Restore previous" | "New project" => a.navigate(k,0)
         "Discard changes" => a.switch_project()
         "Import chip" | "Save" | "Save as" | "Save and continue" | "CSV" | "VCD" | "Vectors" | "Verilog" | "VHDL" | "Circuit XML" | "SVG" => { a.modal=""; a.request=k.clone() }
-        "Memory viewer" => if a.selected.len()==1 {
-            let val=incoming(a.sim,a.selected[0],0)
-            a.address=if val.known { val.value } else { 0 }
-            a.dialog(k,"")
-        }
-        "Memory previous" | "Memory next" => if a.selected.len()==1 {
-            let limit: u64=1<<a.p.sheets[a.sheet].parts[a.selected[0]].ports
-            if k=="Memory next" { a.address=if a.address+8<limit { a.address+8 } else { 0 } }
-            else { a.address=if a.address>=8 { a.address-8 } else { limit-1 } }
-        }
+        "Memory viewer" => memory_open(mut a)
+        "Memory previous" | "Memory next" => memory_action(mut a,if k=="Memory previous" { 0 } else { 1 })
         "Go to address" => a.dialog(k,"0x${std.text.fmt_hex_u64_upper(a.address,1)}")
         "Load hex" | "Save hex" => a.request=k.clone()
         "Quick add" => {
@@ -339,6 +347,21 @@ pub fn Studio.act(mut a: Studio,k: str) {
         "Commands" => open_commands(mut a,false)
         "Command next" | "Command previous" | "Command more" | "Command back" => command_move(mut a,k=="Command next" || k=="Command more",k=="Command more" || k=="Command back")
         "Explain signal" => explain_open(mut a)
+        "Signed mode" | "Clock edge" => if a.selected.len()==1 {
+            let id=a.selected[0]
+            let n=a.p.sheets[a.sheet].parts[id]
+            if k=="Signed mode" && arithmetic_mode(n.kind) {
+                let next=!n.signed_mode
+                a.checkpoint()
+                a.p.sheets[a.sheet].parts[id].signed_mode=next
+            } else if k=="Clock edge" && edge_sensitive(n.kind) {
+                let next=!n.falling
+                a.checkpoint()
+                a.p.sheets[a.sheet].parts[id].falling=next
+            } else { return }
+            a.halt()
+            a.refresh()
+        }
         "Watch wire" => watch_wire(mut a)
         "Net next" => if (a.net.page+1)*6<a.net.pins.len() { a.net.page+=1 }
         "Net prev" => if a.net.page>0 { a.net.page-=1 }
@@ -399,6 +422,10 @@ pub fn Studio.act(mut a: Studio,k: str) {
             let pages=std.num.max(1u64,(a.table.headers.len()+5)/6)
             a.column=(a.column+(if k=="Previous signals" { pages-1 } else { 1 }))%pages
         }
+        "Live row" => {
+            let row=a.current_row()
+            if row!=NONE { a.page=row/8 }
+        }
         "Go to truth row" => if !a.table.rows.is_empty() { a.dialog(k,"${a.page*8}") }
         "Next" => a.page=(a.page+1)%std.num.max(1u64,(a.table.rows.len()+7)/8)
         "Prev" => if a.page>0 { a.page-=1 } else if a.table.rows.len()>0 { a.page=(a.table.rows.len()-1)/8 }
@@ -439,7 +466,9 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if k=="Search" { cmds.focus(ui.key("root").child("workspace").child("body").child("library").child("search").child("filter")) }
         }
         .Pick(k,i) => a.choose(k,i)
-        .Edit(s) => { a.draft=move s; a.problem=""; if a.modal=="Commands" { commands_collect(mut a) } else if a.modal=="Find in project" { find_collect(mut a) } else if a.modal=="Quick add" { quick_filter(mut a) } }
+        .BenchEdit(i,s) => bench_edit(mut a,i,move s)
+        .MemoryField(i,s) => memory_field_edit(mut a,i,move s)
+        .Edit(s) => { a.draft=move s; a.problem=""; if a.modal=="Commands" { commands_collect(mut a) } else if a.modal=="Find in project" { find_collect(mut a) } else if a.modal=="Replace component" { replace_filter(mut a) } else if a.modal=="Quick add" { quick_filter(mut a) } }
         .HdlChange(i,change) => hdl_change(mut a,i,move change)
         .Query(s) => a.query=move s
         .SketchPointer(e) => sketch_pointer(mut a.sketch,e)
@@ -453,7 +482,8 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if ev.kind==.Cancel || (ev.kind==.End && !inside && (ev.dx.abs()>5.0 || ev.dy.abs()>5.0)) { a.clear_tool() }
         }
     }
-    if prev!=a.modal && (a.modal=="Commands" || editable(a.modal) || a.modal=="Find in project" || a.modal=="Quick add") { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
+    if prev=="Examples" && a.modal!=prev { a.demo=.None }
+    if prev!=a.modal && (a.modal=="Commands" || a.modal=="Replace component" || editable(a.modal) || a.modal=="Find in project" || a.modal=="Quick add") { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
     if a.modal=="Terminal" && (prev!=a.modal || a.console.focus) {
         a.console.focus=false
         cmds.focus(ui.key("root").child("overlay").child("dialog").child("type").child("data"))

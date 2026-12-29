@@ -47,3 +47,182 @@ test "hex load is transactional and live save is readable" {
         assert a.modal=="Report"
     }
 }
+
+priv fn memory_ram() -> Studio {
+    let a=fresh(example(7))
+    a.selected=[4]
+    a.act("Memory viewer")
+    move a
+}
+
+test "memory editor fills inclusive ranges and zeroes them in one reversible operation" {
+    let a=memory_ram()
+    let before=write_project(a.p)
+    memory_field_edit(mut a,0,"7")
+    memory_field_edit(mut a,1,"0xE")
+    memory_field_edit(mut a,2,"A, 5, 0")
+    memory_action(mut a,9)
+    assert a.modal=="Memory viewer" && a.problem=="" && a.address==7
+    assert a.undo.len()==1 && a.recovery && a.dirty
+    for i in 7..15u64 { assert memory_at(a,4,i).value==[10u64,5,0][(i-7)%3] }
+    assert memory_at(a,4,0).value==10 && memory_at(a,4,15).value==0
+    let filled=write_project(a.p)
+    memory_action(mut a,10)
+    assert a.undo.len()==2 && write_project(a.p)==before
+    memory_action(mut a,16)
+    assert a.selected[0]==4 && a.modal=="Memory viewer" && write_project(a.p)==filled
+    memory_action(mut a,16)
+    assert write_project(a.p)==before
+    memory_action(mut a,17)
+    assert write_project(a.p)==filled
+    memory_field_edit(mut a,2,"1 2 3 4")
+    memory_action(mut a,8)
+    assert a.redo.is_empty() && a.memory.forward==0
+    for j in 0..4u64 { assert memory_at(a,4,7+j).value==j+1 }
+}
+
+test "memory editor rejects invalid ranges, oversized values and overflowing sequences before committing" {
+    let a=memory_ram()
+    let original=write_project(a.p)
+    for s in ["","00 11","1,q","10000000000000000"] {
+        memory_field_edit(mut a,2,s.clone())
+        memory_action(mut a,8)
+        assert a.problem!="" && a.undo.is_empty()
+    }
+    memory_field_edit(mut a,0,"F")
+    memory_field_edit(mut a,2,"1, 2")
+    memory_action(mut a,8)
+    assert a.problem!=""
+    memory_field_edit(mut a,1,"E")
+    memory_action(mut a,9)
+    assert a.problem!=""
+    memory_field_edit(mut a,1,"10")
+    memory_action(mut a,10)
+    assert a.problem!="" && !a.dirty && a.undo.is_empty() && write_project(a.p)==original
+}
+
+test "memory editor locates live changes in address order, skips matching writes and wraps search" {
+    let a=memory_ram()
+    a.sim.nodes[4].memory.insert(14,sim_word(7))
+    a.sim.nodes[4].memory.insert(3,sim_word(7))
+    a.sim.nodes[4].memory.insert(5,sim_word(15))
+    memory_open(mut a)
+    assert a.memory.changed==2
+    for pos in [3u64,14,3] { memory_action(mut a,6); assert a.address==pos }
+    memory_action(mut a,5)
+    assert a.address==14
+    memory_field_edit(mut a,3,"7")
+    memory_action(mut a,12)
+    assert a.problem!="" && a.address==14
+    memory_action(mut a,20)
+    memory_action(mut a,12)
+    assert a.address==3
+    memory_action(mut a,11)
+    assert a.address==14
+    memory_action(mut a,19)
+    memory_field_edit(mut a,3,"D")
+    memory_action(mut a,12)
+    assert a.address==3
+    memory_action(mut a,14)
+    assert a.memory.changed==0 && a.undo.len()==1
+    assert a.p.sheets[0].parts[4].data[3]==7 && a.p.sheets[0].parts[4].data[14]==7
+    memory_action(mut a,16)
+    assert memory_word(a.p.sheets[0].parts[4],3)==13 && memory_word(a.p.sheets[0].parts[4],14)==0
+}
+
+test "memory editor keeps live RAM when a startup edit is unchanged or an unknown word blocks capture" {
+    let a=memory_ram()
+    a.sim.nodes[4].memory.insert(1,sim_x())
+    a.sim.nodes[4].memory.insert(8,sim_word(12))
+    memory_open(mut a)
+    memory_action(mut a,8)
+    assert !a.dirty && a.memory.changed==2 && !memory_at(a,4,1).known
+    memory_action(mut a,14)
+    assert a.problem.contains("unknown") && a.undo.is_empty() && memory_at(a,4,8).value==12
+}
+
+test "memory editor handles full 64-bit words at the final ROM address and wraps both ways" {
+    let a=fresh(Project {sheets:[Circuit {name:"Wide",parts:[Part {kind:"rom",x:0.0,y:0.0,bits:64,ports:16}]}]})
+    a.selected=[0]
+    memory_open(mut a)
+    memory_action(mut a,3)
+    assert a.address==65535
+    memory_field_edit(mut a,2,"FFFFFFFFFFFFFFFF")
+    memory_action(mut a,8)
+    assert a.problem=="" && memory_at(a,0,65535).value==std.u64.MAX
+    memory_action(mut a,2)
+    memory_field_edit(mut a,3,"0xFFFFFFFFFFFFFFFF")
+    memory_action(mut a,11)
+    assert a.address==65535
+    memory_action(mut a,1)
+    assert a.address==7
+    memory_action(mut a,12)
+    assert a.address==65535
+    memory_action(mut a,7)
+    memory_action(mut a,10)
+    assert a.p.sheets[0].parts[0].data.is_empty() && a.undo.len()==2
+}
+
+test "memory editor exports separate startup and live images and imports bounded runs" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=memory_ram()
+        a.sim.nodes[4].memory.insert(0,sim_word(1))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/initial.hex"))
+        memory_action(mut a,15)
+        a.file_request("")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/latest.hex"))
+        a.act("Save hex")
+        a.file_request("")
+        assert std.sys.Fs.read_text("/initial.hex")?.starts_with("A ")
+        assert std.sys.Fs.read_text("/latest.hex")?.starts_with("1 ")
+        let n=a.p.sheets[0].parts[4]
+        let words=decode_memory(n,"@0x2 3*A,2*0xE @f B") ?? []
+        assert words.len()==16 && words[1]==0 && words[2]==10 && words[4]==10 && words[5]==14 && words[15]==11
+        for bad in ["0*F","@F 2*F","2*1*2","18446744073709551615*1"] { assert decode_memory(n,bad).is_none() }
+    }
+}
+
+test "memory editor compact scene selects a page, writes a range, searches and undoes" {
+    let t=scene_session(example(7),970.0,610.0)
+    t.app.selected=[4]
+    t.app.act("Memory viewer")
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick {now_ns:1})
+    hdl_press(mut t,"pages/next")
+    assert t.app.address==8
+    hdl_press(mut t,"body/grid/addr12")
+    assert t.app.address==12
+    hdl_press(mut t,"body/edit/title/all")
+    hdl_press(mut t,"body/edit/pattern")
+    hdl_event(mut t,.Key {key:.Char {ch:'a'},mods:ui.Mods {cmd:true}})
+    hdl_event(mut t,.Commit {text:"5 A"})
+    assert t.app.memory.pattern=="5 A"
+    hdl_press(mut t,"body/edit/commands/fill")
+    assert t.app.undo.len()==1 && memory_at(t.app,4,15).value==10
+    hdl_press(mut t,"body/edit/search/query")
+    hdl_event(mut t,.Commit {text:"a"})
+    hdl_press(mut t,"body/edit/search/next")
+    assert t.app.address==1
+    hdl_press(mut t,"actions/undo")
+    assert t.app.p.sheets[0].parts[4].data[0]==10 && t.app.modal=="Memory viewer"
+    hdl_press(mut t,"actions/done")
+    assert t.app.modal==""
+}
+
+test "applying an unchanged word preserves RAM, simulation history and undo boundaries" {
+    let a=fresh(example(7))
+    a.p.sheets[0].parts[2].value=1
+    a.live()
+    a.advance()
+    a.selected=[4]
+    a.act("Memory viewer")
+    a.choose("Edit word",0)
+    a.act("Apply")
+    assert a.modal=="Memory viewer" && memory_at(a,4,0)==sim_word(7)
+    assert a.undo.is_empty() && a.memory.back==0 && !a.dirty && rewind_count(a,false)==1
+    a.choose("Edit word",0)
+    a.draft="12"
+    a.act("Apply")
+    assert memory_at(a,4,0)==sim_word(12) && a.memory.back==1
+    assert a.undo.len()==1 && a.modal=="Memory viewer"
+}

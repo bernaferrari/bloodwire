@@ -102,76 +102,135 @@ priv fn lab_columns(c: Circuit, fields: Vec<str>, mut ids: Vec<u64>) -> str {
     if found { "" } else { "Add an output or display to the header." }
 }
 
-/// Replay rows on a private simulation. Input changes in one row are applied
-/// together. Unnamed inputs retain their project value and skipped inputs hold.
-pub fn vectors(p: Project, sheet: u64, content: str) -> Vec<str> {
-    if sheet >= p.sheets.len() { return ["No active circuit."] }
-    if content.len() > 1048576 { return ["Use a vector file under 1 MiB."] }
-    let q = p.clone()
-    let sim = Sim {}
-    settle(q, sheet, mut sim)
-    if !sim.error.is_empty() { return [sim.error.clone()] }
-    let names: Vec<str> = []
-    let ids: Vec<u64> = []
-    let report: Vec<str> = [""]
-    let rows: u64 = 0
-    let passed: u64 = 0
-    let checks: u64 = 0
-    let line: u64 = 0
+// The file runner and the grid share the same decoder and evaluator. Lines
+// refer to source line numbers, including comments and blank lines.
+priv struct VectorSheet {
+    names:Vec<str>=[]
+    ids:Vec<u64>=[]
+    rows:Vec<Vec<str>>=[]
+    lines:Vec<u64>=[]
+    error:str=""
+}
+
+priv struct VectorResult {
+    actual:Vec<str>=[]
+    failures:Vec<u64>=[]
+    checks:u64=0
+}
+
+priv struct VectorRun {
+    rows:Vec<VectorResult>=[]
+    passed:u64=0
+    checks:u64=0
+    problem:str=""
+    row:u64=NONE
+    col:u64=NONE
+}
+
+priv fn lab_parse_vectors(c:Circuit,content:str) -> VectorSheet {
+    if content.len()>1048576 { return VectorSheet { error:"Use a vector file under 1 MiB." } }
+    let t=VectorSheet {}
+    let line=0u64
     for raw in content.lines() {
-        line += 1
-        let text = raw.trim()
+        line+=1
+        let text=raw.trim()
         if text.is_empty() || text.starts_with("#") || text.starts_with("//") { continue }
-        if names.is_empty() {
-            let header = if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text.clone() }
-            names = lab_fields(header, true)
-            let problem = lab_columns(q.sheets[sheet], names, mut ids)
-            if !problem.is_empty() { return [move problem] }
+        if t.names.is_empty() {
+            let header=if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text.clone() }
+            t.names=lab_fields(header,true)
+            t.error=lab_columns(c,t.names,mut t.ids)
+            if !t.error.is_empty() { return move t }
             continue
         }
-        rows += 1
-        if rows > 4096 { return ["Use at most 4,096 test rows."] }
-        let cells = lab_fields(text, false)
-        if cells.len() != ids.len() { return ["Line $line needs ${ids.len()} values."] }
-        let expected: Vec<str> = []
-        for j in 0..ids.len() {
-            let i = ids[j]
-            let token = cells[j]
-            if lab_skip(token) { expected.push(""); continue }
-            let drive = lab_drive(q.sheets[sheet].parts[i])
-            if !drive && token is "X" | "Z" | "E" {
-                expected.push(token.clone())
-                continue
-            }
-            let bits = width(q, q.sheets[sheet].parts[i], drive, 0)
-            let .Some(n) = lab_number(token, bits) else {
-                return ["Line $line · ${names[j]} needs a $bits-bit value."]
-            }
-            if drive {
-                q.sheets[sheet].parts[i].value = n
-                expected.push("")
-            } else {
-                expected.push("$n")
-            }
-        }
-        settle(q, sheet, mut sim)
-        if !sim.error.is_empty() { return ["Line $line · ${sim.error}"] }
-        let ok = true
-        for j in 0..ids.len() {
-            if expected[j].is_empty() { continue }
-            checks += 1
-            let actual = lab_cell(signal(sim, ids[j], 0))
-            if expected[j] != actual {
-                ok = false
-                if report.len() < 9 {
-                    report.push("Line $line · ${names[j]} expected ${expected[j]}, got $actual")
-                }
-            }
-        }
-        if ok { passed += 1 }
+        if t.rows.len()>=4096 { return VectorSheet { error:"Use at most 4,096 test rows." } }
+        let cells=lab_fields(text,false)
+        if cells.len()!=t.ids.len() { return VectorSheet { error:"Line $line needs ${t.ids.len()} values." } }
+        t.rows.push(move cells)
+        t.lines.push(line)
     }
-    if rows == 0 { return ["Start with pin names, then one row per test."] }
-    if checks == 0 { return ["Specify at least one expected output."] }
-    report[0] = "$passed/$rows rows passed · $checks checks"
+    if t.rows.is_empty() { t.error="Start with pin names, then one row per test." }
+    move t
+}
+
+priv fn lab_expected(token:str,bits:u64) -> str {
+    if token is "X" | "Z" | "E" { return token.clone() }
+    if lab_number(token,bits) is .Some(n) { return "$n" }
+    ""
+}
+
+// Clock columns are explicit logic levels. A private copy gives them phase
+// zero, so a configured start offset cannot silently invert a test edge.
+// Advancing rows never advances implicit clocks. Replay runs through the
+// selected row in the same order and leaves that state in sim.
+priv fn lab_execute(mut q:Project,sheet:u64,t:VectorSheet,mut sim:Sim,limit:u64) -> VectorRun {
+    if !t.error.is_empty() { return VectorRun { problem:t.error.clone() } }
+    if sheet>=q.sheets.len() { return VectorRun { problem:"No active circuit." } }
+    settle(q,sheet,mut sim)
+    if !sim.error.is_empty() { return VectorRun { problem:sim.error.clone() } }
+    let run=VectorRun {}
+    let drive:Vec<bool>=[]
+    let widths:Vec<u64>=[]
+    for i in t.ids {
+        if i>=q.sheets[sheet].parts.len() { return VectorRun { problem:"The circuit pins changed. Reopen the test bench." } }
+        let n=q.sheets[sheet].parts[i]
+        drive.push(lab_drive(n))
+        widths.push(width(q,n,lab_drive(n),0))
+    }
+    for r in 0..std.num.min(limit,t.rows.len()) {
+        let cells=t.rows[r]
+        let line=if r<t.lines.len() { t.lines[r] } else { r+2 }
+        let expected=Vec.filled<str>(t.ids.len(),"")
+        for j in 0..t.ids.len() {
+            let i=t.ids[j]
+            let token=cells[j]
+            if lab_skip(token) { continue }
+            if drive[j] {
+                if lab_number(token,widths[j]) is .Some(n) {
+                    q.sheets[sheet].parts[i].value=n
+                    if q.sheets[sheet].parts[i].kind=="clock" { q.sheets[sheet].parts[i].clock_phase=0 }
+                    continue
+                }
+            } else {
+                expected[j]=lab_expected(token,widths[j])
+                if expected[j]!="" { continue }
+            }
+            return VectorRun { problem:"Line $line · ${t.names[j]} needs a ${widths[j]}-bit value.",row:r,col:j }
+        }
+        settle(q,sheet,mut sim)
+        if !sim.error.is_empty() { return VectorRun { problem:"Line $line · ${sim.error}",row:r } }
+        let result=VectorResult {}
+        for j in 0..t.ids.len() {
+            let actual=lab_cell(signal(sim,t.ids[j],0))
+            if expected[j]!="" {
+                result.checks+=1
+                if expected[j]!=actual { result.failures.push(j) }
+            }
+            result.actual.push(move actual)
+        }
+        if result.failures.is_empty() { run.passed+=1 }
+        run.checks+=result.checks
+        run.rows.push(move result)
+    }
+    move run
+}
+
+pub fn vectors(p:Project,sheet:u64,content:str) -> Vec<str> {
+    if sheet>=p.sheets.len() { return ["No active circuit."] }
+    let t=lab_parse_vectors(p.sheets[sheet],content)
+    if t.error!="" { return [t.error.clone()] }
+    let q=p.clone()
+    let sim=Sim {}
+    let run=lab_execute(mut q,sheet,t,mut sim,NONE)
+    if run.problem!="" { return [run.problem.clone()] }
+    if run.checks==0 { return ["Specify at least one expected output."] }
+    let report:Vec<str>=["${run.passed}/${run.rows.len()} rows passed · ${run.checks} checks"]
+    for r in 0..run.rows.len() {
+        for j in run.rows[r].failures {
+            let bits=width(p,p.sheets[sheet].parts[t.ids[j]],false,0)
+            let expected=lab_expected(t.rows[r][j],bits)
+            report.push("Line ${t.lines[r]} · ${t.names[j]} expected $expected, got ${run.rows[r].actual[j]}")
+            if report.len()>=9 { return move report }
+        }
+    }
     move report
 }

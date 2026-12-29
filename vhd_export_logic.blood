@@ -70,6 +70,7 @@ priv fn vhd_logic(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>, 
     let l = ins.get_cloned(0) ?? ""
     let r = ins.get_cloned(1) ?? ""
     let s = ins.get_cloned(2) ?? ""
+    let numeric=if a.signed_mode { "signed" } else { "unsigned" }
     if io_hdl_state(k) || k == "random" { vhd_storage(mut decl,mut body,a,i,ins,y,z); return }
     if io_gate(k) {
         let op = match k { "and" | "nand" => " and ", "or" | "nor" => " or ", _ => " xor " }
@@ -125,20 +126,20 @@ priv fn vhd_logic(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>, 
             body.push("  $y <= std_logic_vector(full${i}(${w-1} downto 0));\n  ${z}(0) <= full${i}($w);\n")
         },
         "mult" => {
-            decl.push("  signal full$i : unsigned(${2*w-1} downto 0);\n")
-            body.push("  full$i <= unsigned($l) * unsigned($r);\n  $y <= std_logic_vector(full${i}(${w-1} downto 0));\n")
+            decl.push("  signal full$i : $numeric(${2*w-1} downto 0);\n")
+            body.push("  full$i <= $numeric($l) * $numeric($r);\n  $y <= std_logic_vector(full${i}(${w-1} downto 0));\n")
             body.push("  $z <= std_logic_vector(full${i}(${2*w-1} downto $w));\n")
         },
         "div" => {
             let guard = "(others => 'X') when is_x($l) or is_x($r) or $r = ($r'range => '0') else "
-            body.push("  $y <= ${guard}std_logic_vector(unsigned($l) / unsigned($r));\n")
-            body.push("  $z <= ${guard}std_logic_vector(unsigned($l) rem unsigned($r));\n")
+            body.push("  $y <= ${guard}std_logic_vector($numeric($l) / $numeric($r));\n")
+            body.push("  $z <= ${guard}std_logic_vector($numeric($l) rem $numeric($r));\n")
         },
         "neg" => body.push("  $y <= std_logic_vector(-signed($l));\n"),
         "compare" => {
             let ops = [">", "=", "<"]
             for j in 0..3 {
-                body.push("  ${io_hdl_wire(i,j)}(0) <= 'X' when is_x($l) or is_x($r) else '1' when unsigned($l) ${ops[j]} unsigned($r) else '0';\n")
+                body.push("  ${io_hdl_wire(i,j)}(0) <= 'X' when is_x($l) or is_x($r) else '1' when $numeric($l) ${ops[j]} $numeric($r) else '0';\n")
             }
         },
         _ => {},

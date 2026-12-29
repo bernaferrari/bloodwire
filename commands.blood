@@ -33,6 +33,9 @@ priv fn commands_collect(mut a:Studio) {
         if n==1 {
             let p=c.parts[a.selected[0]]
             if p.kind!="text" { offer(mut rows,"Explain signal",MenuEntry { label:"Explain signal",glyph:"questionmark.circle",hint:"E" }) }
+            if replace_available(a) { offer(mut rows,"Replace component",MenuEntry {label:"Replace component",glyph:"arrow.triangle.2.circlepath",hint:"X"}) }
+            if arithmetic_mode(p.kind) { offer(mut rows,"Signed mode",MenuEntry {label:if p.signed_mode { "Use unsigned values" } else { "Use signed values" },glyph:"plusminus"}) }
+            if edge_sensitive(p.kind) { offer(mut rows,"Clock edge",MenuEntry {label:if p.falling { "Use rising edge" } else { "Use falling edge" },glyph:"waveform.path.ecg"}) }
             if p.kind=="chip" { offer(mut rows,"Inspect selected",MenuEntry { label:"Inspect live instance",glyph:"cpu" }) }
             if p.kind=="ram" || p.kind=="rom" { offer(mut rows,"Memory viewer",MenuEntry { label:"View memory",glyph:"memorychip" }) }
             if p.kind=="input" || p.kind=="constant" { offer(mut rows,"Value",MenuEntry { label:"Enter value",glyph:"number" }) }
@@ -70,6 +73,7 @@ priv fn commands_collect(mut a:Studio) {
         offer(mut rows,"HDL editor",MenuEntry { label:"HDL editor",glyph:"chevron.left.forwardslash.chevron.right" })
         offer(mut rows,"Gate timing",MenuEntry { label:"Gate timing",glyph:"waveform.path.ecg" })
         offer(mut rows,"Terminal",MenuEntry { label:"Keyboard and terminal",glyph:"terminal" })
+        offer(mut rows,"Test bench",MenuEntry { label:"Test bench",glyph:"checklist",hint:"⌘B" })
         offer(mut rows,"Vectors",MenuEntry { label:"Run test vectors",glyph:"checkmark.circle" })
         offer(mut rows,"Trace view",MenuEntry { label:"Open timing trace",glyph:"waveform.path.ecg" })
         offer(mut rows,"Circuits",MenuEntry { label:"Manage circuits",glyph:"square.stack" })

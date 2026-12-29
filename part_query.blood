@@ -1,0 +1,87 @@
+namespace loom
+
+// The palette and Quick add use the same width and mode qualifiers.
+// A chip name is always matched verbatim against the original query.
+@derive(Copy)
+priv struct PartOptions {
+    bits:u64=0
+    signed_mode:bool=false
+    falling:bool=false
+}
+
+priv struct PartQuery {
+    raw:str=""
+    name:str=""
+    options:PartOptions=PartOptions {}
+    arithmetic:bool=false
+    clocked:bool=false
+    invalid:bool=false
+}
+
+priv fn part_query(raw:str) -> PartQuery {
+    if raw=="" { return PartQuery {} }
+    let q=PartQuery {raw:raw.clone()}
+    let words=raw.split(" ")
+    let i:u64=0
+    while i<words.len() {
+        let s=words[i]
+        i+=1
+        if s=="" { continue }
+        if s=="signed" || s=="unsigned" {
+            q.arithmetic=true
+            q.options.signed_mode=s=="signed"
+            continue
+        }
+        if s=="falling" || s=="rising" {
+            q.clocked=true
+            q.options.falling=s=="falling"
+            if i<words.len() && words[i]=="edge" { i+=1 }
+            continue
+        }
+        let suffix=if s.ends_with("-bit") { 4u64 } else if s.ends_with("bit") { 3u64 } else if s.ends_with("b") { 1u64 } else { 0u64 }
+        let separate=suffix==0 && i<words.len() && (words[i]=="bit" || words[i]=="bits")
+        if suffix>0 || separate {
+            let digits=s[0..s.len()-suffix]
+            if (try std.num.parse_u64(digits)).ok() is .Some(bits) {
+                if bits==0 || bits>64 || (q.options.bits!=0 && q.options.bits!=bits) { q.invalid=true }
+                else { q.options.bits=bits }
+                if separate { i+=1 }
+                continue
+            }
+        }
+        if !q.name.is_empty() { q.name.push(" ") }
+        q.name.push(s)
+    }
+    move q
+}
+
+priv fn preset_match(k:str,title:str,q:PartQuery) -> u64 {
+    if k=="chip" { return part_match(k,title,q.raw) }
+    if q.invalid || q.arithmetic && !arithmetic_mode(k) || q.clocked && !edge_sensitive(k) { return NONE }
+    if q.options.bits>0 && (k is "clock" | "text") { return NONE }
+    if q.options.bits>5 && index_from_ports(k) { return NONE }
+    part_match(k,title,q.name)
+}
+
+priv fn preset_title(title:str,options:PartOptions) -> str {
+    let label=if options.signed_mode { "Signed $title" } else if options.falling { "↓ $title" } else { title.clone() }
+    if options.bits>0 { "${options.bits}b  $label" } else { move label }
+}
+
+priv fn configure_part(mut n:Part,spec:PartOptions) {
+    if n.kind=="chip" { return }
+    if spec.bits!=0 {
+        if index_from_ports(n.kind) { n.ports=1u64<<std.num.min(spec.bits,5u64) }
+        else { n.bits=spec.bits }
+    }
+    n.signed_mode=spec.signed_mode && arithmetic_mode(n.kind)
+    n.falling=spec.falling && edge_sensitive(n.kind)
+}
+
+priv fn tool_part(a:Studio,at:Pt) -> Part {
+    let n=default_part(a.tool,at)
+    configure_part(mut n,a.options)
+    n.turn=a.turn
+    if n.kind=="chip" { n.chip=a.ic }
+    move n
+}

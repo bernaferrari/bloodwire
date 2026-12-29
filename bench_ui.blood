@@ -1,0 +1,308 @@
+namespace loom
+
+priv const BENCH_ROWS:u64=5
+priv const BENCH_COLS:u64=6
+
+priv struct BenchDraft {
+    doc:u64=NONE
+    sheet:u64=NONE
+    circuit:str=""
+    size:u64=0
+    data:VectorSheet=VectorSheet {}
+    source:str=""
+    dirty:bool=false
+}
+
+priv struct TestBench {
+    draft:BenchDraft=BenchDraft {}
+    other:Vec<BenchDraft>=[]
+    run:VectorRun=VectorRun {}
+    selected:u64=0
+    first:u64=0
+    column:u64=0
+    focus:u64=NONE
+    confirm:u64=0
+    note:str=""
+}
+
+priv fn bench_values(sim:Sim,t:VectorSheet) -> Vec<str> {
+    let cells:Vec<str>=[]
+    for i in t.ids { cells.push(lab_cell(signal(sim,i,0))) }
+    move cells
+}
+
+priv fn bench_select(mut b:TestBench,row:u64,col:u64) {
+    if row<b.draft.data.rows.len() {
+        b.selected=row
+        b.first=row/BENCH_ROWS*BENCH_ROWS
+    }
+    b.focus=col
+    if col<b.draft.data.ids.len() { b.column=col/BENCH_COLS*BENCH_COLS }
+}
+
+priv fn bench_case_message(b:TestBench,row:u64,col:u64) -> str {
+    let t=b.draft.data
+    "Case ${row+1}  ·  ${t.names[col]} expected ${t.rows[row][col]}, got ${b.run.rows[row].actual[col]}"
+}
+
+priv fn bench_failure(mut b:TestBench,first:bool) {
+    let count=b.run.rows.len()
+    let start=if first { 0 } else { b.selected }
+    for offset in 0..=count {
+        if count==0 { return }
+        let row=(start+offset)%count
+        for col in b.run.rows[row].failures {
+            if !first && offset==0 && (b.focus==NONE || col<=b.focus) { continue }
+            bench_select(mut b,row,col)
+            return
+        }
+    }
+}
+
+// Evaluation is isolated, including memory and chip instances. Only Replay
+// transfers the freshly computed state to the board, through the chosen row.
+priv fn bench_run(mut a:Studio,replay:bool) {
+    a.problem=""
+    a.bench.confirm=0
+    a.bench.note=""
+    let selected=a.bench.selected
+    let t=a.bench.draft.data
+    if t.error!="" || t.rows.is_empty() { return }
+    // Match the file runner. A hold in the first row uses the current
+    // project input, and subsequent holds use the preceding row.
+    let q=a.p.clone()
+    let sim=Sim {}
+    let run=lab_execute(mut q,a.sheet,t,mut sim,if replay { selected+1 } else { NONE })
+    if run.problem!="" {
+        a.problem=if run.col!=NONE {
+            let n=a.p.sheets[a.sheet].parts[t.ids[run.col]]
+            "Case ${run.row+1}  ·  ${t.names[run.col]} needs a ${width(a.p,n,lab_drive(n),0)}-bit value."
+        } else { run.problem.clone() }
+        let r=run.row
+        let j=run.col
+        a.bench.run=move run
+        bench_select(mut a.bench,r,j)
+        return
+    }
+    if !replay {
+        a.bench.run=move run
+        if a.bench.run.passed<a.bench.run.rows.len() { bench_failure(mut a.bench,true) }
+        else if a.bench.run.checks==0 { a.problem="Enter an expected output to check. A dash skips that output." }
+        return
+    }
+    if selected>=run.rows.len() { return }
+    let failures=run.rows[selected].failures
+    let target=if failures.is_empty() { NONE } else if failures.contains(a.bench.focus) { t.ids[a.bench.focus] } else { t.ids[failures[0]] }
+    // Keep configured clock phase and periods. The explicit test levels
+    // remain visible until the next settle resumes normal clock operation.
+    for id in t.ids {
+        if lab_source(a.p.sheets[a.sheet].parts[id].kind) {
+            a.p.sheets[a.sheet].parts[id].value=q.sheets[a.sheet].parts[id].value
+        }
+    }
+    a.halt()
+    a.deselect()
+    a.sim=move sim
+    a.traces.clear()
+    a.record()
+    let current=a.current_row()
+    if current!=NONE { a.page=current/8 }
+    a.modal=""
+    if target!=NONE { a.choose("Locate",target); a.inspector=true }
+    a.toast=if target==NONE { "Replayed through case ${selected+1}" } else { "Case ${selected+1} failed  ·  Inspect the selected output" }
+}
+
+priv fn bench_bind(mut a:Studio) {
+    let t=a.bench.draft.data
+    let ids:Vec<u64>=[]
+    let problem=lab_columns(a.p.sheets[a.sheet],t.names,mut ids)
+    a.bench.draft.data.error=problem
+    if a.bench.draft.data.error!="" { return }
+    a.bench.draft.data.ids=move ids
+}
+
+priv fn bench_reset(mut a:Studio) {
+    a.problem=""
+    a.bench.selected=0
+    a.bench.first=0
+    a.bench.column=0
+    a.bench.focus=NONE
+    a.bench.confirm=0
+    a.bench.note=""
+    a.bench.run=VectorRun {}
+}
+
+// Capture an editable reference before changing gates. Existing cases remain
+// intact when reopening the same sheet after a circuit edit.
+priv fn bench_template(mut a:Studio,blank:bool) {
+    bench_reset(mut a)
+    a.bench.draft=BenchDraft { doc:a.doc,sheet:a.sheet,circuit:a.p.sheets[a.sheet].name.clone(),source:if blank { "New cases" } else { "Startup · tick 0" } }
+    let t=VectorSheet {}
+    let c=a.p.sheets[a.sheet]
+    for drive in [true,false] {
+        for id in 0..c.parts.len() {
+            let n=c.parts[id]
+            if !(if drive { lab_drive(n) } else { lab_sink(n.kind) }) { continue }
+            t.ids.push(id)
+            t.names.push(lab_safe_label(lab_caption(n,id)))
+        }
+    }
+    if !blank && a.table.ids==t.ids && !a.table.rows.is_empty() {
+        for row in a.table.rows {
+            let cells:Vec<str>=[]
+            for s in row { cells.push(lab_cell(s)) }
+            t.rows.push(move cells)
+        }
+        a.bench.draft.source="Truth table snapshot"
+    } else if blank {
+        let cells:Vec<str>=[]
+        for id in t.ids { cells.push(if lab_drive(c.parts[id]) { "0" } else { "-" }) }
+        t.rows.push(move cells)
+    } else {
+        // Starting cases must be reproducible by the same fresh simulation
+        // as Run all. The live board may have accumulated ticks and writes.
+        let startup=Sim {}
+        settle(a.p,a.sheet,mut startup)
+        t.rows.push(bench_values(startup,t))
+    }
+    a.bench.draft.data=move t
+    bench_bind(mut a)
+    if !blank && a.bench.draft.data.rows.len()<=64 { bench_run(mut a,false) }
+}
+
+// Tab indices change on reorder. Match by document and circuit name.
+// Imported duplicates also need the original index to disambiguate them.
+priv fn bench_matches(a:Studio,d:BenchDraft) -> bool {
+    if d.doc!=a.doc || d.circuit!=a.p.sheets[a.sheet].name { return false }
+    if d.sheet==a.sheet { return true }
+    for j in 0..a.p.sheets.len() {
+        if j!=a.sheet && a.p.sheets[j].name==d.circuit { return false }
+    }
+    true
+}
+
+// Bound inactive grids by count and estimated allocation. A large CSV
+// with one digit per cell still allocates a string slot for each digit.
+priv fn bench_remember(mut b:TestBench,move d:BenchDraft) {
+    if d.doc==NONE || (!d.dirty && d.data.error!="") { return }
+    let size=d.data.ids.len()*64
+    for row in d.data.rows {
+        size+=64+row.len()*32
+        for value in row { if value.len()>23 { size+=value.len() } }
+    }
+    d.size=size
+    b.other.insert(0,move d) ?? return
+    let total=0u64
+    for draft in b.other { total+=draft.size }
+    while b.other.len()>8 || total>33554432 {
+        let evicted=b.other.pop() ?? return
+        total-=evicted.size
+    }
+}
+
+priv fn bench_open(mut a:Studio) {
+    a.halt()
+    a.dialog("Test bench","")
+    bench_reset(mut a)
+    if !bench_matches(a,a.bench.draft) {
+        let old=std.mem.replace(mut a.bench.draft,BenchDraft {})
+        for j in 0..a.bench.other.len() {
+            if bench_matches(a,a.bench.other[j]) {
+                a.bench.draft=a.bench.other.remove(j) ?? return
+                break
+            }
+        }
+        bench_remember(mut a.bench,move old)
+    }
+    if a.bench.draft.doc==NONE { bench_template(mut a,false); return }
+    a.bench.draft.sheet=a.sheet
+    bench_bind(mut a)
+    if a.bench.draft.data.rows.len()<=64 { bench_run(mut a,false) }
+}
+
+priv fn bench_changed(mut a:Studio,row:u64) {
+    a.bench.draft.dirty=true
+    a.bench.draft.data.lines.clear()
+    a.bench.run=VectorRun {}
+    a.bench.note=""
+    a.problem=""
+    a.bench.confirm=0
+    bench_select(mut a.bench,row,NONE)
+}
+
+priv fn bench_edit(mut a:Studio,i:u64,move s:str) {
+    if a.modal!="Test bench" || a.bench.draft.data.error!="" || !bench_matches(a,a.bench.draft) { return }
+    let row=i/256
+    let col=i%256
+    if row>=a.bench.draft.data.rows.len() || col>=a.bench.draft.data.ids.len() { return }
+    if s.len()>160 { a.problem="Use up to 160 characters in a cell."; return }
+    a.bench.draft.data.rows[row][col]=move s
+    bench_changed(mut a,row)
+}
+
+priv fn bench_insert(mut a:Studio,mode:u64) {
+    let n=a.bench.draft.data.rows.len()
+    if n>=4096 { a.problem="Use up to 4,096 cases."; return }
+    let row=if mode==10 { a.bench.selected+1 } else { n }
+    let cells=if mode==9 { bench_values(a.sim,a.bench.draft.data) } else { a.bench.draft.data.rows[a.bench.selected].clone() }
+    if mode==1 {
+        for j in 0..cells.len() {
+            if !lab_drive(a.p.sheets[a.sheet].parts[a.bench.draft.data.ids[j]]) { cells[j]="-" }
+        }
+    }
+    a.bench.draft.data.rows.insert(row,move cells) ?? return
+    bench_changed(mut a,row)
+    if mode==9 { a.bench.note="Captured current pin values only. Add earlier clock edges to reproduce stored state." }
+}
+
+priv fn bench_pick(mut a:Studio,i:u64) {
+    if a.modal!="Test bench" || !bench_matches(a,a.bench.draft) { return }
+    if i is 6 | 7 | 8 {
+        if a.bench.draft.dirty && a.bench.confirm!=i {
+            a.bench.confirm=i
+            a.problem="Replace unsaved cases? Click again to confirm, or save a CSV first."
+            return
+        }
+        a.bench.confirm=0
+        a.problem=""
+        if i==6 { a.request="Bench open" }
+        else { bench_template(mut a,i==8) }
+        return
+    }
+    if i==11 { a.request="Bench save"; a.bench.confirm=0; return }
+    let t=a.bench.draft.data
+    if t.error!="" || t.rows.is_empty() { return }
+    let n=t.rows.len()
+    let row=a.bench.selected
+    let col=a.bench.column
+    match i {
+        0 => bench_run(mut a,false)
+        1 | 9 | 10 => bench_insert(mut a,i)
+        2 => bench_run(mut a,true)
+        3 => bench_failure(mut a.bench,false)
+        4 => if a.bench.first>0 { bench_select(mut a.bench,a.bench.first-BENCH_ROWS,NONE) }
+        5 => if a.bench.first+BENCH_ROWS<n { bench_select(mut a.bench,a.bench.first+BENCH_ROWS,NONE) }
+        12 => if col>0 { a.bench.column-=BENCH_COLS }
+        13 => if col+BENCH_COLS<t.ids.len() { a.bench.column+=BENCH_COLS }
+        14 => if n>1 {
+            let _=a.bench.draft.data.rows.remove(row) ?? return
+            bench_changed(mut a,std.num.min(row,n-2))
+        }
+        15 => bench_select(mut a.bench,0,NONE)
+        16 => bench_select(mut a.bench,n-1,NONE)
+        _ => {
+            if i>=10000 {
+                let r=(i-10000)/256
+                let j=(i-10000)%256
+                if r<n && j<t.ids.len() {
+                    let s=match t.rows[r][j] { "0"=>"1", "1"=>"-", _=>"0" }
+                    bench_edit(mut a,i-10000,move s)
+                }
+            } else if i>=100 && i-100<n {
+                let r=i-100
+                let focus=if r<a.bench.run.rows.len() && !a.bench.run.rows[r].failures.is_empty() { a.bench.run.rows[r].failures[0] } else { NONE }
+                bench_select(mut a.bench,r,focus)
+            }
+        }
+    }
+}

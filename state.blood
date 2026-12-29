@@ -24,6 +24,11 @@ pub struct Studio {
     watch: WatchState = WatchState {}
     trace_offset: u64 = 0
     address: u64 = 0
+    memory: MemoryTools = MemoryTools {}
+    bench: TestBench = TestBench {}
+    gallery: Gallery = Gallery {}
+    demo: Option<Box<Studio>> = .None
+    options: PartOptions = PartOptions {}
     undo: Vec<Revision> = []
     redo: Vec<Revision> = []
     transfer: Transfer = Transfer {}
@@ -94,6 +99,8 @@ priv enum Msg {
     Act(str)
     Pick(str, u64)
     Edit(str)
+    BenchEdit(u64,str)
+    MemoryField(u64,str)
     Query(str)
     HdlChange(u64,ui.FieldChange)
     SketchPointer(ui.InputEvent)
@@ -120,7 +127,8 @@ pub fn Studio.refresh(mut a: Studio) {
     a.traces.clear()
     a.record()
     a.table = truth(a.p,a.sheet)
-    a.page = 0
+    let row=a.current_row()
+    a.page=if row==NONE { 0 } else { row/8 }
     a.column = 0
     a.cycling = false
 }
@@ -128,10 +136,13 @@ pub fn Studio.refresh(mut a: Studio) {
 pub fn Studio.live(mut a: Studio) {
     let root=a.root_sheet()
     settle(a.p,root,mut a.sim)
+    let row=a.current_row()
+    if row!=NONE { a.page=row/8 }
     a.record()
 }
 
 pub fn Studio.halt(mut a: Studio) {
+    a.watch.replaying=false
     a.playing = false
     a.cycling = false
 }
@@ -139,6 +150,7 @@ pub fn Studio.halt(mut a: Studio) {
 pub fn Studio.clear_tool(mut a: Studio) {
     a.tool = ""
     a.turn=0
+    a.options=PartOptions {}
     a.hand = false
     a.branch = 0.0
     a.link = Port {}
@@ -315,7 +327,6 @@ pub fn Studio.apply_row(mut a: Studio, row: u64) {
     for j in 0..a.table.nin {
         a.p.sheets[root].parts[a.table.ids[j]].value = a.table.rows[row][j].value
     }
-    a.page = row/8
     a.live()
 }
 pub fn Studio.current_row(a: Studio) -> u64 {

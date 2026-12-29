@@ -14,6 +14,8 @@ priv fn vhd_clock(mut decl: str, mut body: str, a: Part, i: u64, y: str, stepped
     body.push("    end if;\n  end process;\n  ${y}(0) <= '1' when pos$i >= ${a.clock_low} else '0';\n")
 }
 
+priv fn vhd_edge(a:Part) -> str { if a.falling { "falling_edge" } else { "rising_edge" } }
+
 priv fn vhd_memory(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>, y: str) {
     let size = 1u64 << a.ports
     let addr = ins[0]
@@ -26,7 +28,7 @@ priv fn vhd_memory(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>,
     decl.push("    others => (others => '0'));\n")
     body.push("  $y <= (others => 'X') when is_x($addr) else mem${i}($index);\n")
     if a.kind == "ram" {
-        body.push("  process(${ins[3]}) begin\n    if rising_edge(${ins[3]}(0)) and not is_x($addr) then\n")
+        body.push("  process(${ins[3]}) begin\n    if ${vhd_edge(a)}(${ins[3]}(0)) and not is_x($addr) then\n")
         body.push("      if ${ins[2]}(0) = '1' then mem${i}($index) <= to_x01(${ins[1]});\n")
         body.push("      elsif ${ins[2]}(0) /= '0' then mem${i}($index) <= (others => 'X'); end if;\n")
         body.push("    end if;\n  end process;\n")
@@ -49,7 +51,7 @@ priv fn vhd_storage(mut decl: str, mut body: str, a: Part, i: u64, ins: Vec<str>
         decl.push("  signal state$i : unsigned(63 downto 0) := ${vhd_word(64,seed)};\n")
         body.push("    variable r : unsigned(63 downto 0);\n")
     }
-    body.push("  begin\n    if rising_edge(${clk}(0)) then\n")
+    body.push("  begin\n    if ${vhd_edge(a)}(${clk}(0)) then\n")
     match a.kind {
         "counter" => body.push("      $y <= std_logic_vector(unsigned($y) + 1);\n"),
         "random" => {

@@ -212,7 +212,7 @@ priv fn sim_compile(p: Project, sheet: u64, mut s: Sim, mut ports: Vec<SimInterf
             sim_reject(mut s, "Too many pins")
             return
         }
-        let seq = k is "dlatch" | "dff" | "tff" | "register" | "jkff" | "srff" | "counter" | "random" | "ram" | "shiftreg"
+        let seq = k=="dlatch" || edge_sensitive(k)
         let node = SimNode {
             sheet: sheet, part: i, drivers: Vec.filled(in_count, SimDriver {}),
             ins: Vec.filled(in_count, sim_z()), outs: Vec.filled(out_count, sim_x()),

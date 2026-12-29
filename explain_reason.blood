@@ -27,6 +27,12 @@ priv fn explain_equation(a:Studio,pt:Port) -> str {
     if !target.out || target.id>=a.sim.nodes.len() { return "" }
     let gate=a.sim.nodes[target.id]
     let part=a.p.sheets[gate.sheet].parts[gate.part]
+    if part.signed_mode && gate.ins.len()==2 && gate.ins[0].known && gate.ins[1].known {
+        let x=signed_word(gate.ins[0].value,part.bits)
+        let y=signed_word(gate.ins[1].value,part.bits)
+        let op=if part.kind=="compare" { pin_name(a.p,part,true,target.pin) } else if part.kind=="div" { if target.pin==1 { "rem" } else { "÷" } } else { "×" }
+        return "Signed    $x $op $y"
+    }
     if part.bits!=1 || gate.ins.len()>10 { return "" }
     let op=match part.kind {
         "and" | "nand" => " ∧ "
@@ -126,6 +132,7 @@ priv fn explain_reason(a:Studio,pt:Port) -> str {
     let x=if node.ins.is_empty() { sim_z() } else { node.ins[0] }
     let y=if node.ins.len()<2 { sim_z() } else { node.ins[1] }
     let pin=pt.pin
+    let edge=if n.falling { "falling" } else { "rising" }
     if k is "and" | "nand" | "or" | "nor" | "xor" | "xnor" { return explain_gate(k,n.bits,node.ins,v) }
     if k is "tristate" | "nmos" | "pmos" | "cmos" | "invtri" {
         let on=y.known && y.value==if k=="pmos" { 0 } else { 1 }
@@ -189,19 +196,22 @@ priv fn explain_reason(a:Studio,pt:Port) -> str {
         "encoder" | "priority" => if pin==1 { "Valid is high when at least one input is high." } else { "Return the highest active index. Valid indicates whether a choice exists." }
         "add" => if pin==1 { "Cout indicates that A + B + Cin exceeds ${n.bits} bits." } else { "Add A + B + Cin and keep the low ${n.bits} bits. An open Cin counts as zero." }
         "sub" => if pin==1 { "Bout indicates a borrow from subtracting B and Bin from A." } else { "Compute A − B − Bin in ${n.bits} bits. An open Bin counts as zero." }
+        "mult" if n.signed_mode => if pin==1 { "Hi holds the upper half of the two’s complement product." } else { "Lo holds the low ${n.bits} bits of the two’s complement product." }
+        "div" if n.signed_mode => if pin==1 { "A nonzero remainder takes the sign of the dividend." } else { "Signed division rounds toward zero and wraps to ${n.bits} bits." }
+        "compare" if n.signed_mode => "Test A ${pin_name(a.p,n,true,pin)} B using two’s complement. A set top bit indicates a negative word."
         "mult" => if pin==1 { "Hi takes the upper ${n.bits} bits of A × B." } else { "Lo takes the lower ${n.bits} bits of A × B." }
         "div" => if pin==1 { "Rem is the remainder after dividing A by B." } else { "Quot gives the whole number of times B fits into A." }
         "compare" => "Test A ${pin_name(a.p,n,true,pin)} B as unsigned integers. True gives 1."
         "shift" | "rotate" => "${kind_title(k)} A by N places toward the ${if pin==0 { "left" } else { "right" }}."
         "ashr" => "Shift right by N and fill the vacated bits with the sign bit."
         "barrel" => "Op selects the shift or rotation. N sets the number of places."
-        "counter" => "Count one per rising edge. Overflow wraps back to zero."
-        "random" => "Each rising edge advances the seeded sequence by one word."
-        "shiftreg" => if pin==1 { "MSB reads the top bit of the stored word." } else { "Each rising edge shifts the stored word left and inserts In as bit 0." }
-        "dff" | "register" => "Q stores D on the rising edge. The current D may already have changed."
-        "tff" => "On each rising edge, T toggles the corresponding bits of Q."
-        "jkff" => "At a rising edge, J sets and K clears. Both high toggle the bit."
-        "srff" => "At a rising edge, S sets and R clears. Both high make the bit unknown."
+        "counter" => "Count one per $edge edge. Overflow wraps back to zero."
+        "random" => "Each $edge edge advances the seeded sequence by one word."
+        "shiftreg" => if pin==1 { "MSB reads the top bit of the stored word." } else { "Each $edge edge shifts the stored word left and inserts In as bit 0." }
+        "dff" | "register" => "Q stores D on the $edge edge. The current D may already have changed."
+        "tff" => "On each $edge edge, T toggles the corresponding bits of Q."
+        "jkff" => "At a $edge edge, J sets and K clears. Both high toggle the bit."
+        "srff" => "At a $edge edge, S sets and R clears. Both high make the bit unknown."
         "buffer" => "The buffer repeats the input. Floating bits become unknown."
         _ => if !v.known { "The driver has unresolved bits. Follow the input to find out why." } else { "This component reads the signal from its input without changing it." }
     }

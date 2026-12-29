@@ -185,7 +185,9 @@ priv fn trace_pointer(view:TraceWindow,e:ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Move => .Send(.Pick("Trace hover",if sample==NONE { NONE } else { (e.x*256.0).to_u64() }))
         .Leave | .Cancel => .Send(.Pick("Trace hover",NONE))
-        .Down { button,.. } => if button==.Left && sample!=NONE { .Send(.Pick("Trace mark",sample)) } else { .Pass }
+        .Down { button,.. } => if button==.Left && sample!=NONE {
+            .Send(.Pick(if e.mods.shift { "Trace restore" } else { "Trace mark" },sample))
+        } else { .Pass }
         .Up { .. } => .Take
         _ => .Pass
     }
@@ -213,7 +215,7 @@ priv fn trace_guide(mut c:ui.canvas.Ctx,view:TraceWindow,i:u64,ink:u32,bus:bool)
 
 priv fn trace_cursor_bar(a:Studio,mut v:ui.View<Msg>,view:TraceWindow,lanes:Vec<u64>) {
     let cursor=a.watch.cursor
-    let at=trace_at(cursor,view)
+    let at=trace_display(a,view)
     let anchor=cursor.anchor
     let paired=anchor!=NONE && anchor!=at
     let changed:u64=0
@@ -237,7 +239,7 @@ priv fn trace_cursor_bar(a:Studio,mut v:ui.View<Msg>,view:TraceWindow,lanes:Vec<
                 spring(mut v)
                 icon(mut v,"prev","chevron.left","Previous sample",false,.Pick("Trace seek",0))
                 icon(mut v,"next","chevron.right","Next sample",false,.Pick("Trace seek",1))
-                icon(mut v,"clear","xmark","Clear pins and show latest sample",false,.Pick("Trace live",0))
+                icon(mut v,"clear","xmark","Clear comparison pins",false,.Pick("Trace live",0))
             }
         }
         if paired {
@@ -245,7 +247,9 @@ priv fn trace_cursor_bar(a:Studio,mut v:ui.View<Msg>,view:TraceWindow,lanes:Vec<
             let unit=if at+1==anchor || anchor+1==at { "sample" } else { "samples" }
             sub(mut v,"delta","Δ $delta $unit  ·  $changed changed")
         } else if anchor!=NONE { sub(mut v,"prompt","Hover to compare  ·  Click to pin B") }
+        else if rewind_count(a,false)>0 { sub(mut v,"prompt","Click to pin A  ·  Shift-click to restore") }
         else { sub(mut v,"prompt","Hover to inspect  ·  Click to pin A") }
+        trace_history_controls(a,mut v)
     }
 }
 
@@ -258,13 +262,14 @@ priv fn trace_graph(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: Tr
                 line(mut c, x, 1.0, x, 33.0, stroke(HAIR, 0.75))
             }
             let cursor=a.watch.cursor
-            let at=trace_at(cursor,view)
+            let at=trace_display(a,view)
             trace_guide(mut c,view,cursor.anchor,ACCENT,bits>1)
             if at!=cursor.anchor && (cursor.hover_x!=NONE || cursor.second!=NONE) {
                 trace_guide(mut c,view,at,CYAN,bits>1)
             }
             if bits == 1 { trace_logic(mut c, a, id, view) }
             else { trace_bus(mut c, a, id, view) }
+            if a.watch.ahead>0 { trace_guide(mut c,view,trace_playhead(a),HIGH,bits>1) }
         }
         if bits > 1 {
             v.row("labels", ui.Box { h: .Fill, align: .Center }) { mut v =>
@@ -290,7 +295,7 @@ priv fn trace_lane(mut v:ui.View<Msg>,a:Studio,id:u64,bits:u64,view:TraceWindow)
     let pt=watch_port(a,id)
     let name=watch_name(a,id)
     let cursor=a.watch.cursor
-    let at=trace_at(cursor,view)
+    let at=trace_display(a,view)
     let anchor=cursor.anchor
     let paired=anchor!=NONE && anchor!=at
     let s=a.traces[at][id]
@@ -376,7 +381,9 @@ priv fn trace_view(a: Studio, mut v: ui.View<Msg>) {
     v.row("tracePages", ui.Box { align: .Center, h: fixed(28.0) }) { mut v =>
         let origin=a.watch.cursor.origin
         let range=if view.end==view.first+1 { "1 sample" } else { "#${origin+view.first}–#${origin+view.end-1}" }
-        text(mut v,"range",if buses { "$range  ·  hex" } else { "$range  ·  events" },SOFT)
+        if a.watch.ahead>0 {
+            word(mut v,"range",short(mut v,"$range  ·  At #${origin+trace_playhead(a)}",178.0,12.0),12.0,HIGH,ui.FACE_SEMIBOLD)
+        } else { text(mut v,"range",if buses { "$range  ·  hex" } else { "$range  ·  events" },SOFT) }
         spring(mut v)
         if view.first > 0 { icon(mut v, "older", "chevron.left", "Earlier samples", false, .Act("Trace older")) }
         if view.end < a.traces.len() { icon(mut v, "newer", "chevron.right", "Later samples", false, .Act("Trace newer")) }

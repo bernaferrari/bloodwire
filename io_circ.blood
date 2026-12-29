@@ -246,7 +246,11 @@ priv fn io_convert(n: IoNode, book: IoBook, mut c: Circuit) -> str {
         }
     }
     if kind == "not" && io_num(n,"size",30) != 30 && io_num(n,"size",30) != 20 { return "Unsupported inverter size." }
-    if kind == "compare" && io_get(n,"mode") != "unsigned" { return "Only unsigned comparators are supported." }
+    if kind=="compare" {
+        let mode=io_get(n,"mode")
+        if mode=="twosComplement" || mode=="signed" { a.signed_mode=true }
+        else if mode!="unsigned" { return "Specify unsigned or two’s complement comparison." }
+    }
     if kind == "mux" || kind == "demux" {
         if kind == "demux" && (turn != 0 || io_get(n,"selloc") == "tr") { return "Unsupported demultiplexer orientation." }
         let select = io_num(n,"select",1)
@@ -264,7 +268,10 @@ priv fn io_convert(n: IoNode, book: IoBook, mut c: Circuit) -> str {
         }
         if kind == "ram" && (io_get(n,"asyncread") != "true" || io_get(n,"databus") != "bibus") { return "RAM requires separate data ports and asynchronous read." }
     }
-    if n.attr.contains("trigger") && io_get(n,"trigger") != "rising" { return "Only rising-edge triggering is supported." }
+    if n.attr.contains("trigger") && io_get(n,"trigger")!="rising" {
+        if edge_sensitive(kind) && io_get(n,"trigger")=="falling" { a.falling=true }
+        else { return "Unsupported clock trigger on ${n.name}." }
+    }
     if kind == "counter" && (n.attr.contains("max") && io_hex_word(io_get(n,"max")) != .Some(io_mask(bits)) || n.attr.contains("ongoal") && io_get(n,"ongoal") != "wrap") { return "Counter must wrap at its full width." }
     c.parts.push(move a)
     ""
