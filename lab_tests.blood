@@ -1,0 +1,230 @@
+namespace loom
+test "lab handles formulas, deduplicates terms, rejects malformed tokens" {
+    let p = synthesize("Light = (A and B) | !(A * B)")
+    assert p.sheets.len() == 1
+    assert p.sheets[0].parts.len() == 6
+    assert p.sheets[0].parts[5].label == "Light"
+    for f in ["", "x = ", "(!A", "A B", "X&|A", "🚦","2", "X)", "A+B+"] {
+        assert synthesize(f).sheets.is_empty()
+    }
+    assert synthesize("a ⊕ b' ∧ ¬d").sheets.len() == 1
+}
+test "lab table and expressions" {
+    let p = example(0)
+    let t = truth(p, 0)
+    assert t.nin == 2
+    assert t.rows.len() == 4
+    assert expression(p, 0, 4) == "A ^ B"
+    assert expression(p, 0, 5) == "A & B"
+    assert expression(p, 99, 0).is_empty()
+    assert !truth(example(4), 0).error.is_empty()
+    assert p.sheets[0].parts[0].value == 1
+    assert p.sheets[0].parts[1].value == 0
+}
+test "lab reduces truth tables" {
+    let t = truth(example(0), 0)
+    assert minimized(t, 3) == "A & B"
+    assert minimized(t, 2).contains(" | ")
+    assert minimized(t, 1).is_empty()
+    for i in 0..4 { t.rows[i][3].value = i / 2 }
+    assert minimized(t, 3) == "A"
+    for i in 0..4 { t.rows[i][3].value = 1 }
+    assert minimized(t, 3) == "1"
+}
+
+test "lab every template opens with valid wiring and known outputs" {
+    let names = example_names()
+    for i in 0..names.len() {
+        let p = example(i)
+        assert p.sheets[0].name == names[i]
+        let s = Sim {}
+        settle(p, 0, mut s)
+        assert s.error == ""
+        for j in 0..p.sheets[0].parts.len() {
+            if lab_sink(p.sheets[0].parts[j].kind) {
+                assert signal(s, j, 0).known
+            }
+        }
+    }
+}
+
+test "lab full adder checks both outputs on every row through nested ICs" {
+    let t = truth(example(1), 0)
+    assert t.rows.len() == 8
+    for i in 0..8 {
+        let n = t.rows[i][0].value + t.rows[i][1].value + t.rows[i][2].value
+        assert t.rows[i][3].value == n % 2
+        assert t.rows[i][4].value == n / 2
+    }
+}
+
+test "lab parity enumerates all four bits of a bus" {
+    let t = truth(example(10), 0)
+    assert t.rows.len() == 16
+    for r in t.rows { assert r[1].value == r[0].value.popcount() % 2 }
+    assert minimized(t, 1).is_empty()
+}
+
+test "lab CPU executes an eight-instruction program in a loop" {
+    let p = example(8)
+    let s = Sim {}
+    settle(p, 0, mut s)
+    let program: Vec<u64> = [1, 3, 7, 15, 0, 5, 15, 0]
+    for i in 0..16 {
+        tick(p, 0, mut s)
+        assert signal(s, 10, 0) == Signal { value: program[i % 8] }
+        tick(p, 0, mut s)
+        assert signal(s, 10, 0) == Signal { value: program[i % 8] }
+    }
+}
+
+test "lab matrix and color ROMs loop at their intended period" {
+    let examples: Vec<u64> = [5, 6, 9]
+    for i in examples {
+        let p = example(i)
+        let s = Sim {}
+        settle(p, 0, mut s)
+        let start = signal(s, 3, 0)
+        let length: u64 = match i { 5 => 4, 6 => 8, _ => 6 }
+        for step in 1..=length {
+            tick(p, 0, mut s)
+            tick(p, 0, mut s)
+            let next = signal(s, 3, 0)
+            assert next.known
+            if step == length { assert next == start }
+            else { assert next != start }
+        }
+    }
+}
+
+test "lab synthesis respects precedence and reuses input pins" {
+    let p = synthesize("F = A | B ^ C & !A")
+    let t = truth(p, 0)
+    assert t.nin == 3
+    assert t.rows.len() == 8
+    for r in t.rows {
+        let a = r[0].value
+        let b = r[1].value
+        let c = r[2].value
+        assert r[3].value == (a | (b ^ (c & (1 - a))))
+    }
+}
+
+test "lab vector files support escaped CSV and compact one-bit notation" {
+    let p = example(0)
+    let csv_text = table_csv(truth(p, 0))
+    assert csv_text.starts_with("A,B,Sum,Carry\r\n")
+    assert vectors(p, 0, csv_text)[0] == "4/4 rows passed · 8 checks"
+    let txt = "# Test both bits\nA B Sum Carry\n00 -> 00\n01 -> 10\n1 0 1 -\n11 -> ?1"
+    assert vectors(p, 0, txt)[0] == "4/4 rows passed · 6 checks"
+    p.sheets[0].parts[0].label = "A, \"first\""
+    p.sheets[0].parts[1].label = "=B"
+    let exported = table_csv(truth(p, 0))
+    assert exported.contains("'=B")
+    assert vectors(p, 0, exported)[0] == "4/4 rows passed · 8 checks"
+}
+
+test "lab vectors diagnose missing pins, out-of-range fields and wrong values" {
+    let p = example(0)
+    assert vectors(p, 0, "C Sum\n0 1")[0].contains("No pin")
+    assert vectors(p, 0, "A Sum\n2 0")[0].contains("1-bit")
+    let report = vectors(p, 0, "A Sum\n0 1")
+    assert report[0].starts_with("0/1")
+    assert report[1] == "Line 2 · Sum expected 1, got 0"
+    assert vectors(p, 0, "A Sum\n0 -")[0].contains("expected output")
+}
+
+test "lab vectors drive clock edges and hold previous values" {
+    let p = example(7)
+    let txt = "Address Data Write Pulse Read\n0 0xF 1 0 10\n* - - 1 15\n1 0b10 0 0 11\n0 0 0 1 15"
+    assert vectors(p, 0, txt)[0] == "4/4 rows passed · 4 checks"
+    assert p.sheets[0].parts[1].value == 7
+}
+
+test "lab latch retains its bit and excludes feedback from static analysis" {
+    let p = example(3)
+    assert !truth(p, 0).error.is_empty()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 4, 0) == Signal { value: 1 }
+    p.sheets[0].parts[1].value = 0
+    settle(p, 0, mut s)
+    assert signal(s, 4, 0) == Signal { value: 1 }
+    p.sheets[0].parts[0].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 4, 0) == Signal { value: 0 }
+}
+
+test "lab majority is high exactly when two or more switches are on" {
+    let t = truth(example(11), 0)
+    assert t.rows.len() == 8
+    for row in t.rows {
+        assert (row[3].value == 1) == (row[0].value + row[1].value + row[2].value >= 2)
+    }
+}
+
+test "lab six-input reduction keeps the highest bit of the cover" {
+    let t = truth(synthesize("A & B & C & D & E & F"), 0)
+    assert t.rows.len() == 64
+    assert minimized(t, 6) == "A & B & C & D & E & F"
+}
+
+test "lab expression preserves labels, negation, grouping and feedback" {
+    let p = synthesize("!(A & (B | C))")
+    assert expression(p, 0, p.sheets[0].parts.len() - 1) == "!(A & (B | C))"
+    let q = synthesize("A")
+    q.sheets[0].parts[0].label = "(X) (Y)"
+    assert expression(q, 0, 1) == "(X) (Y)"
+    assert expression(example(3), 0, 4).contains("feedback")
+    let r = example(0)
+    r.sheets[0].parts[2].kind = "xnor"
+    assert expression(r, 0, 4) == "!(A ^ B)"
+    r.sheets[0].parts[2].kind = "shiftreg"
+    assert !truth(r, 0).error.is_empty()
+}
+
+test "lab feedback through named tunnels is excluded from truth rows" {
+    let p = Project { sheets: [Circuit {
+        name: "Loop",
+        parts: [
+            Part { kind: "tunnel", label: "T", x: 0.0, y: 0.0 },
+            Part { kind: "not", x: 160.0, y: 0.0 },
+            Part { kind: "tunnel", label: "T", x: 320.0, y: 0.0 },
+            Part { kind: "output", x: 320.0, y: 160.0 },
+        ],
+        wires: [Wire { src: 0, dst: 1 }, Wire { src: 1, dst: 2 }, Wire { src: 1, dst: 3 }],
+    }] }
+    assert !truth(p, 0).error.is_empty()
+}
+
+test "lab all native examples round trip, including 64-bit ROM data" {
+    for i in 0..example_names().len() {
+        let file = write_project(example(i))
+        let parsed = read_project(file)
+        assert parsed.error == ""
+        assert write_project(parsed.project) == file
+    }
+}
+
+test "lab supported schematic examples keep their behavior on reimport" {
+    let examples: Vec<u64> = [0, 1, 3, 10, 11]
+    for i in examples {
+        let p = example(i)
+        let loaded = read_project(to_circ(p))
+        assert loaded.error == ""
+        if i == 3 {
+            let sequence = "Reset Set Q\n01 -> 1\n00 -> 1\n10 -> 0\n00 -> 0"
+            assert vectors(loaded.project, 0, sequence)[0] == "4/4 rows passed · 4 checks"
+        } else {
+            let before = truth(p, 0)
+            let after = truth(loaded.project, 0)
+            assert !before.rows.is_empty() && before.rows == after.rows
+            assert before.headers == after.headers
+        }
+    }
+}
+
+test "lab cached expressions are independent across outputs" {
+    let t = truth(example(0), 0)
+    assert t.exprs == ["", "", "A ^ B", "A & B"]
+}

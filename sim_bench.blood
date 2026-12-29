@@ -1,0 +1,105 @@
+namespace loom
+
+// These fixtures use the same parts and event queue as the editor. Setup is
+// outside the timed loop. Each checksum consumes the far end of the design.
+priv fn sim_fixture_part(kind: str, bits: u64, value: u64) -> Part {
+    Part { kind: kind.clone(), x: 0.0, y: 0.0, bits, value }
+}
+
+priv fn ripple_fixture() -> Project {
+    let c = Circuit { name: "Ripple", parts: [
+        sim_fixture_part("power", 64, 0),
+        sim_fixture_part("ground", 64, 0),
+        sim_fixture_part("splitter", 64, 0),
+        sim_fixture_part("splitter", 64, 0),
+        sim_fixture_part("input", 1, 0),
+        sim_fixture_part("join", 64, 0),
+    ], wires: [Wire { src: 0, dst: 2 }, Wire { src: 1, dst: 3 }] }
+    let carry: u64 = 4
+    for i in 0..64 {
+        let base = c.parts.len()
+        for gate in ["xor", "and", "xor", "and", "or"] {
+            c.parts.push(sim_fixture_part(gate, 1, 0))
+        }
+        for j in 0..2 {
+            c.wires.push(Wire { src: 2, pin: i, dst: base + j })
+            c.wires.push(Wire { src: 3, pin: i, dst: base + j, slot: 1 })
+            c.wires.push(Wire { src: base, dst: base + 2 + j })
+            c.wires.push(Wire { src: carry, dst: base + 2 + j, slot: 1 })
+        }
+        c.wires.push(Wire { src: base + 2, dst: 5, slot: i })
+        c.wires.push(Wire { src: base + 1, dst: base + 4 })
+        c.wires.push(Wire { src: base + 3, dst: base + 4, slot: 1 })
+        carry = base + 4
+    }
+    Project { sheets: [move c] }
+}
+
+priv fn pipeline_fixture() -> Project {
+    let c = Circuit { name: "Pipeline", parts: [
+        sim_fixture_part("clock", 1, 0), sim_fixture_part("input", 32, 0),
+    ] }
+    for j in 0..1024 {
+        let i = c.parts.len()
+        c.parts.push(sim_fixture_part("register", 32, (j + 1) % 2))
+        c.wires.push(Wire { src: 0, dst: i, slot: 1 })
+        c.wires.push(Wire { src: i - 1, dst: i })
+    }
+    Project { sheets: [move c] }
+}
+
+pub fn bench_sim_ripple64(mut b: std.perf.Bencher) -> u64 {
+    let p = ripple_fixture()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    let total: u64 = 0
+    while b.step() {
+        p.sheets[0].parts[4].value ^= 1
+        settle(p, 0, mut s)
+        total = std.u64.wrapping_add(total, signal(s, 5, 0).value)
+    }
+    total
+}
+
+pub fn bench_sim_pipeline1024(mut b: std.perf.Bencher) -> u64 {
+    let p = pipeline_fixture()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    let total: u64 = 0
+    while b.step() {
+        p.sheets[0].parts[1].value ^= 1
+        tick(p, 0, mut s)
+        tick(p, 0, mut s)
+        total += signal(s, 1025, 0).value
+    }
+    total
+}
+
+pub fn bench_sim_compile1024(mut b: std.perf.Bencher) -> u64 {
+    let p = pipeline_fixture()
+    let total: u64 = 0
+    while b.step() {
+        let s = Sim {}
+        settle(p, 0, mut s)
+        total += signal(s, 2, 0).value
+    }
+    total
+}
+
+test "benchmark fixtures propagate through every stage" {
+    let p = ripple_fixture()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 5, 0) == sim_word(std.u64.MAX)
+    p.sheets[0].parts[4].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 5, 0) == sim_word(0)
+    assert signal(s, 325, 0) == sim_word(1)
+    assert s.error.is_empty()
+    let pipe = pipeline_fixture()
+    let state = Sim {}
+    tick(pipe, 0, mut state)
+    assert signal(state, 1025, 0) == sim_word(1)
+    assert signal(state, 2, 0) == sim_word(0)
+    assert state.error.is_empty()
+}

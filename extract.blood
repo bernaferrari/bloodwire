@@ -1,0 +1,138 @@
+namespace loom
+
+@derive(Copy, Eq, Hash)
+priv struct Boundary {
+    src: u64
+    pin: u64
+}
+
+priv fn terminal_part(kind: str) -> bool {
+    kind is "input" | "button" | "output" | "led" | "probe" | "hex" | "seven" | "rgb" | "matrix"
+}
+
+priv fn boundary_name(p: Project, sheet: u64, w: Wire, input: bool, i: u64) -> str {
+    let src = p.sheets[sheet].parts[w.src]
+    let dst = p.sheets[sheet].parts[w.dst]
+    if !input && terminal_part(dst.kind) && !dst.label.is_empty() { return dst.label.clone() }
+    if !src.label.is_empty() {
+        if outputs(p, src) == 1 { return src.label.clone() }
+        return "${src.label} ${pin_name(p, src, true, w.pin)}"
+    }
+    if src.kind == "chip" || outputs(p, src) > 1 { return pin_name(p, src, true, w.pin) }
+    if input { "In ${i + 1}" } else { "Out ${i + 1}" }
+}
+
+/// Replace a selection with one instance. Endpoints stay on the original
+/// sheet, so selecting everything keeps its public interface and controls.
+/// Construct both sheets off to the side until all checks have passed.
+pub fn extract(mut p: Project, sheet: u64, selected: Vec<u64>, name: str) -> str {
+    if sheet >= p.sheets.len() { return "Missing sheet" }
+    let title = name.trim()
+    if title.is_empty() { return "Enter a name for the chip" }
+    for c in p.sheets {
+        if c.name == title { return "Choose a unique chip name" }
+    }
+    let count = p.sheets[sheet].parts.len()
+    let inside = Vec.filled(count, false)
+    for i in selected {
+        if i >= count { return "Selection no longer exists" }
+        inside[i] = !terminal_part(p.sheets[sheet].parts[i].kind)
+    }
+    let child = Circuit { name: move title }
+    let parent = Circuit { name: p.sheets[sheet].name.clone() }
+    let ids: Vec<u64> = []
+    let tunnels: Map<str, bool> = Map.new()
+    let left = 1.0e12
+    let right = -1.0e12
+    let top = 1.0e12
+    let bottom = -1.0e12
+    for i in 0..count {
+        let a = p.sheets[sheet].parts[i]
+        if a.kind == "tunnel" && !a.label.is_empty() {
+            if tunnels.lookup(a.label) is .Some(side) && side != inside[i] {
+                return "Select all tunnels named ${a.label} together"
+            }
+            tunnels.insert(a.label.clone(), inside[i])
+        }
+        if inside[i] {
+            left = std.num.min(left, a.x)
+            right = std.num.max(right, a.x)
+            top = std.num.min(top, a.y)
+            bottom = std.num.max(bottom, a.y)
+            ids.push(child.parts.len())
+            child.parts.push(a.clone())
+        } else {
+            ids.push(parent.parts.len())
+            parent.parts.push(a.clone())
+        }
+    }
+    if child.parts.is_empty() { return "Select some logic to put inside the chip" }
+    let cx = snap((left + right) / 2.0)
+    let cy = snap((top + bottom) / 2.0)
+    let instance = parent.parts.len()
+    let nets: Map<Boundary, Wire> = Map.new()
+    for w in p.sheets[sheet].wires {
+        if w.src >= count || w.dst >= count { return "Repair broken wires first" }
+        if inside[w.src] == inside[w.dst] {
+            let local = Wire { src: ids[w.src], dst: ids[w.dst], ..w }
+            if inside[w.src] { child.wires.push(local) } else { parent.wires.push(local) }
+        } else {
+            let src = p.sheets[sheet].parts[w.src]
+            let dst = p.sheets[sheet].parts[w.dst]
+            if w.pin >= outputs(p, src) || w.slot >= inputs(p, dst) { return "Repair broken pins first" }
+            if width(p, src, true, w.pin) != width(p, dst, false, w.slot) { return "Match wire widths first" }
+            let key = Boundary { src: w.src, pin: w.pin }
+            if !nets.contains(key) || dst.kind == "output" { nets.insert(key, w) }
+        }
+    }
+    if nets.is_empty() { return "Connect the selection to an input or output first" }
+
+    // One terminal per source pin, independent of wire order and fan-out.
+    let ports: Map<Boundary, u64> = Map.new()
+    let base = child.parts.len()
+    let input_count: u64 = 0
+    let output_count: u64 = 0
+    for i in 0..count {
+        let a = p.sheets[sheet].parts[i]
+        for j in 0..outputs(p, a) {
+            let key = Boundary { src: i, pin: j }
+            let .Some(w) = nets.lookup(key) else { continue }
+            let input = !inside[i]
+            let pin = if input { input_count } else { output_count }
+            let label = boundary_name(p, sheet, w, input, pin)
+            let part = Part {
+                kind: if input { "input" } else { "output" },
+                label: move label, bits: width(p, a, true, j),
+                x: if input { left - 224.0 } else { right + 224.0 }, y: cy + pin.to_f64() * 128.0,
+            }
+            let id = child.parts.len()
+            child.parts.push(move part)
+            if input {
+                ports.insert(key, id)
+                parent.wires.push(Wire { src: ids[i], pin: j, dst: instance, slot: pin })
+                input_count += 1
+            } else {
+                ports.insert(key, pin)
+                child.wires.push(Wire { src: ids[i], pin: j, dst: id })
+                output_count += 1
+            }
+        }
+    }
+    for i in base..child.parts.len() {
+        let n = if child.parts[i].kind == "input" { input_count } else { output_count }
+        child.parts[i].y -= (n - 1).to_f64() * 64.0
+    }
+    for w in p.sheets[sheet].wires {
+        if inside[w.src] == inside[w.dst] { continue }
+        let pin = ports.get(Boundary { src: w.src, pin: w.pin }) ?? return "Missing chip pin"
+        if inside[w.src] {
+            parent.wires.push(Wire { src: instance, pin: pin, dst: ids[w.dst], slot: w.slot })
+        } else {
+            child.wires.push(Wire { src: pin, dst: ids[w.dst], slot: w.slot })
+        }
+    }
+    parent.parts.push(Part { kind: "chip", chip: p.sheets.len(), x: cx, y: cy })
+    p.sheets[sheet] = move parent
+    p.sheets.push(move child)
+    ""
+}

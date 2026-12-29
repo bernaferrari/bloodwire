@@ -1,0 +1,95 @@
+namespace loom
+
+/// Failed imports never supply a partial project. The editor can keep the
+/// previous document and its undo stack until the entire file is validated.
+pub struct Import {
+    pub project: Project
+    pub native: bool = false
+    pub error: str = ""
+    pub warnings: Vec<str> = []
+}
+
+priv fn io_error(message: str) -> Import {
+    Import { project: Project { sheets: [] }, error: message.clone() }
+}
+
+pub fn write_project(p: Project) -> str { std.json.encode(p) }
+
+pub fn read_project(text: str) -> Import {
+    if text.len() > 16777216 { return io_error("Project exceeds 16 MiB.") }
+    let raw = text.trim()
+    let src = if raw.starts_with("\u{feff}") { raw[3..raw.len()].trim() } else { raw.clone() }
+    if src.starts_with("<") { return io_import_circ(src) }
+    let .Ok(p) = try std.json.decode<Project>(src) else { return io_import_forge(src) }
+    let problem = io_validate(p)
+    if !problem.is_empty() { return io_error(problem) }
+    Import { project: move p, native: true }
+}
+
+priv fn io_coordinate(x: f64) -> bool { x >= -10000000.0 && x <= 10000000.0 }
+
+/// Expand only the counts, never the instances. Even a tiny hierarchy can
+/// otherwise allocate exponential state during simulation.
+priv fn io_cost(p: Project, i: u64, depth: u64, mut cost: Vec<u64>) -> u64 {
+    if depth >= 64 || cost[i] == std.u64.MAX { return std.u64.MAX }
+    if cost[i] > 0 { return cost[i] }
+    cost[i] = std.u64.MAX
+    let sheet = p.sheets[i]
+    let total = 1 + sheet.parts.len() + sheet.wires.len()
+    for a in sheet.parts {
+        if a.kind == "chip" {
+            let count = io_cost(p, a.chip, depth + 1, mut cost)
+            if count == std.u64.MAX { return count }
+            total += count
+        }
+        if a.kind == "ram" || a.kind == "rom" { total += (1u64 << a.ports) / 32 }
+        if total > 250000 { return 250001 }
+    }
+    cost[i] = total
+    total
+}
+
+priv fn io_gate(k: str) -> bool {
+    k == "and" || k == "or" || k == "xor" || k == "xnor" || k == "nand" || k == "nor"
+}
+
+pub fn io_validate(p: Project) -> str {
+    if p.version != 1 { return "Unsupported project version ${p.version}." }
+    if p.sheets.is_empty() || p.sheets.len() > 256 { return "A project needs 1 to 256 circuits." }
+    let library = kinds()
+    for c in p.sheets {
+        if c.name.len() > 1024 || c.parts.len() > 50000 || c.wires.len() > 100000 { return "Circuit exceeds size limits." }
+        for a in c.parts {
+            if a.kind == "chip" {
+                if a.chip >= p.sheets.len() { return "${c.name} references a missing chip." }
+            } else if !library.contains(a.kind) { return "Unsupported component '${a.kind}'." }
+            if a.label.len() > 8192 || !io_coordinate(a.x) || !io_coordinate(a.y) || a.turn > 3 {
+                return "Invalid component label, position or rotation in ${c.name}."
+            }
+            if a.bits < 1 || a.bits > 64 { return "Use 1 to 64 bits for ${a.kind}." }
+            if io_gate(a.kind) || a.kind == "encoder" || a.kind == "priority" || a.kind == "decoder" {
+                if a.ports < 2 || a.ports > 8 { return "Use 2 to 8 ports for ${a.kind}." }
+            }
+            if a.kind == "ram" || a.kind == "rom" {
+                if a.ports < 1 || a.ports > 16 || a.data.len() > (1u64 << a.ports) { return "Invalid memory address width or contents." }
+            }
+        }
+    }
+    let cost = Vec.filled<u64>(p.sheets.len(), 0)
+    for i in 0..p.sheets.len() {
+        let count = io_cost(p, i, 0, mut cost)
+        if count == std.u64.MAX { return "Chip hierarchy is recursive or too deep." }
+        if count > 250000 { return "Chip hierarchy exceeds the simulation limit." }
+    }
+    for c in p.sheets {
+        for w in c.wires {
+            if w.src >= c.parts.len() || w.dst >= c.parts.len() || !io_coordinate(w.bend) {
+                return "Invalid wire endpoints in ${c.name}."
+            }
+            if w.pin >= outputs(p, c.parts[w.src]) || w.slot >= inputs(p, c.parts[w.dst]) {
+                return "Wire refers to a missing pin in ${c.name}."
+            }
+        }
+    }
+    ""
+}

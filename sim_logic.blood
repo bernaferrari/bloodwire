@@ -1,0 +1,292 @@
+namespace loom
+
+priv fn sim_drive(mut node: SimNode, pin: u64, value: Signal) {
+    if node.outs[pin] != value {
+        node.outs[pin] = value
+        node.changed = true
+    }
+}
+
+priv fn sim_fill(mut node: SimNode, value: Signal) {
+    for pin in 0..node.outs.len() { sim_drive(mut node, pin, value) }
+}
+
+priv fn sim_unknown(x: Signal) -> u64 {
+    if x.known { 0 } else if x.unknown == 0 { std.u64.MAX } else { x.unknown }
+}
+
+priv fn sim_logic_gate(kind: str, ins: Vec<Signal>, mask: u64) -> Signal {
+    let all = kind == "and" || kind == "nand"
+    let any = kind == "or" || kind == "nor"
+    let value = if all { mask } else { 0 }
+    let unknown: u64 = 0
+    for v in ins {
+        if v.fault { return sim_fault() }
+        let x = sim_unknown(v)
+        unknown |= x
+        if all {
+            value &= v.value | x
+        } else if any {
+            value |= v.value
+        } else {
+            value ^= v.value
+        }
+    }
+    // A known zero determines AND even if another input is floating.
+    // Similarly a known one determines OR on that lane.
+    if all { unknown &= value }
+    if any { unknown &= ~value }
+    if kind is "nand" | "nor" | "xnor" { value = ~value }
+    sim_partial(value, unknown, mask)
+}
+
+priv fn sim_arithmetic(mut node: SimNode, kind: str, bits: u64, mask: u64) {
+    let valid = true
+    for i in 0..node.ins.len() {
+        if node.ins[i].fault {
+            sim_fill(mut node, sim_fault())
+            return
+        }
+        if !node.ins[i].known && !(i == 2 && node.drivers[i].is_empty()) { valid = false }
+    }
+    if !valid {
+        sim_fill(mut node, sim_x())
+        return
+    }
+    let x = node.ins[0].value
+    let y = node.ins[1].value
+    match kind {
+        "add" => {
+            let (sum, carry) = std.u64.add_carry(x, y, node.ins[2].value)
+            sim_drive(mut node, 0, sim_word(sum & mask))
+            sim_drive(mut node, 1, sim_bool(sum > mask || carry != 0))
+        },
+        "sub" => {
+            let (diff, borrow) = std.u64.sub_borrow(x, y, node.ins[2].value)
+            sim_drive(mut node, 0, sim_word(diff & mask))
+            sim_drive(mut node, 1, sim_word(borrow))
+        },
+        "mult" => {
+            let product = std.u64.mul_wide(x, y)
+            let high = if bits == 64 { product.hi } else { (product.hi << (64 - bits)) | (product.lo >> bits) }
+            sim_drive(mut node, 0, sim_word(product.lo & mask))
+            sim_drive(mut node, 1, sim_word(high & mask))
+        },
+        "div" => {
+            if y == 0 {
+                sim_fill(mut node, sim_fault())
+            } else {
+                sim_drive(mut node, 0, sim_word(x / y))
+                sim_drive(mut node, 1, sim_word(x % y))
+            }
+        },
+        "compare" => {
+            sim_drive(mut node, 0, sim_bool(x > y))
+            sim_drive(mut node, 1, sim_bool(x == y))
+            sim_drive(mut node, 2, sim_bool(x < y))
+        },
+        "rotate" => {
+            let amount = y % bits
+            let other = (bits - amount) % bits
+            sim_drive(mut node, 0, sim_word(((x << amount) | (x >> other)) & mask))
+            sim_drive(mut node, 1, sim_word(((x >> amount) | (x << other)) & mask))
+        },
+        _ => {
+            sim_drive(mut node, 0, sim_word((x << y) & mask))
+            sim_drive(mut node, 1, sim_word(x >> y))
+        },
+    }
+}
+
+priv fn sim_state_value(v: Signal) -> Signal {
+    if v.floating { sim_x() } else { v }
+}
+
+priv fn sim_encode(kind: str, mut node: SimNode) {
+    let index: u64 = 0
+    let high: u64 = 0
+    let uncertain = false
+    for j in 0..node.ins.len() {
+        let v = node.ins[j]
+        if v.fault {
+            sim_fill(mut node, sim_fault())
+            return
+        }
+        if !v.known { uncertain = true }
+        if v.value != 0 {
+            index = j
+            high += 1
+            if kind == "priority" { uncertain = false }
+        }
+    }
+    if kind == "encoder" && high > 1 {
+        sim_fill(mut node, sim_fault())
+    } else {
+        sim_drive(mut node, 0, if uncertain { sim_x() } else { sim_word(index) })
+        sim_drive(mut node, 1, if uncertain && high == 0 { sim_x() } else { sim_bool(high > 0) })
+    }
+}
+
+priv fn sim_eval(mut n: SimNode, a: Part, ticks: u64) {
+    n.changed = false
+    let k = a.kind
+    let bits = sim_bits(a)
+    let mask = sim_mask(bits)
+    let x = if n.ins.is_empty() { sim_z() } else { n.ins[0] }
+    let y = if n.ins.len() < 2 { sim_z() } else { n.ins[1] }
+    match k {
+        "text" => {},
+        "input" => sim_drive(mut n, 0, if n.ins.is_empty() { sim_word(a.value & mask) } else { x }),
+        "constant" | "button" => sim_drive(mut n, 0, sim_word(a.value & mask)),
+        "ground" => sim_drive(mut n, 0, sim_word(0)),
+        "power" => sim_drive(mut n, 0, sim_word(mask)),
+        "clock" => sim_drive(mut n, 0, sim_word((a.value ^ ticks) & 1)),
+        "output" | "led" | "probe" | "hex" | "seven" | "rgb" | "matrix" | "tunnel" => sim_drive(mut n, 0, x),
+        "chip" => {
+            let nin = n.ins.len() - n.visible
+            for j in 0..n.ins.len() {
+                let v = n.ins[j]
+                sim_drive(mut n, if j < nin { n.visible + j } else { j - nin }, v)
+            }
+        },
+        "buffer" => sim_drive(mut n, 0, sim_state_value(x)),
+        "not" => sim_drive(mut n, 0, if x.fault { x } else { sim_partial(~x.value, sim_unknown(x), mask) }),
+        "neg" => sim_drive(mut n, 0, if x.fault { x } else if x.known { sim_word(std.u64.wrapping_neg(x.value) & mask) } else { sim_x() }),
+        "and" | "or" | "xor" | "nand" | "nor" | "xnor" => {
+            let v = sim_logic_gate(k, n.ins, mask)
+            sim_drive(mut n, 0, v)
+        },
+        "tristate" => {
+            let val = if !y.known { sim_state_value(y) } else if y.value == 0 { sim_z() } else { x }
+            sim_drive(mut n, 0, val)
+        },
+        "odd" | "even" | "popcount" => {
+            let v = sim_state_value(x)
+            if x.known {
+                let count = std.u64.popcount(x.value)
+                v = if k == "popcount" { sim_word(count) } else { sim_bool((count % 2 == 1) == (k == "odd")) }
+            }
+            sim_drive(mut n, 0, v)
+        },
+        "pullup" | "pulldown" => {
+            let fallback = if k == "pullup" { mask } else { 0 }
+            sim_drive(mut n, 0, if x.floating { sim_word(fallback) } else { x })
+        },
+        "reverse" => {
+            let val = std.u64.reverse_bits(x.value) >> (64 - bits)
+            let unknown = std.u64.reverse_bits(sim_unknown(x)) >> (64 - bits)
+            sim_drive(mut n, 0, if x.fault { x } else { sim_partial(val, unknown, mask) })
+        },
+        "splitter" => {
+            for j in 0..bits {
+                let v = if x.floating || x.fault { x } else { sim_partial(x.value >> j, sim_unknown(x) >> j, 1) }
+                sim_drive(mut n, j, v)
+            }
+        },
+        "join" => {
+            let val: u64 = 0
+            let unknown: u64 = 0
+            for j in 0..bits {
+                let v = n.ins[j]
+                if v.fault {
+                    sim_drive(mut n, 0, sim_fault())
+                    return
+                }
+                val |= v.value << j
+                if !v.known { unknown |= 1 << j }
+            }
+            sim_drive(mut n, 0, sim_partial(val, unknown, mask))
+        },
+        "mux" => {
+            let sel = n.ins[2]
+            let result = if sel.fault { sim_fault() } else if sel.known { n.ins[sel.value] } else if x == y { x } else { sim_x() }
+            sim_drive(mut n, 0, result)
+        },
+        "demux" => {
+            for j in 0..2 {
+                let result = if !y.known { sim_state_value(y) } else if y.value == j { x } else { sim_word(0) }
+                sim_drive(mut n, j, result)
+            }
+        },
+        "decoder" => {
+            for j in 0..n.outs.len() {
+                sim_drive(mut n, j, if x.known { sim_bool(x.value == j) } else { sim_state_value(x) })
+            }
+        },
+        "encoder" | "priority" => sim_encode(k, mut n),
+        "add" | "sub" | "mult" | "div" | "compare" | "shift" | "rotate" => sim_arithmetic(mut n, k, bits, mask),
+        "shiftreg" => {
+            let v = n.stored
+            sim_drive(mut n, 0, v)
+            let msb = if v.fault { v } else { sim_partial(v.value >> (bits - 1), sim_unknown(v) >> (bits - 1), 1) }
+            sim_drive(mut n, 1, msb)
+        },
+        "dff" | "tff" | "jkff" | "srff" | "counter" | "register" | "random" => {
+            let v = n.stored
+            sim_drive(mut n, 0, v)
+        },
+        "ram" | "rom" => {
+            let v = sim_state_value(x)
+            if x.known {
+                let init = if x.value < a.data.len() { a.data[x.value] & mask } else { 0 }
+                v = n.memory.lookup(x.value) ?? sim_word(init)
+            }
+            sim_drive(mut n, 0, v)
+        },
+        _ => sim_fill(mut n, sim_fault()),
+    }
+}
+
+priv fn sim_capture(mut n: SimNode, a: Part) -> bool {
+    let now = n.ins[n.ins.len() - 1]
+    let rising = n.last_clock.known && n.last_clock.value == 0 && now.known && now.value == 1
+    n.last_clock = now
+    if !rising { return false }
+    let mask = sim_mask(sim_bits(a))
+    let x = n.ins[0]
+    let q = n.stored
+    match a.kind {
+        "ram" => {
+            let we = n.ins[2]
+            if !x.known || (we.known && we.value == 0) { return false }
+            let v = if we.known { sim_state_value(n.ins[1]) } else { sim_state_value(we) }
+            n.memory.insert(x.value, v)
+            return true
+        },
+        "counter" => n.stored = sim_word(std.u64.wrapping_add(q.value, 1) & mask),
+        "random" => {
+            // Deterministic stream, replayable by resetting the circuit.
+            let state = n.random_state
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            n.random_state = state
+            n.stored = sim_word(state & mask)
+        },
+        "shiftreg" => {
+            let next = (q.value << 1) | x.value
+            let unknown = (sim_unknown(q) << 1) | (sim_unknown(x) & 1)
+            n.stored = if x.fault || q.fault { sim_fault() } else { sim_partial(next, unknown, mask) }
+        },
+        "dff" | "register" => n.stored = sim_state_value(x),
+        "tff" => {
+            if q.fault || x.fault { n.stored = sim_fault() }
+            else { n.stored = sim_partial(q.value ^ x.value, sim_unknown(x) | sim_unknown(q), mask) }
+        },
+        "jkff" | "srff" => {
+            let y = n.ins[1]
+            if x.fault || y.fault {
+                n.stored = sim_fault()
+            } else if !x.known || !y.known {
+                n.stored = sim_x()
+            } else {
+                let invalid = if a.kind == "srff" { x.value & y.value } else { 0 }
+                let next = (x.value & ~q.value) | (~y.value & q.value)
+                let uncertain = sim_unknown(q) & ~(x.value ^ y.value)
+                n.stored = sim_partial(next, invalid | uncertain, mask)
+            }
+        },
+        _ => {},
+    }
+    n.stored != q
+}

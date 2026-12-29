@@ -1,0 +1,259 @@
+namespace loom
+
+// Each row captured by Studio.record is an event, not a time interval.
+// A lane is a part's first output, or the observed input of a display.
+priv fn trace_bits(p: Project, n: Part) -> u64 {
+    if n.kind == "text" { return 0 }
+    if outputs(p, n) > 0 { return width(p, n, true, 0) }
+    if lab_sink(n.kind) { return width(p, n, false, 0) }
+    0
+}
+
+priv fn trace_count(a: Studio) -> u64 {
+    if a.traces.is_empty() || a.sheet >= a.p.sheets.len() { return 0 }
+    let count = std.num.min(128u64, a.p.sheets[a.sheet].parts.len())
+    for row in a.traces { count = std.num.min(count, row.len()) }
+    count
+}
+
+priv fn trace_name(n: Part, id: u64) -> str {
+    if !n.label.is_empty() { return n.label.clone() }
+    "${kind_title(n.kind)} ${id + 1}"
+}
+
+priv fn trace_capacity(a: Studio) -> u64 {
+    let largest: u64 = 1
+    for i in 0..trace_count(a) {
+        largest = std.num.max(largest, trace_bits(a.p, a.p.sheets[a.sheet].parts[i]))
+    }
+    if largest == 1 { return 24 }
+    // Allow space for every hexadecimal digit, even on adjacent transitions.
+    let digits = (largest + 3) / 4
+    std.num.clamp(232u64 / (digits * 7 + 10), 2, 8)
+}
+
+@derive(Copy)
+priv struct TraceWindow {
+    first: u64
+    end: u64
+    dx: f32
+}
+
+priv fn trace_window(a: Studio) -> TraceWindow {
+    let total = a.traces.len()
+    let size = std.num.min(total, trace_capacity(a))
+    let end = total - std.num.min(a.trace_offset, total - size)
+    TraceWindow { first: end - size, end, dx: 232.0 / std.num.max(size, 1u64).to_f32() }
+}
+
+/// Keep one event in common between windows to retain the transition context.
+priv fn trace_page(mut a: Studio, older: bool) {
+    a.halt()
+    let view = trace_window(a)
+    let step = std.num.max(2u64, view.end - view.first) - 1
+    if older {
+        a.trace_offset = a.traces.len() - view.end + std.num.min(step, view.first)
+    } else if a.trace_offset > 0 {
+        // The earliest page may be clamped by a partial window. Snap back
+        // to the same preceding window when the user reverses direction.
+        a.trace_offset = ((a.trace_offset - 1) / step) * step
+    }
+}
+
+priv fn trace_value(s: Signal) -> str {
+    if s.known { return std.text.fmt_hex_u64_upper(s.value, 1) }
+    lab_cell(s)
+}
+
+priv fn trace_run(a: Studio, id: u64, first: u64, end: u64) -> u64 {
+    let i = first + 1
+    while i < end && a.traces[i][id] == a.traces[first][id] { i += 1 }
+    i
+}
+
+priv fn trace_logic(mut c: ui.canvas.Ctx, a: Studio, id: u64, view: TraceWindow) {
+    let prev: f32 = 17.0
+    for j in view.first..view.end {
+        let value = a.traces[j][id]
+        let x = (j - view.first).to_f32() * view.dx
+        let y = if !value.known { 17.0f32 } else if value.value == 0 { 29.0f32 } else { 5.0f32 }
+        let ink = if value.known { HIGH } else { ink_for(value) }
+        if j > view.first && y != prev {
+            line(mut c, x, prev, x, y, stroke(HIGH, 1.7))
+            dot(mut c, ui.canvas.Pt.new(x, y), 2.1, color(ACCENT))
+        }
+        line(mut c, x, y, x + view.dx, y, stroke(ink, 1.9))
+        prev = y
+    }
+}
+
+priv fn trace_bus(mut c: ui.canvas.Ctx, a: Studio, id: u64, view: TraceWindow) {
+    let first = view.first
+    while first < view.end {
+        let end = trace_run(a, id, first, view.end)
+        let x = (first - view.first).to_f32() * view.dx
+        let stop = (end - view.first).to_f32() * view.dx
+        let left: f32 = if first > view.first { x + 4.0 } else { x }
+        let right: f32 = if end < view.end { stop - 4.0 } else { stop }
+        let s = a.traces[first][id]
+        let st = stroke(if s.known { CYAN } else { ink_for(s) }, 1.5)
+        for y in [5.0f32, 29.0f32] {
+            line(mut c, left, y, right, y, st)
+            if first > view.first { line(mut c, x, 17.0, left, y, st) }
+            if end < view.end { line(mut c, right, y, stop, 17.0, st) }
+        }
+        first = end
+    }
+}
+
+priv fn trace_graph(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: TraceWindow) {
+    v.stack("plot", ui.Box.fixed(232.0, 34.0)) { mut v =>
+        v.canvas("wave", ui.Size { w: 232.0, h: 34.0 }) { mut c, _ =>
+            for j in 1..(view.end - view.first) {
+                let x = j.to_f32() * view.dx
+                line(mut c, x, 1.0, x, 33.0, stroke(HAIR, 0.75))
+            }
+            if bits == 1 { trace_logic(mut c, a, id, view) }
+            else { trace_bus(mut c, a, id, view) }
+        }
+        if bits > 1 {
+            v.row("labels", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                let first = view.first
+                while first < view.end {
+                    let stop = trace_run(a, id, first, view.end)
+                    let s = a.traces[first][id]
+                    let w = (stop - first).to_f32() * view.dx
+                    let style = v.style(ui.Style {
+                        font: ui.Font.sized(10.5, ui.FACE_MONO), text_align: .Some(.Center),
+                        color: .Some(color(if s.known { INK } else { ink_for(s) })),
+                    })
+                    v.text_box("run$first", trace_value(s), fixed(w), .Hug, style)
+                    first = stop
+                }
+            }
+        }
+    }
+}
+
+priv fn trace_lane(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: TraceWindow) {
+    let n = a.p.sheets[a.sheet].parts[id]
+    let name = trace_name(n, id)
+    let s = a.traces[view.end - 1][id]
+    let changed = view.end > 1 && a.traces[view.end - 2][id] != s
+    let value = trace_value(s)
+    let ink = if s.known && bits > 1 { CYAN } else { ink_for(s) }
+    let st = v.style(ui.Style {
+        radius: 8.0, bg: .Some(color(CANVAS)), hover_bg: .Some(color(RAISED)), border_w: 1.0,
+        border: .Some(if changed { tint(ACCENT, 0.56) } else { color(HAIR) }),
+    })
+    v.col("scope$id", ui.Box { gap: 3.0, pad: ui.Insets.xy(8.0, 6.0), style: st }) { mut v =>
+        v.row("values", ui.Box { align: .Center, gap: 5.0, h: fixed(19.0) }) { mut v =>
+            let room = std.num.min(150.0f32, 190.0f32 - 7.6f32 * value.len().to_f32())
+            text(mut v, "key", short(mut v, name, room, 13.0), if changed { ACCENT } else { SOFT })
+            if bits > 1 { word(mut v, "width", "${bits}b", 10.0, MUTED, ui.FACE_MEDIUM) }
+            spring(mut v)
+            word(mut v, "val", value, 12.0, ink, ui.FACE_MONO)
+        }
+        trace_graph(mut v, a, id, bits, view)
+    }
+    v.on_click(.Pick("Part", id))
+    v.describe_click_label("Inspect $name, $bits bits, hexadecimal $value")
+}
+
+priv fn trace_view(a: Studio, mut v: ui.View<Msg>) {
+    let count = trace_count(a)
+    let view = trace_window(a)
+    let lanes: Vec<u64> = []
+    let buses = false
+    let available = false
+    for i in 0..count {
+        let bits = trace_bits(a.p, a.p.sheets[a.sheet].parts[i])
+        lanes.push(bits)
+        if bits != 0 { available = true }
+        if bits > 1 { buses = true }
+    }
+    v.row("traceTitle", ui.Box { h: fixed(32.0), align: .Center }) { mut v =>
+        heading(mut v, "title", "Timing trace")
+        spring(mut v)
+        if available { action(mut v, "vcd", "Save VCD", false, .Act("VCD")) }
+    }
+    if !available {
+        sub(mut v, "empty", "Add a component to record its signal.")
+        return
+    }
+    sub(mut v, "legend", if buses { "Event order  ·  buses in hex" } else { "Event order  ·  newest at right" })
+    v.row("tracePages", ui.Box { align: .Center, h: fixed(28.0) }) { mut v =>
+        let range = if view.end == view.first + 1 { "Sample #${view.first}" }
+            else { "Samples #${view.first}–#${view.end - 1}" }
+        text(mut v, "range", range, SOFT)
+        spring(mut v)
+        if view.first > 0 { icon(mut v, "older", "chevron.left", "Earlier samples", false, .Act("Trace older")) }
+        if view.end < a.traces.len() { icon(mut v, "newer", "chevron.right", "Later samples", false, .Act("Trace newer")) }
+        else if view.first > 0 { v.spacer("next", fixed(32.0), fixed(1.0)) }
+    }
+    for i in 0..count {
+        if lanes[i] > 0 { trace_lane(mut v, a, i, lanes[i], view) }
+    }
+    if a.p.sheets[a.sheet].parts.len() > count { sub(mut v, "limit", "Recording the first $count parts.") }
+    sub(mut v, "info", "Orange marks the latest changes.")
+}
+
+priv fn vcd_name(label: str, index: u64) -> str {
+    let name = std.bytes.Bytes.new()
+    name.push_str("p${index}_")
+    for j in 0..std.num.min(label.len(), 64u64) {
+        let b = label.byte(j)
+        name.push_byte(if lab_letter(b) || (b >= '0' && b <= '9') { b } else { '_' })
+    }
+    name.to_str() ?? "p$index"
+}
+
+priv fn vcd_value(mut out: std.bytes.Bytes, s: Signal, bits: u64, id: u64) {
+    if bits > 1 { out.push_byte('b') }
+    for j in 0..bits {
+        let mask: u64 = 1 << (bits - j - 1)
+        if s.fault { out.push_byte('x') }
+        else if s.floating { out.push_byte('z') }
+        else if !s.known && (s.unknown == 0 || (s.unknown & mask) != 0) { out.push_byte('x') }
+        else { out.push_byte(if (s.value & mask) == 0 { '0' } else { '1' }) }
+    }
+    if bits > 1 { out.push_byte(' ') }
+    out.push_str("v$id\n")
+}
+
+/// VCD timestamps are ordinal sample numbers. The declared unit allows
+/// standard waveform readers to display the file and carries no timing model.
+pub fn trace_vcd(a: Studio) -> str {
+    let count = trace_count(a)
+    if count == 0 { return "" }
+    let mark = r"$"
+    let out = std.bytes.Bytes.new()
+    out.push_str("${mark}version Bitloom ${mark}end\n")
+    out.push_str("${mark}comment Event indices use synthetic 1 ns spacing. No measured timing. Faults become x. ${mark}end\n")
+    out.push_str("${mark}timescale 1 ns ${mark}end\n${mark}scope module bitloom ${mark}end\n")
+    let widths: Vec<u64> = []
+    let available = false
+    for i in 0..count {
+        let part = a.p.sheets[a.sheet].parts[i]
+        let bits = trace_bits(a.p, part)
+        widths.push(bits)
+        if bits == 0 { continue }
+        available = true
+        let refname = vcd_name(trace_name(part, i), i)
+        let range = if bits > 1 { " [${bits - 1}:0]" } else { "" }
+        out.push_str("${mark}var wire $bits v$i $refname$range ${mark}end\n")
+    }
+    if !available { return "" }
+    out.push_str("${mark}upscope ${mark}end\n${mark}enddefinitions ${mark}end\n")
+    for j in 0..a.traces.len() {
+        out.push_str("#$j\n")
+        if j == 0 { out.push_str("${mark}dumpvars\n") }
+        for i in 0..count {
+            if widths[i] == 0 { continue }
+            if j > 0 && a.traces[j - 1][i] == a.traces[j][i] { continue }
+            vcd_value(mut out, a.traces[j][i], widths[i], i)
+        }
+        if j == 0 { out.push_str("${mark}end\n") }
+    }
+    out.to_str() ?? ""
+}

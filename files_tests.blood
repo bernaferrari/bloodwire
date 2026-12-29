@@ -1,0 +1,75 @@
+namespace loom
+
+test "native save, cancel, reopen and undo use the desktop picker" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        a.act("Save")
+        a.file_request("/backup")
+        assert a.file==""
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/Adder.bitloom"))
+        a.act("Save")
+        a.file_request("/backup")
+        assert a.file=="/Adder.bitloom" && !a.dirty
+        assert std.sys.Fs.read_text(a.file)?==write_project(a.p)
+        a.act("New project")
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Adder.bitloom"]))
+        a.act("Open")
+        a.file_request("/backup")
+        assert a.p.sheets[0].parts.len()==6 && !a.dirty
+        a.act("Undo")
+        assert a.p.sheets[0].parts.is_empty()
+    }
+}
+test "malformed projects preserve the workspace and imported files never become save targets" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a=fresh(example(1))
+        std.sys.write_text("/broken","bad")?
+        a.read_file("/broken","Open")
+        assert a.modal=="Report" && a.p.sheets.len()==2
+        a.act("Escape")
+        std.sys.write_text("/older.circ",to_circ(example(0)))?
+        a.read_file("/older.circ","Open")
+        assert a.file=="" && a.dirty && a.p.sheets.len()==1
+        a.act("Save")
+        a.file_request("/state")
+        assert ui.desktop.MemoryDesktopCtrl.save_calls().len()==1
+        assert std.sys.Fs.read_text("/older.circ")?==to_circ(example(0))
+    }
+}
+test "four exports and vector replay use the active design without changing its file" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        for ext in ["CSV","Verilog","SVG","Circuit XML"] {
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/$ext"))
+            a.act(ext)
+            a.file_request("/state")
+            assert a.file==""
+            assert !std.sys.Fs.read_text("/$ext")?.is_empty()
+        }
+        assert std.sys.Fs.read_text("/SVG")?.contains("<svg")
+        assert std.sys.Fs.read_text("/Verilog")?.contains("module top")
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/CSV"]))
+        a.act("Vectors")
+        a.file_request("/state")
+        assert a.modal=="Report" && a.info[0].contains("4")
+        a.replace_project(example(5))
+        a.act("Circuit XML")
+        a.file_request("/state")
+        assert a.modal=="Report" && !a.info.is_empty()
+        assert ui.desktop.MemoryDesktopCtrl.save_calls().len()==4
+    }
+}
+test "recovery is an independent atomic copy" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        a.selected=[0]
+        a.act("Right")
+        a.backup("/state")
+        assert !a.recovery && a.dirty
+        let b=fresh(example(1))
+        b.act("Restore")
+        b.file_request("/state")
+        assert b.file=="" && b.dirty
+        assert write_project(b.p)==write_project(a.p)
+    }
+}

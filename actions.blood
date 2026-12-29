@@ -1,0 +1,311 @@
+namespace loom
+
+priv fn bindings(mut v: ui.View<Msg>) {
+    let cmd=ui.Mods { cmd:true }
+    v.key(.Escape,ui.Mods {},.Act("Escape"))
+    v.key(.Backspace,ui.Mods {},.Act("Delete"))
+    v.key(.Delete,ui.Mods {},.Act("Delete"))
+    v.key(.Space,ui.Mods {},.Act("Run"))
+    v.key(.Char { ch:'r' },ui.Mods {},.Act("Rotate"))
+    v.key(.Char { ch:'f' },ui.Mods {},.Act("Fit"))
+    v.key(.Char { ch:'s' },ui.Mods {},.Act("Step"))
+    v.key(.Char { ch:'n' },cmd,.Act("New project"))
+    v.key(.Char { ch:'o' },cmd,.Act("Open"))
+    v.key(.Char { ch:'s' },cmd,.Act("Save"))
+    v.key(.Char { ch:'s' },ui.Mods { cmd:true,shift:true },.Act("Save as"))
+    v.key(.Char { ch:'z' },cmd,.Act("Undo"))
+    v.key(.Char { ch:'z' },ui.Mods { cmd:true,shift:true },.Act("Redo"))
+    v.key(.Char { ch:'a' },cmd,.Act("All"))
+    v.key(.Char { ch:'c' },cmd,.Act("Copy"))
+    v.key(.Char { ch:'x' },cmd,.Act("Cut"))
+    v.key(.Char { ch:'v' },cmd,.Act("Paste"))
+    v.key(.Char { ch:'d' },cmd,.Act("Duplicate"))
+    v.key(.Char { ch:'g' },cmd,.Act("Create chip"))
+    v.key(.Char { ch:'0' },cmd,.Act("Fit"))
+    v.key(.Char { ch:'=' },cmd,.Act("Zoom in"))
+    v.key(.Char { ch:'-' },cmd,.Act("Zoom out"))
+    v.key(.Char { ch:'k' },cmd,.Act("Search"))
+    v.key(.Char { ch:'/' },cmd,.Act("Help"))
+    v.key(.Up,ui.Mods {},.Act("Up"))
+    v.key(.Down,ui.Mods {},.Act("Down"))
+    v.key(.Left,ui.Mods {},.Act("Left"))
+    v.key(.Right,ui.Mods {},.Act("Right"))
+}
+
+pub fn Studio.dialog(mut a: Studio, title: str, initial: str) {
+    a.modal=title.clone()
+    a.draft=initial.clone()
+    a.problem=""
+    a.release_buttons()
+    a.clear_tool()
+}
+priv fn editable(k: str) -> bool {
+    match k { "New circuit" | "Rename circuit" | "Create chip" | "Formula" | "Value" | "Memory" | "Label" | "Ports" | "Data bits" | "Go to address" | "Edit word" => true, _ => false }
+}
+priv fn number(s: str) -> Option<u64> {
+    if s.starts_with("0x") || s.starts_with("0X") { return (try std.num.parse_u64_radix(s[2..s.len()],16)).ok() }
+    if s.starts_with("0b") { return (try std.num.parse_u64_radix(s[2..s.len()],2)).ok() }
+    (try std.num.parse_u64(s)).ok()
+}
+
+pub fn Studio.commit_dialog(mut a: Studio) {
+    let k=a.modal.clone()
+    let s=a.draft.trim()
+    if !editable(k) { a.modal=""; return }
+    if s=="" && k!="Label" && k!="Memory" { a.problem="Enter a value to continue."; return }
+    if k=="New circuit" || k=="Rename circuit" || k=="Create chip" {
+        if s.len()>128 { a.problem="Use at most 128 bytes for the circuit name."; return }
+        for j in 0..a.p.sheets.len() {
+            if a.p.sheets[j].name==s && !(k=="Rename circuit" && j==a.sheet) { a.problem="This name is already in use."; return }
+        }
+        if k=="Create chip" {
+            let next=a.p.clone()
+            let err=extract(mut next,a.sheet,a.selected,s)
+            if err!="" { a.problem=err.clone(); return }
+            a.checkpoint()
+            a.p=move next
+            a.selected=[a.p.sheets[a.sheet].parts.len()-1]
+            a.refresh()
+            a.toast="Double-click the chip to edit its circuit"
+        } else if k=="Rename circuit" { a.checkpoint(); a.p.sheets[a.sheet].name=s.clone() }
+        else {
+            a.checkpoint()
+            a.p.sheets.push(Circuit { name:s.clone() })
+            let i=a.p.sheets.len()-1
+            a.show_sheet(i)
+        }
+    } else if k=="Formula" {
+        let p=synthesize(s)
+        if p.sheets.is_empty() { a.problem="Check the operators, names and parentheses."; return }
+        a.checkpoint()
+        a.p.sheets.push(p.sheets[0].clone())
+        let i=a.p.sheets.len()-1
+        a.show_sheet(i)
+    } else {
+        if a.selected.is_empty() { return }
+        let id=a.selected[0]
+        let n=a.p.sheets[a.sheet].parts[id].clone()
+        if k=="Go to address" || k=="Edit word" {
+            let .Some(value)=number(s) else { a.problem="Use decimal, hexadecimal (0x) or binary (0b)."; return }
+            if k=="Go to address" {
+                if value>=(1u64<<n.ports) { a.problem="This address is outside the memory."; return }
+                a.address=value
+                a.dialog("Memory viewer","")
+                return
+            }
+            if value>mask_bits(n.bits) { a.problem="This value does not fit the word size."; return }
+            if n.data.len()<=a.address {
+                n.data.reserve(a.address+1-n.data.len())
+                while n.data.len()<=a.address { n.data.push(0) }
+            }
+            n.data[a.address]=value
+        } else if k=="Label" {
+            if s.len()>1024 { a.problem="Label is too long."; return }
+            n.label=s.clone()
+        } else if k=="Memory" {
+            let words: Vec<u64>=[]
+            for token in s.replace(","," ").split(" ") {
+                if token=="" { continue }
+                let .Some(val)=number(token) else { a.problem="Invalid word. Use decimal, 0x hex or 0b binary."; return }
+                if val>mask_bits(n.bits) || words.len()>=(1u64<<n.ports) { a.problem="Words must fit this memory's width and depth."; return }
+                words.push(val)
+            }
+            n.data=move words
+        } else {
+            let .Some(value)=number(s) else { a.problem="Use decimal, 0x hex or 0b binary."; return }
+            if k=="Data bits" {
+                if value<1 || value>64 { a.problem="Choose between 1 and 64 bits."; return }
+                n.bits=value
+                n.value &= mask_bits(value)
+                for val in mut n.data { val &= mask_bits(value) }
+            } else if k=="Ports" {
+                if n.kind=="ram" || n.kind=="rom" {
+                    if value<1 || value>16 || (1u64<<value)<n.data.len() { a.problem="Use 1–16 bits with room for the initial words."; return }
+                } else if value<2 || value>8 { a.problem="Use 2–8 ports."; return }
+                n.ports=value
+            } else {
+                if value>mask_bits(n.bits) { a.problem="This value needs more data bits."; return }
+                n.value=value
+            }
+        }
+        a.checkpoint()
+        let ins=inputs(a.p,n)
+        let outs=outputs(a.p,n)
+        let wires: Vec<Wire>=[]
+        for w in a.p.sheets[a.sheet].wires {
+            if (w.src!=id || w.pin<outs) && (w.dst!=id || w.slot<ins) { wires.push(w) }
+        }
+        a.p.sheets[a.sheet].parts[id]=move n
+        a.p.sheets[a.sheet].wires=move wires
+        if k=="Value" && a.p.sheets[a.sheet].parts[id].kind=="input" { a.live() }
+        else { a.refresh() }
+        if k=="Edit word" || k=="Memory" { a.dialog("Memory viewer",""); return }
+    }
+    a.modal=""
+}
+pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
+    match key {
+        "Fold" => {
+            for j in 0..a.folded.len() {
+                if a.folded[j]==i { let _=a.folded.remove(j) ?? 0; return }
+            }
+            a.folded.push(i)
+        }
+        "Row" => { a.halt(); a.apply_row(i) }
+        "Pane" => a.pane=i
+        "Puzzle" => {
+            a.replace_project(puzzle_start(i))
+            a.puzzle=i
+            a.inspector=true
+        }
+        "Example" => { a.replace_project(example(i)); a.toast="Example opened · Undo to return to your project" }
+        "Sheet" => {
+            if i==a.sheet && a.modal=="" { a.dialog("Rename circuit",a.p.sheets[i].name.clone()) }
+            else { a.modal=""; a.show_sheet(i) }
+        }
+        "Expression" => {
+            let raw=expression(a.p,a.sheet,a.table.ids[i])
+            let reduced=minimized(a.table,i)
+            a.info=["Output   ${a.table.headers[i]}",raw.clone()]
+            if reduced!="" { a.info.push("Reduced sum of products"); a.info.push(reduced.clone()) }
+            a.dialog("Expression","")
+        }
+        "Edit word" => if a.selected.len()==1 {
+            a.address=i
+            let value=a.p.sheets[a.sheet].parts[a.selected[0]].data.get(i) ?? 0
+            a.dialog("Edit word","0x${std.text.fmt_hex_u64_upper(value,1)}")
+        }
+        "Locate" => if i<a.p.sheets[a.sheet].parts.len() {
+            let n=a.p.sheets[a.sheet].parts[i]
+            a.center=Pt { x:n.x,y:n.y }
+            a.scale=std.num.max(1.0,a.scale)
+            a.modal=""
+            a.clear_tool()
+            a.wire=NONE
+            a.selected=[i]
+        }
+        "Part" => { a.clear_tool(); a.wire=NONE; a.selected=[i] }
+        "Source" | "Sink" => if a.selected.len()==1 {
+            let port=Port { id:a.selected[0],pin:i,out:key=="Source" }
+            if a.link.id==NONE { a.link=port } else { a.connect(port) }
+        }
+        _ => {
+            a.clear_tool()
+            a.deselect()
+            if key=="IC" { a.ic=i; a.tool="chip" } else { a.tool=key.clone() }
+        }
+    }
+}
+
+pub fn Studio.act(mut a: Studio,k: str) {
+    match k {
+        "Escape" => {
+            if a.modal!="" { a.modal=""; return }
+            a.release_buttons()
+            a.clear_tool()
+            a.deselect()
+            a.query=""
+            a.toast=""
+        }
+        "End puzzle" => a.puzzle=0
+        "Hint" => { a.info=[challenge(a.puzzle).help.clone()]; a.dialog("Hint","") }
+        "Trace older" | "Trace newer" => trace_page(mut a,k=="Trace older")
+        "Apply" => a.commit_dialog()
+        "New project" => a.replace_project(Project { sheets:[Circuit { name:"Main" }] })
+        "Save" | "Save as" | "Open" | "CSV" | "VCD" | "Vectors" | "Verilog" | "Circuit XML" | "SVG" | "Restore" => { a.modal=""; a.request=k.clone() }
+        "Memory viewer" => if a.selected.len()==1 {
+            let val=incoming(a.sim,a.selected[0],0)
+            a.address=if val.known { val.value } else { 0 }
+            a.dialog(k,"")
+        }
+        "Memory previous" | "Memory next" => if a.selected.len()==1 {
+            let limit: u64=1<<a.p.sheets[a.sheet].parts[a.selected[0]].ports
+            if k=="Memory next" { a.address=if a.address+8<limit { a.address+8 } else { 0 } }
+            else { a.address=if a.address>=8 { a.address-8 } else { limit-1 } }
+        }
+        "Go to address" => a.dialog(k,"0x${std.text.fmt_hex_u64_upper(a.address,1)}")
+        "Load hex" | "Save hex" => a.request=k.clone()
+        "Search" => a.library=true
+        "Rotate" | "Up" | "Down" | "Left" | "Right" => if !a.selected.is_empty() {
+            a.checkpoint()
+            if k=="Rotate" { for i in a.selected { a.p.sheets[a.sheet].parts[i].turn=(a.p.sheets[a.sheet].parts[i].turn+1)%4 } }
+            else { a.nudge(if k=="Left" { -GRID } else if k=="Right" { GRID } else { 0.0 },if k=="Up" { -GRID } else if k=="Down" { GRID } else { 0.0 }) }
+        }
+        "All" => { a.deselect(); for j in 0..a.p.sheets[a.sheet].parts.len() { a.selected.push(j) } }
+        "Cut" | "Copy" | "Duplicate" => {
+            if a.selected.is_empty() { return }
+            a.copy_parts()
+            if k=="Cut" { a.remove_parts() }
+            if k=="Duplicate" { a.paste_parts() }
+        }
+        "Paste" => a.paste_parts()
+        "Delete" => a.remove_parts()
+        "Unbend" => if a.wire!=NONE { a.checkpoint(); a.p.sheets[a.sheet].wires[a.wire].bend=0.0 }
+        "Undo" => a.restore(false)
+        "Redo" => a.restore(true)
+        "Select" => a.clear_tool()
+        "Hand" => { a.clear_tool(); a.hand=true }
+        "Library" => a.library=!a.library
+        "Inspector" => a.inspector=!a.inspector
+        "Grid" => { a.grid=!a.grid; a.modal="" }
+        "Radix" => a.radix=if a.radix==16 { 10 } else if a.radix==10 { 2 } else { 16 }
+        "Fit" => a.fit()
+        "Zoom in" | "Zoom out" => a.zoom(if k=="Zoom in" { 1.2 } else { 1.0/1.2 },Pt { x:a.w*0.5,y:a.h*0.5 })
+        "Speed" => a.hz=if a.hz>=32 { 1 } else { a.hz*2 }
+        "Run" | "Cycle" => {
+            if a.playing || a.cycling { a.halt() }
+            else if !a.table.rows.is_empty() && a.table.nin>0 { a.cycling=true }
+            else { a.playing=true }
+        }
+        "Step" => { a.halt(); a.advance() }
+        "Reset" => { a.halt(); a.sim=Sim {}; a.traces.clear(); a.live() }
+        "Next" => a.page=(a.page+1)%std.num.max(1u64,(a.table.rows.len()+7)/8)
+        "Prev" => if a.page>0 { a.page-=1 } else if a.table.rows.len()>0 { a.page=(a.table.rows.len()-1)/8 }
+        "Label" | "Ports" | "Data bits" | "Value" | "Memory" => if a.selected.len()==1 {
+            let n=a.p.sheets[a.sheet].parts[a.selected[0]]
+            let initial=match k {
+                "Label" => n.label.clone()
+                "Ports" => "${n.ports}"
+                "Data bits" => "${n.bits}"
+                "Memory" => {
+                    let words: Vec<str>=[]
+                    for val in n.data { words.push("0x${std.text.fmt_hex_u64_upper(val,1)}") }
+                    std.text.join(words," ")
+                }
+                _ => "${n.value}"
+            }
+            a.dialog(k,initial)
+        }
+        "Create chip" => {
+            if a.selected.is_empty() { a.act("All") }
+            if a.selected.is_empty() { a.toast="Place and connect gates first."; return }
+            a.dialog(k,"Chip ${a.p.sheets.len()}")
+        }
+        "Formula" => a.dialog(k,"Y = (A ^ B) & C")
+        "New circuit" => a.dialog(k,"Circuit ${a.p.sheets.len()+1}")
+        _ => a.dialog(k,"")
+    }
+}
+priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let prev=a.modal.clone()
+    match move msg {
+        .Act(k) => {
+            a.act(k)
+            if k=="Search" { cmds.focus(ui.key("root").child("workspace").child("body").child("library").child("search").child("filter")) }
+        }
+        .Pick(k,i) => a.choose(k,i)
+        .Edit(s) => { a.draft=move s; a.problem="" }
+        .Query(s) => a.query=move s
+        .Pointer(e) => a.pointer(e)
+        .Palette(k,i,ev) => {
+            let local=Pt { x:(ev.x-LIB-1.0).to_f64(),y:(ev.y-BOARD_TOP).to_f64() }
+            if ev.kind==.Start { a.choose(k,i) }
+            let inside=local.x>=0.0 && local.y>=0.0 && local.x<a.w && local.y<a.h
+            a.mouse=if inside { a.world(local) } else { Pt { x:-1.0e8,y:-1.0e8 } }
+            if ev.kind==.End && inside && a.tool!="" { a.place(a.mouse,false) }
+            if ev.kind==.Cancel || (ev.kind==.End && !inside && (ev.dx.abs()>5.0 || ev.dy.abs()>5.0)) { a.clear_tool() }
+        }
+    }
+    if prev!=a.modal && editable(a.modal) { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
+    move cmds
+}

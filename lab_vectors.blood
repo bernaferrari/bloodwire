@@ -1,0 +1,177 @@
+namespace loom
+
+priv fn lab_cell(s: Signal) -> str {
+    if s.fault { return "E" }
+    if s.floating { return "Z" }
+    if !s.known { return "X" }
+    "${s.value}"
+}
+
+// Keep spreadsheet applications from evaluating labels that resemble formulas.
+// Both import and export use this spelling, including the leading apostrophe.
+priv fn lab_safe_label(text: str) -> str {
+    let name = text.trim()
+    if name.starts_with("=") || name.starts_with("+") || name.starts_with("-") ||
+       name.starts_with("@") || name.starts_with("#") || name.starts_with("'") {
+        return "'$name"
+    }
+    move name
+}
+
+pub fn table_csv(t: Table) -> str {
+    if t.headers.is_empty() || !t.error.is_empty() { return "" }
+    let out = std.bytes.Bytes.new()
+    for i in 0..t.headers.len() {
+        if i > 0 { out.push_byte(',') }
+        csv.write_field(mut out, lab_safe_label(t.headers[i]), csv.Options {})
+    }
+    out.push_str("\r\n")
+    for row in t.rows {
+        for i in 0..row.len() {
+            if i > 0 { out.push_byte(',') }
+            out.push_str(lab_cell(row[i]))
+        }
+        out.push_str("\r\n")
+    }
+    out.to_str() ?? ""
+}
+
+priv fn lab_compact(text: str) -> Vec<str> {
+    let cells: Vec<str> = []
+    let halves = text.split("->")
+    if halves.len() != 2 { return [] }
+    for group in halves {
+        for i in 0..group.len() {
+            let b = group.byte(i)
+            if b == ' ' || b == '\t' { continue }
+            if b > 127 { return [] }
+            cells.push(group[i..i + 1].clone())
+        }
+    }
+    move cells
+}
+
+priv fn lab_fields(text: str, header: bool) -> Vec<str> {
+    if !header && text.contains("->") { return lab_compact(text) }
+    if !text.contains(",") && !text.contains("\"") { return std.text.split_whitespace(text) }
+    let rec = csv.OwnedRecord.new()
+    let comma = text.contains(",")
+    let opts = csv.Options { delimiter: if comma { ',' } else { ' ' }, max_fields_per_row: 512 }
+    let line = if comma { text.clone() } else { text.replace("\t", " ") }
+    let .Some(_) = csv.parse_record(line, 0, opts, 1, mut rec) ?? .None else { return [] }
+    let cells: Vec<str> = []
+    for i in 0..rec.len() {
+        let field = std.bytes.to_str(rec.field(i)) ?? return []
+        if !comma && field.is_empty() { continue }
+        cells.push(field.trim())
+    }
+    move cells
+}
+
+priv fn lab_number(text: str, bits: u64) -> Option<u64> {
+    let clean = text.replace("_", "")
+    let radix: u8 = if clean.starts_with("0x") || clean.starts_with("0X") { 16 }
+        else if clean.starts_with("0b") || clean.starts_with("0B") { 2 } else { 10 }
+    let start: u64 = if radix == 10 { 0 } else { 2 }
+    let value = std.num.parse_u64_radix(clean[start..clean.len()], radix) ?? return .None
+    if bits < 64 && (value >> bits) != 0 { return .None }
+    .Some(value)
+}
+
+priv fn lab_skip(text: str) -> bool { text is "-" | "*" | "?" }
+
+priv fn lab_drive(a: Part) -> bool { lab_source(a.kind) || a.kind == "clock" }
+
+priv fn lab_columns(c: Circuit, fields: Vec<str>, mut ids: Vec<u64>) -> str {
+    if fields.is_empty() || fields.len() > 256 { return "Use 1 to 256 column names." }
+    let found = false
+    for name in fields {
+        let id = c.parts.len()
+        for i in 0..c.parts.len() {
+            if !lab_drive(c.parts[i]) && !lab_sink(c.parts[i].kind) { continue }
+            if lab_safe_label(lab_caption(c.parts[i], i)) == name {
+                if id < c.parts.len() { return "Give each pin named '$name' a unique label." }
+                id = i
+            }
+        }
+        if id >= c.parts.len() { return "No pin or display named '$name'." }
+        if ids.contains(id) { return "Repeated column '$name'." }
+        if lab_sink(c.parts[id].kind) { found = true }
+        ids.push(id)
+    }
+    if found { "" } else { "Add an output or display to the header." }
+}
+
+/// Replay rows on a private simulation. Input changes in one row are applied
+/// together. Unnamed inputs retain their project value and skipped inputs hold.
+pub fn vectors(p: Project, sheet: u64, content: str) -> Vec<str> {
+    if sheet >= p.sheets.len() { return ["No active circuit."] }
+    if content.len() > 1048576 { return ["Use a vector file under 1 MiB."] }
+    let q = p.clone()
+    let sim = Sim {}
+    settle(q, sheet, mut sim)
+    if !sim.error.is_empty() { return [sim.error.clone()] }
+    let names: Vec<str> = []
+    let ids: Vec<u64> = []
+    let report: Vec<str> = [""]
+    let rows: u64 = 0
+    let passed: u64 = 0
+    let checks: u64 = 0
+    let line: u64 = 0
+    for raw in content.lines() {
+        line += 1
+        let text = raw.trim()
+        if text.is_empty() || text.starts_with("#") || text.starts_with("//") { continue }
+        if names.is_empty() {
+            let header = if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { text.clone() }
+            names = lab_fields(header, true)
+            let problem = lab_columns(q.sheets[sheet], names, mut ids)
+            if !problem.is_empty() { return [move problem] }
+            continue
+        }
+        rows += 1
+        if rows > 4096 { return ["Use at most 4,096 test rows."] }
+        let cells = lab_fields(text, false)
+        if cells.len() != ids.len() { return ["Line $line needs ${ids.len()} values."] }
+        let expected: Vec<str> = []
+        for j in 0..ids.len() {
+            let i = ids[j]
+            let token = cells[j]
+            if lab_skip(token) { expected.push(""); continue }
+            let drive = lab_drive(q.sheets[sheet].parts[i])
+            if !drive && token is "X" | "Z" | "E" {
+                expected.push(token.clone())
+                continue
+            }
+            let bits = width(q, q.sheets[sheet].parts[i], drive, 0)
+            let .Some(n) = lab_number(token, bits) else {
+                return ["Line $line · ${names[j]} needs a $bits-bit value."]
+            }
+            if drive {
+                q.sheets[sheet].parts[i].value = n
+                expected.push("")
+            } else {
+                expected.push("$n")
+            }
+        }
+        settle(q, sheet, mut sim)
+        if !sim.error.is_empty() { return ["Line $line · ${sim.error}"] }
+        let ok = true
+        for j in 0..ids.len() {
+            if expected[j].is_empty() { continue }
+            checks += 1
+            let actual = lab_cell(signal(sim, ids[j], 0))
+            if expected[j] != actual {
+                ok = false
+                if report.len() < 9 {
+                    report.push("Line $line · ${names[j]} expected ${expected[j]}, got $actual")
+                }
+            }
+        }
+        if ok { passed += 1 }
+    }
+    if rows == 0 { return ["Start with pin names, then one row per test."] }
+    if checks == 0 { return ["Specify at least one expected output."] }
+    report[0] = "$passed/$rows rows passed · $checks checks"
+    move report
+}

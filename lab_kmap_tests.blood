@@ -1,0 +1,78 @@
+namespace loom
+
+test "Karnaugh axes cover every minterm in cyclic Gray order" {
+    for n in 2..=6u64 {
+        let a = kmap_axes(n)
+        let visited = Set.new<u64>()
+        let planes: u64 = 1 << a.planes
+        let rows: u64 = 1 << a.rows
+        let cols: u64 = 1 << a.cols
+        for plane in 0..planes {
+            for row in 0..rows {
+                for col in 0..cols {
+                    let i = kmap_index(a, plane, row, col)
+                    assert i < (1u64 << n)
+                    assert visited.insert(i)
+                    assert (i ^ kmap_index(a, plane, row, (col + 1) % cols)).popcount() == 1
+                    assert (i ^ kmap_index(a, plane, (row + 1) % rows, col)).popcount() == 1
+                    if planes > 1 { assert (i ^ kmap_index(a, (plane + 1) % planes, row, col)).popcount() == 1 }
+                }
+            }
+        }
+        assert visited.len() == (1u64 << n)
+    }
+}
+
+test "Karnaugh grouping wraps over both axes and ignores low cells" {
+    let t = truth(synthesize("(A | !A) & !B & (C | !C) & !D"), 0)
+    assert kmap_problem(t).is_empty()
+    let ones = kmap_ones(t, 4)
+    let cube = kmap_group(16, ones, 10)
+    assert cube.rows.popcount() == 4
+    assert lab_term(t, cube) == "!B & !D"
+    assert kmap_group(16, ones, 1).rows == 0
+    assert kmap_group(16, ones, NONE).rows == 0
+}
+
+test "Karnaugh rejects buses and feedback but maps six inputs" {
+    assert !kmap_problem(truth(example(3), 0)).is_empty()
+    assert !kmap_problem(truth(example(10), 0)).is_empty()
+    let t = truth(synthesize("A & B & C & D & E & F"), 0)
+    assert kmap_problem(t).is_empty()
+    let g = kmap_group(64, kmap_ones(t, 6), 63)
+    assert g.rows == (1u64 << 63)
+}
+
+priv fn lab_scene_press(mut t: StudioSession, path: str) {
+    let id = ui.key("root").child("workspace")
+    for name in path.split("/") { id = id.child(name) }
+    let r = t.scene.rect_of(id) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w > 0.0 && r.h > 0.0
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    let events: Vec<ui.Input> = [.Move { x, y }, .Down { x, y }, .Up { x, y }]
+    for e in events {
+        t.scene.input_with(mut t.app, e, draw, update)
+        let _ = t.scene.step_with(t.app, mut t.window, ui.OutlineText {}, draw)
+    }
+}
+
+test "Karnaugh scene clicks drive inputs, update both outputs and open the formula" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    lab_scene_press(mut t, "body/rightpanel/segments/choices/pane2")
+    assert t.app.pane == 2
+    lab_scene_press(mut t, "body/rightpanel/scroll/body/map2/plane0/maprow1/cell3")
+    assert t.app.current_row() == 3
+    assert signal(t.app.sim, 4, 0).value == 0
+    assert signal(t.app.sim, 5, 0).value == 1
+    lab_scene_press(mut t, "body/rightpanel/scroll/body/map2/formula")
+    assert t.app.modal == "Expression"
+}
+
+test "Karnaugh scene offers a timing trace for a sequential circuit" {
+    let t = scene_session(example(4), 1024.0, 660.0)
+    lab_scene_press(mut t, "body/rightpanel/segments/choices/pane2")
+    assert t.app.pane == 2
+    lab_scene_press(mut t, "body/rightpanel/scroll/body/trace")
+    assert t.app.pane == 1
+}

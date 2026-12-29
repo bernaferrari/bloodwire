@@ -1,0 +1,1 @@
+Package { name:"icon", entry:"icon.main", toolchain:"0.0.26", deps:[Dep { name:"image",source:.Blood }] }

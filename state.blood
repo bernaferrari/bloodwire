@@ -1,0 +1,290 @@
+namespace loom
+
+priv const NONE: u64 = std.u64.MAX
+priv const GRID: f64 = 16.0
+
+@derive(Copy, Eq)
+pub struct Pt { x: f64 = 0.0, y: f64 = 0.0 }
+@derive(Copy, Eq)
+pub struct Port { id: u64 = NONE, out: bool = false, pin: u64 = 0 }
+@derive(Copy, Eq)
+priv enum Drag { Idle, Move, Pan, Box, Route, Bend, Button }
+priv struct Revision { project: Project, sheet: u64, path: str, puzzle: u64 }
+pub struct Studio {
+    p: Project
+    puzzle: u64 = 0
+    sheet: u64 = 0
+    sim: Sim = Sim {}
+    table: Table = Table {}
+    traces: Vec<Vec<Signal>> = []
+    trace_offset: u64 = 0
+    address: u64 = 0
+    undo: Vec<Revision> = []
+    redo: Vec<Revision> = []
+    clipboard: Circuit = Circuit { name: "" }
+    selected: Vec<u64> = []
+    wire: u64 = NONE
+    drag: Drag = .Idle
+    anchor: Pt = Pt {}
+    origin: Pt = Pt {}
+    mouse: Pt = Pt {}
+    moved: bool = false
+    link: Port = Port {}
+    hover: Port = Port {}
+    tool: str = ""
+    ic: u64 = 0
+    hand: bool = false
+    playing: bool = false
+    cycling: bool = false
+    hz: u64 = 2
+    center: Pt = Pt {}
+    scale: f64 = 1.0
+    w: f64 = 920.0
+    h: f64 = 700.0
+    query: str = ""
+    folded: Vec<u64> = [3,4,5,6,7]
+    pane: u64 = 0
+    page: u64 = 0
+    file: str = ""
+    request: str = ""
+    dirty: bool = false
+    recovery: bool = false
+    toast: str = ""
+    modal: str = ""
+    draft: str = ""
+    problem: str = ""
+    info: Vec<str> = []
+    library: bool = true
+    inspector: bool = true
+    grid: bool = true
+    radix: u64 = 16
+    pulse: u64 = 0
+}
+priv enum Msg {
+    Act(str)
+    Pick(str, u64)
+    Edit(str)
+    Query(str)
+    Pointer(ui.InputEvent)
+    Palette(str,u64,ui.DragEvent)
+}
+
+priv fn fresh(move p: Project) -> Studio {
+    let a = Studio { p: move p }
+    a.refresh()
+    a.fit()
+    move a
+}
+
+pub fn Studio.record(mut a: Studio) {
+    a.trace_offset=0
+    let row: Vec<Signal> = []
+    for i in 0..std.num.min(128u64,a.p.sheets[a.sheet].parts.len()) { row.push(signal(a.sim,i,0)) }
+    if a.traces.len() >= 128 { let _ = a.traces.remove(0) ?? [] }
+    a.traces.push(move row)
+}
+
+pub fn Studio.refresh(mut a: Studio) {
+    a.sim = Sim {}
+    settle(a.p,a.sheet,mut a.sim)
+    a.traces.clear()
+    a.record()
+    a.table = truth(a.p,a.sheet)
+    a.page = 0
+    a.cycling = false
+}
+
+pub fn Studio.live(mut a: Studio) {
+    settle(a.p,a.sheet,mut a.sim)
+    a.record()
+}
+
+pub fn Studio.halt(mut a: Studio) {
+    a.playing = false
+    a.cycling = false
+}
+
+pub fn Studio.clear_tool(mut a: Studio) {
+    a.tool = ""
+    a.hand = false
+    a.link = Port {}
+    a.hover = Port {}
+    a.drag = .Idle
+}
+
+pub fn Studio.deselect(mut a: Studio) {
+    a.selected.clear()
+    a.wire = NONE
+}
+
+pub fn Studio.show_sheet(mut a: Studio, i: u64) {
+    a.halt()
+    a.clear_tool()
+    a.deselect()
+    a.sheet = i
+    a.pane = 0
+    a.refresh()
+    a.fit()
+}
+
+pub fn Studio.checkpoint(mut a: Studio) {
+    if a.undo.len() >= 64 { let _ = a.undo.remove(0) ?? return }
+    a.undo.push(Revision { project: a.p.clone(), sheet: a.sheet, puzzle:a.puzzle, path: a.file.clone() })
+    a.redo.clear()
+    a.dirty = true
+    a.recovery = true
+}
+
+pub fn Studio.restore(mut a: Studio, redo: bool) {
+    let r = if redo { a.redo.pop() ?? return } else { a.undo.pop() ?? return }
+    let other = Revision { project: move a.p, sheet: a.sheet, puzzle:a.puzzle, path: move a.file }
+    if redo { a.undo.push(move other) } else { a.redo.push(move other) }
+    a.p = move r.project
+    a.file = move r.path
+    a.puzzle = r.puzzle
+    let change = a.sheet != r.sheet
+    let old = a.center
+    let scale = a.scale
+    a.show_sheet(r.sheet)
+    if !change { a.center = old; a.scale = scale }
+    a.dirty = true
+    a.recovery = true
+}
+
+pub fn Studio.replace_project(mut a: Studio, move p: Project) {
+    a.checkpoint()
+    a.p = move p
+    a.puzzle = 0
+    a.file = ""
+    a.modal = ""
+    a.query = ""
+    a.clipboard = Circuit { name: "" }
+    a.show_sheet(0)
+}
+
+pub fn Studio.fit(mut a: Studio) {
+    let c = a.p.sheets[a.sheet]
+    if c.parts.is_empty() { a.center = Pt {}; a.scale = 1.0; return }
+    let l = c.parts[0].x
+    let r = l
+    let t = c.parts[0].y
+    let b = t
+    for n in c.parts {
+        let extra = body_height(a.p,n)*0.5
+        l = std.num.min(l,n.x)
+        r = std.num.max(r,n.x)
+        t = std.num.min(t,n.y-extra)
+        b = std.num.max(b,n.y+extra)
+    }
+    a.center = Pt { x: (l+r)*0.5, y: (t+b)*0.5 }
+    a.scale = std.num.clamp(std.num.min((a.w-48.0)/(r-l+184.0),(a.h-90.0)/(b-t+168.0)),0.09,1.5)
+}
+
+pub fn Studio.screen(a: Studio, p: Pt) -> Pt {
+    Pt { x: (p.x-a.center.x)*a.scale+a.w*0.5, y: (p.y-a.center.y)*a.scale+a.h*0.5 }
+}
+pub fn Studio.world(a: Studio, p: Pt) -> Pt {
+    Pt { x: (p.x-a.w*0.5)/a.scale+a.center.x, y: (p.y-a.h*0.5)/a.scale+a.center.y }
+}
+pub fn Studio.zoom(mut a: Studio, factor: f64, cursor: Pt) {
+    let before = a.world(cursor)
+    a.scale = std.num.clamp(a.scale*factor,0.06,4.0)
+    let after = a.world(cursor)
+    a.center.x += before.x-after.x
+    a.center.y += before.y-after.y
+}
+priv fn snap(x: f64) -> f64 { std.f64.round(x/GRID)*GRID }
+priv fn body_height(p: Project, a: Part) -> f64 {
+    std.num.max(64.0,32.0*std.num.max(inputs(p,a),outputs(p,a)).to_f64())
+}
+priv fn rotated(x: f64, y: f64, turn: u64) -> Pt {
+    match turn % 4 {
+        1 => Pt { x: -y, y: x }
+        2 => Pt { x: -x, y: -y }
+        3 => Pt { x: y, y: -x }
+        _ => Pt { x, y }
+    }
+}
+priv fn port_pos(p: Project, a: Part, out: bool, pin: u64) -> Pt {
+    let n = if out { outputs(p,a) } else { inputs(p,a) }
+    let off = rotated(if out { 48.0 } else { -48.0 }, (2.0*pin.to_f64()-n.to_f64()+1.0)*GRID, a.turn)
+    Pt { x: a.x+off.x, y: a.y+off.y }
+}
+pub fn Studio.point(a: Studio, pt: Port) -> Pt {
+    port_pos(a.p,a.p.sheets[a.sheet].parts[pt.id],pt.out,pt.pin)
+}
+pub fn Studio.find_pin(a: Studio, pt: Pt) -> Port {
+    let best = Port {}
+    let limit = std.num.clamp(13.0/a.scale,8.0,20.0)
+    let nearest = limit*limit
+    let parts = a.p.sheets[a.sheet].parts
+    for i in 0..parts.len() {
+        if std.f64.abs(parts[i].x-pt.x) > body_height(a.p,parts[i])+72.0 { continue }
+        for out in [false,true] {
+            let count = if out { outputs(a.p,parts[i]) } else { inputs(a.p,parts[i]) }
+            for j in 0..count {
+                let pin = Port { id: i, out, pin: j }
+                let q = a.point(pin)
+                let d = (pt.x-q.x)*(pt.x-q.x)+(pt.y-q.y)*(pt.y-q.y)
+                if d < nearest { nearest = d; best = pin }
+            }
+        }
+    }
+    best
+}
+
+pub fn Studio.find_part(a: Studio, pt: Pt) -> u64 {
+    let parts = a.p.sheets[a.sheet].parts
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        let n = parts[i]
+        let d = rotated(pt.x-n.x,pt.y-n.y,n.turn)
+        if std.f64.abs(d.x) <= 41.0 && std.f64.abs(d.y) <= body_height(a.p,n)*0.5 + 6.0 { return i }
+    }
+    NONE
+}
+pub fn Studio.ends(a: Studio, wire: Wire) -> (Pt, Pt, f64) {
+    let parts = a.p.sheets[a.sheet].parts
+    let x = port_pos(a.p,parts[wire.src],true,wire.pin)
+    let y = port_pos(a.p,parts[wire.dst],false,wire.slot)
+    (x,y,if wire.bend == 0.0 { (x.x+y.x)*0.5 } else { wire.bend })
+}
+priv fn between(x: f64, l: f64, r: f64, d: f64) -> bool {
+    std.num.min(l,r)-d <= x && x <= std.num.max(l,r)+d
+}
+pub fn Studio.find_wire(a: Studio, pt: Pt) -> u64 {
+    let wires = a.p.sheets[a.sheet].wires
+    let tol = 6.0/a.scale
+    for i in 0..wires.len() {
+        if wire_hit(a,wires[i],pt,tol) { return i }
+    }
+    NONE
+}
+pub fn Studio.apply_row(mut a: Studio, row: u64) {
+    if row >= a.table.rows.len() { return }
+    for j in 0..a.table.nin {
+        a.p.sheets[a.sheet].parts[a.table.ids[j]].value = a.table.rows[row][j].value
+    }
+    a.page = row/8
+    a.live()
+}
+pub fn Studio.current_row(a: Studio) -> u64 {
+    for i in 0..a.table.rows.len() {
+        let ok = for j in 0..a.table.nin {
+            if signal(a.sim,a.table.ids[j],0).value != a.table.rows[i][j].value { break false }
+        } else { true }
+        if ok { return i }
+    }
+    NONE
+}
+pub fn Studio.advance(mut a: Studio) {
+    if a.cycling && !a.table.rows.is_empty() {
+        let row = a.current_row()
+        a.apply_row(if row == NONE { 0 } else { (row+1)%a.table.rows.len() })
+    } else {
+        tick(a.p,a.sheet,mut a.sim)
+        a.record()
+    }
+    a.pulse += 1
+}

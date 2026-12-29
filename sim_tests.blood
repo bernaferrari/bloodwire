@@ -1,0 +1,218 @@
+namespace loom
+
+priv fn sim_component(kind: str, bits: u64, value: u64) -> Part {
+    Part { kind: kind.clone(), bits: bits, value: value, x: 0.0, y: 0.0 }
+}
+
+priv fn sim_link(src: u64, dst: u64, slot: u64) -> Wire {
+    Wire { src: src, dst: dst, slot: slot }
+}
+
+priv fn sim_board(move parts: Vec<Part>, move wires: Vec<Wire>) -> Project {
+    Project { sheets: [Circuit { name: "Test", parts: move parts, wires: move wires }] }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sim_toggle_repeatedly(mut p: Project, mut s: Sim) {
+    for _ in 0..1000 {
+        p.sheets[0].parts[1].value ^= 1
+        settle(p, 0, mut s)
+    }
+}
+
+test "live updates propagate through multiple fanout levels" {
+    let p = sim_board([
+        sim_component("input", 1, 1), sim_component("input", 1, 0),
+        sim_component("xor", 1, 0), sim_component("and", 1, 0), sim_component("output", 1, 0),
+    ], [sim_link(0, 2, 0), sim_link(1, 2, 1), sim_link(0, 3, 0), sim_link(1, 3, 1), sim_link(2, 4, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert s.error.is_empty()
+    assert signal(s, 4, 0) == sim_word(1)
+    assert signal(s, 3, 0) == sim_word(0)
+    p.sheets[0].parts[1].value = 1
+    settle(p, 0, mut s)
+    sim_toggle_repeatedly(mut p, mut s)
+    assert signal(s, 4, 0) == sim_word(0)
+    assert signal(s, 3, 0) == sim_word(1)
+}
+
+test "clocked register pipeline samples before any outputs change" {
+    let p = sim_board([
+        sim_component("input", 8, 83), sim_component("clock", 1, 0),
+        sim_component("register", 8, 32), sim_component("register", 8, 1),
+    ], [sim_link(0, 2, 0), sim_link(1, 2, 1), sim_link(2, 3, 0), sim_link(1, 3, 1)])
+    let s = Sim {}
+    tick(p, 0, mut s)
+    assert s.ticks == 1
+    assert signal(s, 2, 0) == sim_word(83)
+    assert signal(s, 3, 0) == sim_word(32)
+    tick(p, 0, mut s)
+    assert signal(s, 3, 0) == sim_word(32)
+    tick(p, 0, mut s)
+    assert signal(s, 3, 0) == sim_word(83)
+}
+
+test "a shared counter definition has isolated storage in each instance" {
+    let p = sim_board([
+        sim_component("input", 1, 0), sim_component("input", 1, 0),
+        Part { kind: "chip", chip: 1, x: 0.0, y: 0.0 },
+        Part { kind: "chip", chip: 1, x: 0.0, y: 0.0 },
+    ], [sim_link(0, 2, 0), sim_link(1, 3, 0)])
+    p.sheets.push(Circuit {
+        name: "Count",
+        parts: [sim_component("input", 1, 0), sim_component("counter", 4, 14), sim_component("output", 4, 0)],
+        wires: [sim_link(0, 1, 0), sim_link(1, 2, 0)],
+    })
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert s.error.is_empty()
+    assert signal(s, 2, 0) == sim_word(14)
+    p.sheets[0].parts[0].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 2, 0) == sim_word(15)
+    assert signal(s, 3, 0) == sim_word(14)
+    p.sheets[0].parts[0].value = 0
+    settle(p, 0, mut s)
+    p.sheets[0].parts[0].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 2, 0) == sim_word(0)
+    assert signal(s, 3, 0) == sim_word(14)
+}
+
+test "malformed circuit and recursive chip are diagnostics" {
+    let p = sim_board([sim_component("constant", 8, 1), sim_component("output", 1, 0)], [sim_link(0, 1, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 1, 0).fault
+    assert !s.error.is_empty()
+    let looped = sim_board([sim_component("chip", 1, 0)], [])
+    settle(looped, 0, mut s)
+    assert s.error.contains("Recursive")
+    assert !signal(s, 99, 0).known
+}
+
+test "SR latch retains values on feedback after set and reset" {
+    let p = sim_board([
+        sim_component("input", 1, 0), sim_component("input", 1, 0),
+        sim_component("nor", 1, 0), sim_component("nor", 1, 0),
+    ], [sim_link(0, 2, 0), sim_link(1, 3, 0), sim_link(2, 3, 1), sim_link(3, 2, 1)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert !signal(s, 2, 0).known
+    p.sheets[0].parts[1].value = 1
+    settle(p, 0, mut s)
+    p.sheets[0].parts[1].value = 0
+    settle(p, 0, mut s)
+    assert signal(s, 2, 0) == sim_word(1)
+    p.sheets[0].parts[0].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 2, 0) == sim_word(0)
+}
+
+test "arithmetic at word boundaries handles overflow and division by zero" {
+    let p = sim_board([
+        sim_component("input", 64, std.u64.MAX), sim_component("input", 64, std.u64.MAX),
+        sim_component("add", 64, 0), sim_component("mult", 64, 0),
+        sim_component("sub", 64, 0), sim_component("div", 64, 0),
+    ], [])
+    for i in 2..6 {
+        p.sheets[0].wires.push(sim_link(0, i, 0))
+        p.sheets[0].wires.push(sim_link(1, i, 1))
+    }
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 2, 0) == sim_word(std.u64.MAX - 1)
+    assert signal(s, 2, 1) == sim_word(1)
+    assert signal(s, 3, 0) == sim_word(1)
+    assert signal(s, 3, 1) == sim_word(std.u64.MAX - 1)
+    assert signal(s, 4, 0) == sim_word(0)
+    assert signal(s, 5, 0) == sim_word(1)
+    p.sheets[0].parts[1].value = 0
+    settle(p, 0, mut s)
+    assert signal(s, 5, 1).fault
+}
+
+test "tri-state bus resolves floating, driven and conflicting signals" {
+    let p = sim_board([
+        sim_component("input", 1, 0), sim_component("input", 1, 0),
+        sim_component("power", 1, 0), sim_component("ground", 1, 0),
+        sim_component("tristate", 1, 0), sim_component("tristate", 1, 0),
+        Part { kind: "tunnel", label: "Data", x: 0.0, y: 0.0 },
+        Part { kind: "tunnel", label: "Data", x: 0.0, y: 0.0 },
+    ], [sim_link(2, 4, 0), sim_link(0, 4, 1), sim_link(3, 5, 0), sim_link(1, 5, 1), sim_link(4, 6, 0), sim_link(5, 7, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 6, 0).floating
+    p.sheets[0].parts[0].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 7, 0) == sim_word(1)
+    p.sheets[0].parts[1].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 7, 0).fault
+    p.sheets[0].parts[0].value = 0
+    settle(p, 0, mut s)
+    assert signal(s, 6, 0) == sim_word(0)
+}
+
+test "RAM writes on rising edges without changing the initial image" {
+    let p = sim_board([
+        sim_component("input", 2, 0), sim_component("input", 8, 99),
+        sim_component("input", 1, 1), sim_component("clock", 1, 0),
+        Part { kind: "ram", bits: 8, data: [5, 6], x: 0.0, y: 0.0 },
+    ], [sim_link(0, 4, 0), sim_link(1, 4, 1), sim_link(2, 4, 2), sim_link(3, 4, 3)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 4, 0) == sim_word(5)
+    tick(p, 0, mut s)
+    assert signal(s, 4, 0) == sim_word(99)
+    p.sheets[0].parts[0].value = 1
+    settle(p, 0, mut s)
+    assert signal(s, 4, 0) == sim_word(6)
+    p.sheets[0].parts[0].value = 0
+    settle(p, 0, mut s)
+    assert signal(s, 4, 0) == sim_word(99)
+    assert p.sheets[0].parts[4].data[0] == 5
+}
+
+test "partial unknown bits survive split and join" {
+    let p = sim_board([
+        sim_component("power", 1, 0), sim_component("join", 2, 0), sim_component("splitter", 2, 0),
+    ], [sim_link(0, 1, 1), sim_link(1, 2, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert !signal(s, 1, 0).known
+    assert !signal(s, 2, 0).known
+    assert signal(s, 2, 1) == sim_word(1)
+}
+
+test "odd and even parity, bit count and reversal use exactly the chosen word size" {
+    let p = sim_board([
+        sim_component("input", 5, 0b10011), sim_component("odd", 5, 0),
+        sim_component("even", 5, 0), sim_component("popcount", 5, 0), sim_component("reverse", 5, 0),
+        sim_component("rotate", 5, 0), sim_component("input", 3, 6),
+    ], [sim_link(0, 1, 0), sim_link(0, 2, 0), sim_link(0, 3, 0), sim_link(0, 4, 0), sim_link(0, 5, 0), sim_link(6, 5, 1)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert s.error.is_empty()
+    assert signal(s, 1, 0) == sim_word(1)
+    assert signal(s, 2, 0) == sim_word(0)
+    assert signal(s, 3, 0) == sim_word(3)
+    assert width(p, p.sheets[0].parts[3], true, 0) == 3
+    assert signal(s, 4, 0) == sim_word(0b11001)
+    assert signal(s, 5, 0) == sim_word(0b00111)
+    assert signal(s, 5, 1) == sim_word(0b11001)
+}
+
+test "serial shift captures only on rising edges, with pull-up on a disconnected line" {
+    let p = sim_board([
+        sim_component("pullup", 1, 0), sim_component("clock", 1, 0),
+        sim_component("shiftreg", 4, 7), sim_component("pulldown", 4, 0),
+    ], [sim_link(0, 2, 0), sim_link(1, 2, 1), sim_link(2, 3, 0)])
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert signal(s, 2, 1) == sim_word(0)
+    tick(p, 0, mut s)
+    assert signal(s, 2, 1) == sim_word(1)
+    assert signal(s, 3, 0) == sim_word(15)
+}

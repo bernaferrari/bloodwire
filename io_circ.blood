@@ -1,0 +1,293 @@
+namespace loom
+
+/// A .circ document has geometric connections. Preserve its coordinate
+/// space through net resolution, then convert it into directed pin pairs.
+@derive(Copy, Eq, Hash)
+priv struct IoPoint { x: i64, y: i64 }
+
+@derive(Copy)
+priv struct IoSegment { a: IoPoint, b: IoPoint }
+
+priv struct IoNode {
+    at: IoPoint
+    name: str
+    local: bool
+    attr: Map<str, str> = Map.new()
+}
+
+priv struct IoDrawing {
+    name: str
+    nodes: Vec<IoNode> = []
+    lines: Vec<IoSegment> = []
+    custom: bool = false
+}
+
+priv struct IoBook {
+    drawings: Vec<IoDrawing> = []
+    first: str = ""
+    classic: bool = false
+}
+
+priv fn io_attr(tag: xml.Token, buf: [u8], key: str) -> str {
+    if tag.attr(buf, key) is .Some(attr) { return attr.value(buf) }
+    ""
+}
+
+priv fn io_point(raw: str) -> Option<IoPoint> {
+    if !raw.starts_with("(") || !raw.ends_with(")") { return .None }
+    let pair = raw[1..raw.len() - 1].clone().split(",")
+    if pair.len() != 2 { return .None }
+    let x = std.num.parse_i64(pair[0].trim()) ?? return .None
+    let y = std.num.parse_i64(pair[1].trim()) ?? return .None
+    if x < -6000000 || x > 6000000 || y < -6000000 || y > 6000000 { return .None }
+    .Some(IoPoint { x, y })
+}
+
+priv fn io_scan(src: str, mut book: IoBook) -> str {
+    let scanner = xml.Scanner.new()
+    scanner.push(src)
+    scanner.finish()
+    let stack: Vec<str> = []
+    let root = false
+    loop {
+        let .Ok(step) = try scanner.next() else { return "Malformed XML near byte ${scanner.offset()}." }
+        let .Token { token } = step else { break }
+        let bytes = scanner.buffer()
+        let depth = stack.len()
+        if token.kind is .Declaration { return "Document declarations aren't supported." }
+        if token.kind is .Text {
+            if depth == 0 && !xml.decode(token.content(bytes)).trim().is_empty() { return "Unexpected text outside the project." }
+            if depth == 4 && stack[1] == "circuit" && stack[3] == "a" && stack[2] == "comp" {
+                let i = book.drawings.len() - 1
+                let j = book.drawings[i].nodes.len() - 1
+                let keys = book.drawings[i].nodes[j].attr.keys_view()
+                if keys.len > 0 && keys[keys.len - 1] == "contents" {
+                    let text = xml.decode(token.content(bytes))
+                    book.drawings[i].nodes[j].attr.insert("contents", text.trim())
+                }
+            }
+            continue
+        }
+        if token.kind is .EndTag {
+            if depth == 0 || !token.named(bytes, stack[depth - 1]) { return "Mismatched closing tag." }
+            let _ = stack.pop() ?? ""
+            continue
+        }
+        if !(token.kind is .StartTag || token.kind is .EmptyTag) { continue }
+        let name = std.text.from_utf8_slice(token.local(bytes)) ?? ""
+        if depth > 64 { return "XML nesting is too deep." }
+        if depth == 0 {
+            if root || name != "project" { return "Expected a .circ project." }
+            root = true
+            book.classic = io_attr(token, bytes, "source").starts_with("2.")
+        } else if depth == 1 {
+            if name == "main" { book.first = io_attr(token, bytes, "name") }
+            if name == "circuit" {
+                let label = io_attr(token, bytes, "name")
+                if label.is_empty() || book.drawings.len() >= 256 { return "Invalid circuit name or too many circuits." }
+                for other in book.drawings {
+                    if other.name == label { return "Duplicate circuit name '$label'." }
+                }
+                book.drawings.push(IoDrawing { name: move label })
+            }
+        } else if stack[1] == "circuit" {
+            let i = book.drawings.len() - 1
+            if depth == 2 && name == "comp" {
+                let .Some(at) = io_point(io_attr(token, bytes, "loc")) else { return "Invalid component location." }
+                if book.drawings[i].nodes.len() >= 100000 { return "Too many components." }
+                book.drawings[i].nodes.push(IoNode {
+                    at, name: io_attr(token, bytes, "name"), local: token.attr(bytes, "lib").is_none()
+                })
+            } else if depth == 2 && name == "wire" {
+                let .Some(a) = io_point(io_attr(token, bytes, "from")) else { return "Invalid start of wire." }
+                let .Some(b) = io_point(io_attr(token, bytes, "to")) else { return "Invalid end of wire." }
+                if a.x != b.x && a.y != b.y { return "Diagonal wires aren't supported." }
+                if book.drawings[i].lines.len() >= 100000 { return "Too many wires." }
+                book.drawings[i].lines.push(IoSegment {a, b})
+            } else if depth == 2 && (name == "appear" || name == "a" && io_attr(token, bytes, "name") == "appearance" && io_attr(token, bytes, "val") != "classic") {
+                book.drawings[i].custom = true
+            } else if depth == 3 && stack[2] == "comp" && name == "a" {
+                let j = book.drawings[i].nodes.len() - 1
+                let key = io_attr(token, bytes, "name")
+                if book.drawings[i].nodes[j].attr.len() >= 128 || key.len() > 256 { return "Invalid component attributes." }
+                book.drawings[i].nodes[j].attr.insert(move key, io_attr(token, bytes, "val"))
+            }
+        }
+        if token.kind is .StartTag { stack.push(move name) }
+    }
+    if !stack.is_empty() || book.drawings.is_empty() { return "Incomplete project or no circuits." }
+    if !book.first.is_empty() {
+        for i in 0..book.drawings.len() {
+            if book.drawings[i].name == book.first {
+                book.drawings.swap(0,i)
+                return ""
+            }
+        }
+        return "The main circuit is missing."
+    }
+    ""
+}
+
+priv fn io_get(n: IoNode, key: str) -> str { n.attr.lookup(key) ?? "" }
+priv fn io_num(n: IoNode, key: str, fallback: u64) -> u64 {
+    if !n.attr.contains(key) { return fallback }
+    std.num.parse_u64(io_get(n,key)) ?? std.u64.MAX
+}
+
+priv fn io_hex_word(text: str) -> Option<u64> {
+    let start: u64 = if text.starts_with("0x") || text.starts_with("0X") { 2 } else { 0 }
+    let v = std.num.parse_u64_radix(text[start..text.len()], 16) ?? return .None
+    .Some(v)
+}
+
+priv fn io_contents(raw: str, mut a: Part) -> bool {
+    let words = raw.replace("\r"," ").replace("\t"," ").replace("\n"," ").split(" ")
+    let header: u64 = if raw.trim().starts_with("addr/data:") { 3 } else { 0 }
+    for word in words {
+        if word.is_empty() { continue }
+        if header > 0 { header -= 1; continue }
+        let pair = word.split("*")
+        let count = if pair.len() == 2 { std.num.parse_u64(pair[0]) ?? 0 } else { 1 }
+        if pair.len() > 2 || count == 0 || count > (1u64 << a.ports) - a.data.len() { return false }
+        let .Some(v) = io_hex_word(pair[pair.len() - 1]) else { return false }
+        if v > io_mask(a.bits) { return false }
+        for _ in 0..count { a.data.push(v) }
+    }
+    header == 0
+}
+
+priv fn io_circ_kind(n: IoNode) -> str {
+    match n.name {
+        "Pin" => if io_get(n,"output") == "true" || io_get(n,"output") == "1" || io_get(n,"type") == "output" { "output" } else { "input" },
+        "LED" => "led", "Probe" => "probe", "Button" => "button",
+        "Constant" => "constant", "Power" => "power", "Ground" => "ground",
+        "Clock" => "clock", "Buffer" => "buffer", "NOT Gate" => "not",
+        "AND Gate" => "and", "OR Gate" => "or", "XOR Gate" => "xor",
+        "NAND Gate" => "nand", "NOR Gate" => "nor", "XNOR Gate" => "xnor",
+        "Multiplexer" => "mux", "Demultiplexer" => "demux", "Splitter" => "splitter",
+        "Comparator" => "compare", "Adder" => "add", "Register" => "register",
+        "Counter" => "counter", "D Flip-Flop" => "dff", "ROM" => "rom", "RAM" => "ram",
+        "Text" => "text", "Tunnel" => "tunnel",
+        _ => "",
+    }
+}
+
+priv fn io_tunnel(n: IoNode, book: IoBook) -> bool {
+    if n.name != "Tunnel" { return false }
+    if n.local {
+        for drawing in book.drawings { if drawing.name == n.name { return false } }
+    }
+    true
+}
+
+priv fn io_convert(n: IoNode, book: IoBook, mut c: Circuit) -> str {
+    let kind = io_circ_kind(n)
+    let child: u64 = 0
+    if n.local {
+        for i in 0..book.drawings.len() {
+            if book.drawings[i].name == n.name {
+                if book.drawings[i].custom { return "Custom chip symbols aren't supported." }
+                for pin in book.drawings[i].nodes {
+                    if pin.name != "Pin" || pin.local { continue }
+                    let side = io_get(pin,"facing")
+                    if io_circ_kind(pin) == "output" && side != "west" || io_circ_kind(pin) == "input" && side != "" && side != "east" {
+                        return "A chip must have its inputs on the left and outputs on the right."
+                    }
+                }
+                kind = "chip"
+                child = i
+                break
+            }
+        }
+    }
+    if kind.is_empty() { return "Unsupported component '${n.name}'." }
+    let turn: u64 = match io_get(n,"facing") { "east" | "" => 0, "south" => 1, "west" => 2, "north" => 3, _ => 4 }
+    if turn > 3 { return "Unsupported orientation on ${n.name}." }
+    let default_bits: u64 = match kind { "add" | "compare" | "counter" | "register" => 8, _ => 1 }
+    let bits = match kind {
+        "rom" | "ram" => io_num(n,"dataWidth", 8),
+        "splitter" => io_num(n,"incoming", io_num(n,"bitwidth", 2)),
+        _ => io_num(n,"width", default_bits),
+    }
+    if bits == 0 || bits > 64 { return "Invalid bit width for ${n.name}." }
+    let a = Part {
+        kind: kind.clone(), turn, bits, chip: child,
+        label: if kind == "text" { io_get(n,"text") } else { io_get(n,"label") },
+        x: n.at.x.to_f64() * 1.6, y: n.at.y.to_f64() * 1.6
+    }
+    if kind == "output" || kind == "led" || kind == "probe" {
+        a.turn = if io_get(n,"facing").is_empty() { 0 } else { (turn + 2) % 4 }
+        if io_get(n,"active") == "false" { return "Active-low indicators require an explicit inverter." }
+    }
+    if io_gate(kind) {
+        a.ports = io_num(n,"inputs", 2)
+        let size = io_num(n,"size", 50)
+        if a.ports < 2 || a.ports > 8 || !(size == 30 || size == 50 || size == 70) { return "Unsupported gate size or number of inputs." }
+        if (kind == "xor" || kind == "xnor") && a.ports > 2 && io_get(n,"xor") != "odd" { return "Multi-input XOR needs odd parity." }
+        for j in 0..a.ports {
+            if io_get(n,"negate$j") == "true" { return "Replace input bubbles with NOT gates." }
+        }
+    }
+    if (io_gate(kind) || kind == "not" || kind == "buffer") && n.attr.contains("out") && io_get(n,"out") != "01" {
+        return "Open-collector gate outputs are unsupported."
+    }
+    if kind == "constant" {
+        if n.attr.contains("value") {
+            let .Some(v) = io_hex_word(io_get(n,"value")) else { return "Invalid constant." }
+            a.value = v & io_mask(bits)
+        } else { a.value = 1 }
+    }
+    if kind == "splitter" {
+        if io_num(n,"fanout",2) != bits || io_num(n,"spacing",1) != 1 || n.attr.contains("appear") && io_get(n,"appear") != "left" { return "Only a one-bit-per-branch splitter is supported." }
+        for j in 0..bits {
+            if io_num(n,"bit$j",j + 1) != j + 1 { return "Splitter pin order is unsupported." }
+        }
+    }
+    if kind == "not" && io_num(n,"size",30) != 30 && io_num(n,"size",30) != 20 { return "Unsupported inverter size." }
+    if kind == "compare" && io_get(n,"mode") != "unsigned" { return "Only unsigned comparators are supported." }
+    if kind == "mux" || kind == "demux" {
+        if kind == "demux" && (turn != 0 || io_get(n,"selloc") == "tr") { return "Unsupported demultiplexer orientation." }
+        if io_num(n,"select",1) != 1 || io_num(n,"size",40) != 40 || io_get(n,"enable") == "true" || io_get(n,"tristate") == "true" {
+            return "Use a two-way selector without enable or tri-state mode."
+        }
+    }
+    if kind == "rom" || kind == "ram" {
+        a.ports = io_num(n,"addrWidth", 8)
+        if a.ports == 0 || a.ports > 16 { return "Memory address width must be 1–16." }
+        if !io_contents(io_get(n,"contents"), mut a) { return "Invalid memory contents." }
+        if n.attr.contains("line") && io_get(n,"line") != "single" || io_get(n,"clearpin") == "true" {
+            return "Only single-line memory without a clear pin is supported."
+        }
+        if kind == "ram" && (io_get(n,"asyncread") != "true" || io_get(n,"databus") != "bibus") { return "RAM requires separate data ports and asynchronous read." }
+    }
+    if n.attr.contains("trigger") && io_get(n,"trigger") != "rising" { return "Only rising-edge triggering is supported." }
+    if kind == "counter" && (n.attr.contains("max") && io_hex_word(io_get(n,"max")) != .Some(io_mask(bits)) || n.attr.contains("ongoal") && io_get(n,"ongoal") != "wrap") { return "Counter must wrap at its full width." }
+    c.parts.push(move a)
+    ""
+}
+
+pub fn io_import_circ(src: str) -> Import {
+    let book = IoBook {}
+    let parse_error = io_scan(src, mut book)
+    if !parse_error.is_empty() { return io_error(parse_error) }
+    let p = Project {sheets: []}
+    for drawing in book.drawings {
+        let circuit = Circuit {name: drawing.name.clone()}
+        for n in drawing.nodes {
+            if io_tunnel(n,book) { continue }
+            let problem = io_convert(n, book, mut circuit)
+            if !problem.is_empty() { return io_error("${drawing.name} · $problem") }
+        }
+        p.sheets.push(move circuit)
+    }
+    let issues = io_validate(p)
+    if !issues.is_empty() { return io_error(issues) }
+    let warnings: Vec<str> = ["Wires were redrawn. The simulator starts storage and inputs at zero."]
+    for i in 0..book.drawings.len() {
+        let problem = io_connect(mut p, i, book, mut warnings)
+        if !problem.is_empty() { return io_error("${book.drawings[i].name} · $problem") }
+    }
+    let invalid = io_validate(p)
+    if !invalid.is_empty() { return io_error(invalid) }
+    Import { project: move p, warnings: move warnings }
+}

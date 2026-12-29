@@ -1,0 +1,12 @@
+{
+  "name": "bitloom-blood",
+  "private": true,
+  "scripts": {
+    "lint": "blood check && blood lint",
+    "test": "blood test",
+    "start": "blood run",
+    "build": "mkdir -p out && blood build -o out/Bitloom",
+    "build:mac": "pnpm build && pnpm bundle:mac",
+    "bundle:mac": "mkdir -p out/Bitloom.app/Contents/MacOS out/Bitloom.app/Contents/Resources && cp out/Bitloom out/Bitloom.app/Contents/MacOS/Bitloom && cp macos/Info.plist out/Bitloom.app/Contents && cp macos/Bitloom.icns LICENSE out/Bitloom.app/Contents/Resources && cp -R notices out/Bitloom.app/Contents/Resources/ && codesign --force --sign - out/Bitloom.app && codesign --verify --strict out/Bitloom.app"
+  }
+}

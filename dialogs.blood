@@ -1,0 +1,103 @@
+namespace loom
+
+priv fn file_menu(a: Studio,mut v: ui.View<Msg>) {
+    item(mut v,"new",MenuEntry { glyph:"doc.badge.plus", label:"New project", hint:"⌘N" },.Act("New project"))
+    item(mut v,"open",MenuEntry { glyph:"folder", label:"Open project or import", hint:"⌘O" },.Act("Open"))
+    item(mut v,"save",MenuEntry { glyph:"square.and.arrow.down", label:"Save", hint:"⌘S" },.Act("Save"))
+    item(mut v,"as",MenuEntry { glyph:"doc.on.doc", label:"Save as…", hint:"⇧⌘S" },.Act("Save as"))
+    item(mut v,"recover",MenuEntry { glyph:"clock.arrow.circlepath", label:"Recover last workspace" },.Act("Restore"))
+    rule(mut v,"mid",false)
+    item(mut v,"formula",MenuEntry { glyph:"function", label:"Build from formula" },.Act("Formula"))
+    item(mut v,"sheets",MenuEntry { glyph:"square.stack", label:"Circuits", hint:"${a.p.sheets.len()}" },.Act("Circuits"))
+    item(mut v,"grid",MenuEntry { glyph:"grid", label:"Snap grid", hint:if a.grid { "Hide dots" } else { "Show dots" } },.Act("Grid"))
+    rule(mut v,"export",false)
+    item(mut v,"svg",MenuEntry { glyph:"photo", label:"Export schematic", hint:".svg" },.Act("SVG"))
+    item(mut v,"circ",MenuEntry { glyph:"arrow.up.document", label:"Export circuit XML", hint:".circ" },.Act("Circuit XML"))
+    item(mut v,"hdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export Verilog", hint:".v" },.Act("Verilog"))
+}
+priv fn explain(k: str) -> str {
+    match k {
+        "Formula" => "Use !, &, ^, | and parentheses. Creates a new circuit."
+        "Create chip" => "Keep the inputs and outputs. Package the gates between them."
+        "Data bits" => "Choose 1–64. Narrowing drops high bits and unused pins."
+        "Value" => "Decimal, hexadecimal (0xFF) or binary (0b1010)."
+        "Edit word" => "Set the startup word. Applying resets the simulation."
+        "Go to address" => "Use decimal, hexadecimal (0x) or binary (0b)."
+        "Memory" => "Words in address order, separated by spaces. Hex uses 0x."
+        "Ports" => "Use 2–8 ports or 1–16 address bits for RAM and ROM."
+        "New circuit" => "Inputs and outputs become the pins of this reusable circuit."
+        "Label" => "Name this component. Tunnels with the same label connect."
+        _ => "Enter a unique name for the circuit."
+    }
+}
+priv fn help_rows(mut v: ui.View<Msg>) {
+    let left=["Select more","Select area","Pan canvas","Connect pins","Place repeatedly","Select input without toggling","Edit chip definition","Rename a circuit","Step / run","Search components","Rotate / fit circuit","Make a chip","Undo / redo","Cancel"]
+    let right=["Shift-click","Drag on grid","⌥ drag or scroll","Click twice or drag","Shift-click grid","Shift-click","Double-click","Click active tab","S  /  Space","⌘K","R  /  F","⌘G","⌘Z  /  ⇧⌘Z","Esc"]
+    for j in 0..14u64 {
+        v.row("help$j",ui.Box { h:fixed(27.0),align:.Center }) { mut v =>
+            text(mut v,"what",left[j],SOFT)
+            spring(mut v)
+            text(mut v,"how",right[j],ACCENT)
+        }
+    }
+}
+priv fn popup(a: Studio,mut v: ui.View<Msg>) {
+    let k=a.modal
+    let edit=editable(k)
+    let w=if edit { 504.0f32 } else { 468.0f32 }
+    let glass=v.style(ui.Style { bg:.Some(tint(0x02040b,0.62)),overlay:true,blocks_input:true })
+    v.row("overlay",ui.Box { h:.Fill,align:.Center,justify:.Center,style:glass }) { mut v =>
+        v.key(.Escape,ui.Mods {},.Act("Escape"))
+        if edit { v.key(.Enter,ui.Mods {},.Act("Apply")) }
+        let card_style=v.style(ui.Style { bg:.Some(color(PANEL)),border:.Some(color(EDGE)),border_w:1.0,radius:16.0,shadow_blur:42.0,shadow_alpha:0.45,shadow_dy:12.0,clip_children:true })
+        let h=if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
+        v.col("dialog",ui.Box { w:fixed(w),h:fixed(h),pad:ui.Insets.all(18.0),gap:10.0,style:card_style }) { mut v =>
+            v.row("title",ui.Box { h:fixed(34.0),align:.Center }) { mut v =>
+                word(mut v,"heading",if k=="Help" { "Controls" } else if k=="File" { "Project" } else { k },18.0,INK,ui.FACE_BOLD)
+                spring(mut v)
+                icon(mut v,"close","xmark","Close",false,.Act("Escape"))
+            }
+            if edit {
+                sub(mut v,"help",explain(k))
+                field(mut v,"value","Enter a value",a.draft,false)
+                word(mut v,"error",short(mut v,a.problem,w-40.0,12.0),12.0,BAD,ui.FACE_MEDIUM)
+                v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0,justify:.End }) { mut v =>
+                    action(mut v,"cancel","Cancel",false,.Act("Escape"))
+                    action(mut v,"apply",if k=="Formula" { "Build circuit" } else { "Apply" },true,.Act("Apply"))
+                }
+            } else {
+                v.scroll("choices",ui.Box { h:.Fill }) { mut v =>
+                    v.col("content",ui.Box { gap:4.0 }) { mut v =>
+                        if k=="File" { file_menu(a,mut v) }
+                        else if k=="Memory viewer" { memory_browser(a,mut v) }
+                        else if k=="Check circuit" { checks_view(a,mut v) }
+                        else if k=="Puzzles" {
+                            sub(mut v,"info","Wire the missing connections to pass every input case.")
+                            for i in 1..=5u64 {
+                                let spec=challenge(i)
+                                item(mut v,"puzzle$i",MenuEntry { glyph:"${i}.circle", label:spec.name.clone(),hint:if i==2 { "NAND only" } else { "" } },.Pick("Puzzle",i))
+                            }
+                        }
+                        else if k=="Help" { help_rows(mut v) }
+                        else if k=="Examples" {
+                            let names=example_names()
+                            let captions=["XOR + AND","Reusable chips","Add or XOR","NOR latch","Clock + decoder","64-bit display","RGB LED","Read and write","8 instructions","ROM + counter","4-bit word","Boolean formula"]
+                            for i in 0..names.len() {
+                                item(mut v,"ex$i",MenuEntry { glyph:if i==8 { "cpu" } else if i==5 { "heart" } else if i==3 || i==7 { "memorychip" } else { "point.3.connected.trianglepath.dotted" }, label:names[i].clone(), hint:captions[i].clone() },.Pick("Example",i))
+                            }
+                        } else if k=="Circuits" {
+                            item(mut v,"add",MenuEntry { glyph:"plus", label:"New circuit" },.Act("New circuit"))
+                            for i in 0..a.p.sheets.len() {
+                                item(mut v,"sheet$i",MenuEntry { glyph:"cpu", label:short(mut v,a.p.sheets[i].name,230.0,13.0), hint:if i==a.sheet { "Active" } else { "" } },.Pick("Sheet",i))
+                            }
+                        } else {
+                            for i in 0..a.info.len() {
+                                v.text_box("line$i",a.info[i],.Fill,.Hug,v.style(ui.Style { font:ui.Font.sized(13.0,ui.FACE_MEDIUM),color:.Some(color(if i==0 { ACCENT } else { SOFT })),pad:ui.Insets.xy(0.0,5.0) }))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

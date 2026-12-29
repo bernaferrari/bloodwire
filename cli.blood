@@ -1,0 +1,275 @@
+namespace loom
+
+priv const CLI_USAGE: str = """
+Bitloom · Digital circuit editor
+
+  Bitloom [PROJECT | --example N]                       Open the editor
+  Bitloom --render FILE.png [--compact] [PROJECT]        Render the editor
+  Bitloom ACTION [--sheet NAME_OR_INDEX] SOURCE         Run without a window
+  Bitloom --examples                                   List built-in designs
+
+SOURCE is a project path, - for stdin, --example N or --formula EXPRESSION.
+Use a zero-based number or an exact circuit name with --sheet.
+
+  --truth          Emit a CSV truth table
+  --trace N        Emit a CSV trace from step 0 through N, up to 4096
+  --vectors FILE   Check a vector file or use - for stdin
+  --check          Check wiring and simulate the initial state
+  --svg            Print an SVG of the selected sheet
+  --verilog        Print hierarchical Verilog-2005
+  --to-circ        Print a supported .circ schematic
+  --convert        Print a native .bitloom project
+  --help           Show this guide
+
+Results go to stdout. Redirect to a new file to keep the source intact.
+  Bitloom --truth --example 0 > half.csv
+  Bitloom --vectors half.csv --example 0
+  Bitloom --convert --formula 'Vote = A & B | B & C | A & C' > vote.bitloom
+  Bitloom --svg vote.bitloom > vote.svg
+"""
+
+priv struct CliOptions {
+    action: str = ""
+    source: str = ""
+    input: str = ""
+    sheet: str = ""
+    parameter: str = ""
+}
+
+priv fn cli_action(s: str) -> bool {
+    s is "--truth" | "--trace" | "--vectors" | "--check" | "--svg" | "--verilog" | "--to-circ" | "--convert" | "--examples" | "--help" | "-h"
+}
+
+// Keep native launches and screenshot arguments in the GUI parser.
+priv fn cli_requested(args: Vec<str>) -> bool {
+    let i: u64 = 0
+    while i < args.len() {
+        if cli_action(args[i]) { return true }
+        if args[i] == "--" { break }
+        if args[i] is "--example" | "--view" | "--render" { i += 1 }
+        i += 1
+    }
+    false
+}
+
+priv fn cli_parse(args: Vec<str>, mut opts: CliOptions) -> str {
+    let i: u64 = 0
+    let positional = false
+    while i < args.len() {
+        let key = args[i]
+        i += 1
+        if !positional && key == "--" { positional = true; continue }
+        let cmd = !positional && cli_action(key)
+        if cmd {
+            if !opts.action.is_empty() { return "Choose one action per command." }
+            opts.action = key.clone()
+        }
+        if !positional && (key is "--sheet" | "--example" | "--formula" | "--trace" | "--vectors") {
+            if i >= args.len() || args[i] == "" || args[i].starts_with("--") { return "Supply a value after $key." }
+            let param = args[i]
+            i += 1
+            if key == "--sheet" {
+                if opts.sheet != "" { return "Choose a single sheet." }
+                opts.sheet = param.clone()
+            } else if cmd {
+                opts.parameter = param.clone()
+            } else {
+                if !opts.source.is_empty() { return "Choose one project, example or formula." }
+                opts.source = key.clone()
+                opts.input = param.clone()
+            }
+        } else if !cmd {
+            if !positional && key.starts_with("-") && key != "-" { return "Unexpected option '$key'." }
+            if !opts.source.is_empty() { return "Choose one project, example or formula." }
+            opts.source = "path"
+            opts.input = key.clone()
+        }
+    }
+    if opts.action is "--help" | "-h" | "--examples" { return "" }
+    if opts.input.is_empty() { return "Give a project path, --example N or --formula EXPRESSION." }
+    if opts.source == "path" && opts.input == "-" && opts.action == "--vectors" && opts.parameter == "-" {
+        return "Only one of the project and vector file can use stdin."
+    }
+    ""
+}
+
+priv fn cli_read(path: str, limit: u64) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    if path == "-" {
+        let data = std.sys.Stdio.read_all_bytes(limit) ?? return .None
+        let text = data.to_str() ?? return .None
+        return .Some(move text)
+    }
+    let stat = std.sys.Fs.stat(path) ?? return .None
+    if stat.len > limit { return .None }
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    if text.len() > limit { return .None }
+    .Some(move text)
+}
+
+priv fn cli_input(opts: CliOptions) -> Import needs { std.sys.Fs, std.sys.Stdio } {
+    if opts.source == "--example" {
+        let n = std.num.parse_u64(opts.input) ?? std.u64.MAX
+        if n >= example_names().len() { return io_error("Unknown example '${opts.input}'. Use --examples to list designs.") }
+        return Import { project: example(n) }
+    }
+    if opts.source == "--formula" {
+        let p = synthesize(opts.input)
+        if p.sheets.is_empty() { return io_error("Invalid Boolean formula.") }
+        return Import { project: move p }
+    }
+    let .Some(raw) = cli_read(opts.input,16777216) else { return io_error("Could not read '${opts.input}' as a UTF-8 project up to 16 MiB.") }
+    read_project(raw)
+}
+
+priv fn cli_sheet(p: Project, name: str) -> Option<u64> {
+    if name.is_empty() { return .Some(0) }
+    let index = std.num.parse_u64(name) ?? std.u64.MAX
+    if index < p.sheets.len() { return .Some(index) }
+    let found: Option<u64> = .None
+    for i in 0..p.sheets.len() {
+        if p.sheets[i].name == name {
+            if found.is_some() { return .None }
+            found = .Some(i)
+        }
+    }
+    found
+}
+
+// An explicitly selected sheet becomes a standalone project. Reachable
+// definitions follow their first use and repeated instances stay shared.
+priv fn cli_extract(p: Project, root: u64) -> Project {
+    let ids = Vec.filled<u64>(p.sheets.len(),std.u64.MAX)
+    let queue: Vec<u64> = [root]
+    ids[root] = 0
+    let out = Project { sheets: [] }
+    let i: u64 = 0
+    while i < queue.len() {
+        let c = p.sheets[queue[i]].clone()
+        for a in mut c.parts {
+            if a.kind != "chip" { continue }
+            if ids[a.chip] == std.u64.MAX {
+                ids[a.chip] = queue.len()
+                queue.push(a.chip)
+            }
+            a.chip = ids[a.chip]
+        }
+        out.sheets.push(move c)
+        i += 1
+    }
+    move out
+}
+
+priv fn cli_fail(message: str) -> u8 needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("Bitloom · $message")
+    2
+}
+
+priv fn cli_print(raw: str) -> u8 needs {std.sys.Stdio} {
+    if raw.is_empty() { return cli_fail("The operation produced no output.") }
+    std.sys.Stdio.write_out(raw) ?? return cli_fail("Could not write stdout.")
+    if !raw.ends_with("\n") { std.sys.Stdio.write_out("\n") ?? return cli_fail("Could not write stdout.") }
+    0
+}
+
+priv fn cli_export(p: Project, action: str) -> u8 needs {std.sys.Stdio} {
+    if action == "--convert" { return cli_print(write_project(p)) }
+    let issues = if action == "--verilog" { hdl_issues(p) } else { circ_issues(p) }
+    if !issues.is_empty() { return cli_fail(std.text.join(issues,"\n")) }
+    cli_print(if action == "--verilog" { verilog(p) } else { to_circ(p) })
+}
+
+priv fn cli_check(p: Project, sheet: u64, all: bool) -> u8 needs {std.sys.Stdio} {
+    let summary: str = ""
+    let bad = false
+    for i in 0..p.sheets.len() {
+        if !all && i != sheet { continue }
+        let c = p.sheets[i]
+        let s = Sim {}
+        settle(p,i,mut s)
+        let report = check_sheet(p,i,s)
+        for issue in report.items {
+            std.sys.Stdio.eprintln("${c.name} · ${check_title(p,i,issue)} · ${check_detail(p,i,issue)}")
+        }
+        if !s.error.is_empty() { std.sys.Stdio.eprintln("${c.name} · ${s.error}") }
+        let ok = s.error.is_empty() && report.faults == 0 && report.missing == 0
+        if !ok { bad = true }
+        let status = if ok { "OK" } else { "FAIL" }
+        summary.push("$status  [$i] ${c.name} · ${c.parts.len()} parts · ${c.wires.len()} wires · ${report.missing} unconnected · ${report.faults} faults\n")
+    }
+    let code = cli_print(summary)
+    if code == 0 && bad { 1 } else { code }
+}
+
+priv fn cli_trace(p: Project, sheet: u64, count: u64) -> u8 needs {std.sys.Stdio} {
+    if count > 4096 { return cli_fail("Use 0 to 4096 trace steps.") }
+    let table = Table {headers:["Step"]}
+    let c = p.sheets[sheet]
+    for i in 0..c.parts.len() {
+        let a = c.parts[i]
+        if !(a.kind is "input" | "button" | "clock" | "output" | "led" | "probe" | "hex" | "seven" | "rgb" | "matrix") { continue }
+        table.ids.push(i)
+        table.headers.push(if a.label.is_empty() { "${a.kind}$i" } else { a.label.clone() })
+    }
+    if table.ids.is_empty() { return cli_fail("Add an input, clock, output or display to trace.") }
+    if (count + 1) * table.headers.len() > 1048576 { return cli_fail("Reduce the trace length or number of probes.") }
+    let s = Sim {}
+    settle(p,sheet,mut s)
+    for step in 0..=count {
+        if step > 0 { tick(p,sheet,mut s) }
+        if !s.error.is_empty() { return cli_fail(s.error) }
+        let row: Vec<Signal> = [Signal {value:step}]
+        for id in table.ids { row.push(signal(s,id,0)) }
+        table.rows.push(move row)
+    }
+    cli_print(table_csv(table))
+}
+
+priv fn cli_vectors(p: Project, sheet: u64, path: str) -> u8 needs {std.sys.Fs, std.sys.Stdio} {
+    let .Some(text) = cli_read(path,1048576) else { return cli_fail("Could not read '$path' as a UTF-8 vector file up to 1 MiB.") }
+    let report = vectors(p,sheet,text)
+    if report.is_empty() { return cli_fail("No results.") }
+    if !report[0].contains(" rows passed · ") { return cli_fail(report[0]) }
+    let code = cli_print(std.text.join(report,"\n"))
+    if code == 0 && report.len() > 1 { 1 } else { code }
+}
+
+priv fn cli_dispatch(args: Vec<str>) -> u8 needs {std.sys.Fs, std.sys.Stdio} {
+    let opts = CliOptions {}
+    let issue = cli_parse(args,mut opts)
+    if !issue.is_empty() { return cli_fail(issue) }
+    if opts.action is "--help" | "-h" { return cli_print(CLI_USAGE) }
+    if opts.action == "--examples" {
+        let names = example_names()
+        let list: str = ""
+        for i in 0..names.len() { list.push("$i\t${names[i]}\n") }
+        return cli_print(list)
+    }
+    let opened = cli_input(opts)
+    if !opened.error.is_empty() { return cli_fail(opened.error) }
+    for warning in opened.warnings { std.sys.Stdio.eprintln(warning) }
+    let p = opened.project
+    let .Some(sheet) = cli_sheet(p,opts.sheet) else { return cli_fail("No unique circuit '${opts.sheet}'. Use a zero-based sheet index.") }
+    match opts.action {
+        "--truth" => {
+            let t = truth(p,sheet)
+            if !t.error.is_empty() { return cli_fail(t.error) }
+            cli_print(table_csv(t))
+        },
+        "--trace" => cli_trace(p,sheet,std.num.parse_u64(opts.parameter) ?? std.u64.MAX),
+        "--vectors" => cli_vectors(p,sheet,opts.parameter),
+        "--check" => cli_check(p,sheet,opts.sheet.is_empty()),
+        "--svg" => {
+            let s = Sim {}
+            settle(p,sheet,mut s)
+            if !s.error.is_empty() { std.sys.Stdio.eprintln(s.error) }
+            cli_print(schematic_svg(p,sheet,s))
+        },
+        _ => if opts.sheet.is_empty() { cli_export(p,opts.action) } else { cli_export(cli_extract(p,sheet),opts.action) },
+    }
+}
+
+/// None leaves native launch and screenshot handling to the window host.
+pub fn cli_run(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    if !cli_requested(args) { return .None }
+    .Some(cli_dispatch(args))
+}

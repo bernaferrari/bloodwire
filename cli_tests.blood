@@ -1,0 +1,96 @@
+namespace loom
+
+test "CLI leaves editor launches and screenshots to the window host" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert cli_run([]) == .None
+        assert cli_run(["--example","0"]) == .None
+        assert cli_run(["file.bitloom"]) == .None
+        assert cli_run(["--compact","--render","out.png","--view","Part"]) == .None
+        assert cli_run(["--view","--help"]) == .None
+        assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+        assert cli_run(["--help"]) == .Some(0)
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("--vectors")
+        assert cli_run(["--examples"]) == .Some(0)
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("0\tHalf adder")
+    }
+}
+
+test "CLI truth output is vector input and test failures have a distinct status" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert cli_run(["--truth","--example","0"]) == .Some(0)
+        let csv = std.sys.Stdio.Capture.stdout_text()?
+        assert csv.starts_with("A,B,Sum,Carry\r\n") && csv.ends_with("1,1,0,1\r\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(csv)
+        assert cli_run(["--example","0","--vectors","-"]) == .Some(0)
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("4/4 rows passed")
+        std.sys.write_text("bad.csv","A B Sum Carry\n0 0 1 0\n")?
+        assert cli_run(["--vectors","bad.csv","--example","0"]) == .Some(1)
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("Sum expected 1")
+        assert cli_run(["--vectors","missing.csv","--example","0"]) == .Some(2)
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("missing.csv")
+    }
+}
+
+test "CLI resolves chip sheets by name and exports only the selected hierarchy" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("full.bitloom",write_project(example(1)))?
+        assert cli_run(["full.bitloom","--sheet","Half adder","--convert"]) == .Some(0)
+        let loaded = read_project(std.sys.Stdio.Capture.stdout_text()?)
+        assert loaded.native && loaded.project.sheets.len() == 1
+        assert loaded.project.sheets[0].name == "Half adder"
+        std.sys.Stdio.Capture.clear_stdout()
+        assert cli_run(["--verilog","--sheet","1","full.bitloom"]) == .Some(0)
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        assert text.contains("module top(") && !text.contains("module chip_1")
+        std.sys.Stdio.Capture.clear_stdout()
+        assert cli_run(["--sheet","9","--truth","full.bitloom"]) == .Some(2)
+        assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+    }
+}
+
+test "CLI synthesizes formulas and converts stdin without adding prose to stdout" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert cli_run(["--formula","Y = A ^ B","--to-circ"]) == .Some(0)
+        let file = std.sys.Stdio.Capture.stdout_text()?
+        assert file.starts_with("<?xml") && file.contains("XOR Gate")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.feed_text(file)
+        assert cli_run(["--svg","-"]) == .Some(0)
+        let markup = std.sys.Stdio.Capture.stdout_text()?
+        assert markup.contains("<svg") && markup.contains("</svg>")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("redrawn")
+    }
+}
+
+test "CLI traces sequential designs and reports bad arguments without a partial export" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert cli_run(["--trace","4","--example","4"]) == .Some(0)
+        let trace = std.sys.Stdio.Capture.stdout_text()?
+        assert trace.starts_with("Step,") && trace.contains("\r\n4,")
+        std.sys.Stdio.Capture.clear_stdout()
+        assert cli_run(["--truth","--example","4"]) == .Some(2)
+        assert cli_run(["--to-circ","--example","5"]) == .Some(2)
+        assert cli_run(["--check","--example","99"]) == .Some(2)
+        assert cli_run(["--trace","4097","--example","2"]) == .Some(2)
+        assert cli_run(["--check","--truth","--example","0"]) == .Some(2)
+        assert cli_run(["--check","--formula","A ^"]) == .Some(2)
+        assert cli_run(["--convert","--sheet"]) == .Some(2)
+        assert cli_run(["--vectors","-","-"]) == .Some(2)
+        assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+    }
+}
+
+test "CLI checks all definitions and flags missing connections" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert cli_run(["--check","--example","1"]) == .Some(0)
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        assert text.contains("[0] Full adder") && text.contains("[1] Half adder")
+        let p = example(0)
+        p.sheets[0].wires.clear()
+        std.sys.Stdio.Capture.feed_text(write_project(p))
+        assert cli_run(["--check","-"]) == .Some(1)
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("FAIL")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("needs")
+    }
+}

@@ -1,0 +1,259 @@
+namespace loom
+
+// The first sheet is always the entry point. Other sheets are the definitions
+// used by that circuit, so edits to a definition reach all of its instances.
+pub fn example_names() -> Vec<str> {
+    ["Half adder", "Full adder", "Four-bit ALU", "One-bit memory",
+     "Light chaser", "Pixel heart", "Color wheel", "Memory bench",
+     "Tiny CPU", "Rolling die", "Parity check", "Majority vote"]
+}
+
+pub fn example(index: u64) -> Project {
+    let names = example_names()
+    let name = names.get_cloned(index) ?? "Untitled"
+    let c = Circuit { name: move name }
+    match index {
+        0 => lab_half(mut c)
+        1 => {
+            lab_full(mut c)
+            let half = Circuit { name: "Half adder" }
+            lab_half(mut half)
+            return Project { sheets: [move c, move half] }
+        }
+        2 => lab_alu(mut c)
+        3 => lab_latch(mut c)
+        4 => lab_chaser(mut c)
+        5 => lab_heart(mut c)
+        6 => lab_color(mut c)
+        7 => lab_ram(mut c)
+        8 => lab_cpu(mut c)
+        9 => lab_die(mut c)
+        10 => lab_parity(mut c)
+        11 => lab_vote(mut c)
+        _ => {}
+    }
+    Project { sheets: [move c] }
+}
+
+priv fn lab_part(kind: str, label: str, x: f64, y: f64, bits: u64, value: u64) -> Part {
+    Part { kind: kind.clone(), label: label.clone(), x, y, bits, value }
+}
+
+priv fn lab_wire(src: u64, dst: u64, slot: u64) -> Wire {
+    Wire { src, dst, slot }
+}
+
+priv fn lab_route(src: u64, dst: u64, slot: u64, bend: f64) -> Wire {
+    Wire { src, dst, slot, bend }
+}
+
+priv fn lab_half(mut c: Circuit) {
+    c.parts = [
+        lab_part("input", "A", 0.0, 0.0, 1, 1),
+        lab_part("input", "B", 0.0, 192.0, 1, 0),
+        lab_part("xor", "", 304.0, 0.0, 1, 0),
+        lab_part("and", "", 304.0, 192.0, 1, 0),
+        lab_part("output", "Sum", 544.0, 0.0, 1, 0),
+        lab_part("output", "Carry", 544.0, 192.0, 1, 0),
+    ]
+    c.wires = [
+        lab_route(0, 2, 0, 112.0), lab_route(1, 2, 1, 192.0),
+        lab_route(0, 3, 0, 112.0), lab_route(1, 3, 1, 192.0),
+        lab_wire(2, 4, 0), lab_wire(3, 5, 0),
+    ]
+}
+
+priv fn lab_full(mut c: Circuit) {
+    c.parts = [
+        lab_part("input", "A", 0.0, 128.0, 1, 1),
+        lab_part("input", "B", 0.0, 256.0, 1, 0),
+        lab_part("input", "Cin", 0.0, 0.0, 1, 1),
+        Part { kind: "chip", chip: 1, x: 208.0, y: 192.0 },
+        Part { kind: "chip", chip: 1, x: 432.0, y: 64.0 },
+        lab_part("or", "", 640.0, 192.0, 1, 0),
+        lab_part("output", "Sum", 832.0, 48.0, 1, 0),
+        lab_part("output", "Cout", 832.0, 192.0, 1, 0),
+    ]
+    c.wires = [
+        lab_route(0, 3, 0, 80.0), lab_route(1, 3, 1, 128.0),
+        lab_wire(2, 4, 0), lab_wire(3, 4, 1),
+        Wire { src: 4, pin: 1, dst: 5 }, Wire { src: 3, pin: 1, dst: 5, slot: 1 },
+        lab_wire(4, 6, 0), lab_wire(5, 7, 0),
+    ]
+}
+
+priv fn lab_alu(mut c: Circuit) {
+    c.parts = [
+        lab_part("input", "A", 0.0, -32.0, 4, 5),
+        lab_part("input", "B", 0.0, 192.0, 4, 3),
+        lab_part("input", "Use XOR", 0.0, 320.0, 1, 0),
+        lab_part("add", "", 272.0, 0.0, 4, 0),
+        lab_part("xor", "", 272.0, 160.0, 4, 0),
+        lab_part("mux", "", 512.0, 128.0, 4, 0),
+        lab_part("hex", "Result", 736.0, 128.0, 4, 0),
+        lab_part("led", "Carry", 736.0, -64.0, 1, 0),
+        lab_part("ground", "", 0.0, 80.0, 1, 0),
+    ]
+    c.wires = [
+        lab_route(0, 3, 0, 128.0), lab_route(1, 3, 1, 176.0),
+        lab_route(0, 4, 0, 128.0), lab_route(1, 4, 1, 176.0),
+        lab_route(8, 3, 2, 80.0), lab_route(3, 5, 0, 368.0),
+        lab_route(4, 5, 1, 400.0), lab_route(2, 5, 2, 432.0),
+        lab_wire(5, 6, 0), Wire { src: 3, pin: 1, dst: 7, bend: 464.0 },
+    ]
+}
+
+priv fn lab_latch(mut c: Circuit) {
+    c.parts = [
+        lab_part("input", "Reset", 0.0, -16.0, 1, 0),
+        Part { kind: "input", label: "Set", turn: 2, x: 512.0, y: 208.0, value: 1 },
+        lab_part("nor", "", 256.0, 0.0, 1, 0),
+        Part { kind: "nor", turn: 2, x: 256.0, y: 192.0 },
+        lab_part("output", "Q", 512.0, 0.0, 1, 0),
+        Part { kind: "output", label: "Not Q", turn: 2, x: 0.0, y: 192.0 },
+    ]
+    c.wires = [
+        lab_wire(0, 2, 0), lab_wire(1, 3, 0),
+        lab_route(2, 3, 1, 384.0), lab_route(3, 2, 1, 128.0),
+        lab_wire(2, 4, 0), lab_wire(3, 5, 0),
+    ]
+}
+
+priv fn lab_chaser(mut c: Circuit) {
+    c.parts = [
+        lab_part("clock", "Pulse", 0.0, 0.0, 1, 0),
+        lab_part("counter", "Step", 192.0, 0.0, 2, 0),
+        Part { kind: "decoder", ports: 4, bits: 2, x: 384.0, y: 0.0 },
+    ]
+    c.wires = [lab_wire(0, 1, 0), lab_wire(1, 2, 0)]
+    for i in 0..4 {
+        let y = i.to_f64() * 112.0 - 168.0
+        c.parts.push(lab_part("led", "${i + 1}", 640.0, y, 1, 0))
+        let bend = if i == 0 || i == 3 { 480.0 } else { 544.0 }
+        c.wires.push(Wire { src: 2, pin: i, dst: 3 + i, bend })
+    }
+}
+
+// Pack row zero in the least significant octet, matching the matrix pin.
+priv fn lab_frame(rows: Vec<u64>) -> u64 {
+    let v: u64 = 0
+    for i in 0..8 { v |= rows[i] << (8 * i) }
+    v
+}
+
+priv fn lab_animation(mut c: Circuit, move frames: Vec<u64>, address: u64, bits: u64, kind: str) {
+    c.parts = [
+        lab_part("clock", "Pulse", 0.0, 0.0, 1, 0),
+        lab_part("counter", "Frame", 192.0, 0.0, address, 0),
+        Part { kind: "rom", label: "Sequence", bits, ports: address, data: move frames, x: 416.0, y: 0.0 },
+        lab_part(kind, "", 640.0, 0.0, bits, 0),
+    ]
+    c.wires = [lab_wire(0, 1, 0), lab_wire(1, 2, 0), lab_wire(2, 3, 0)]
+}
+
+priv fn lab_heart(mut c: Circuit) {
+    let large = lab_frame([0x66, 0xff, 0xff, 0xff, 0x7e, 0x3c, 0x18, 0])
+    let mid = lab_frame([0, 0x24, 0x7e, 0x7e, 0x3c, 0x18, 0, 0])
+    let small = lab_frame([0, 0, 0x24, 0x3c, 0x18, 0, 0, 0])
+    lab_animation(mut c, [large, mid, small, mid], 2, 64, "matrix")
+}
+
+priv fn lab_color(mut c: Circuit) {
+    lab_animation(mut c, [1, 3, 2, 6, 4, 5, 7, 0], 3, 3, "rgb")
+}
+
+priv fn lab_ram(mut c: Circuit) {
+    c.parts = [
+        lab_part("input", "Address", 0.0, 0.0, 4, 0),
+        lab_part("input", "Data", 0.0, 112.0, 4, 7),
+        lab_part("input", "Write", 0.0, 224.0, 1, 0),
+        lab_part("clock", "Pulse", 0.0, 336.0, 1, 0),
+        Part { kind: "ram", bits: 4, ports: 4, x: 304.0, y: 160.0, data: [10, 11, 12, 13, 14, 15] },
+        lab_part("hex", "Read", 544.0, 160.0, 4, 0),
+    ]
+    c.wires = [
+        lab_route(0, 4, 0, 208.0), lab_route(1, 4, 1, 128.0),
+        lab_route(2, 4, 2, 128.0), lab_route(3, 4, 3, 208.0),
+        lab_wire(4, 5, 0),
+    ]
+}
+
+// The program word is split across two editable ROMs. On each rising edge
+// ACC takes the ALU result, and PC advances to the next word (modulo eight).
+priv fn lab_cpu(mut c: Circuit) {
+    c.parts = [
+        lab_part("clock", "Run", 0.0, 208.0, 1, 0),
+        lab_part("counter", "PC", 176.0, 208.0, 3, 0),
+        Part { kind: "rom", label: "Operand", bits: 4, ports: 3, x: 368.0, y: 112.0, data: [1, 2, 4, 8, 15, 5, 10, 15] },
+        Part { kind: "rom", label: "Use XOR", bits: 1, ports: 3, x: 368.0, y: 320.0, data: [0, 0, 0, 0, 1, 0, 1, 1] },
+        lab_part("tunnel", "ACC", 368.0, -144.0, 4, 0),
+        lab_part("add", "", 624.0, -48.0, 4, 0),
+        lab_part("xor", "", 624.0, 176.0, 4, 0),
+        lab_part("mux", "ALU", 832.0, 112.0, 4, 0),
+        lab_part("register", "ACC", 1040.0, 128.0, 4, 0),
+        lab_part("tunnel", "ACC", 1248.0, 32.0, 4, 0),
+        lab_part("hex", "Value", 1248.0, 224.0, 4, 0),
+        lab_part("tunnel", "CLK", 176.0, 448.0, 1, 0),
+        lab_part("tunnel", "CLK", 832.0, 448.0, 1, 0),
+        lab_part("ground", "", 368.0, -16.0, 1, 0),
+    ]
+    c.wires = [
+        lab_wire(0, 1, 0), lab_wire(1, 2, 0), lab_wire(1, 3, 0),
+        lab_route(4, 5, 0, 464.0), lab_route(2, 5, 1, 512.0), lab_route(13, 5, 2, 544.0),
+        lab_route(4, 6, 0, 464.0), lab_route(2, 6, 1, 512.0),
+        lab_route(5, 7, 0, 704.0), lab_route(6, 7, 1, 752.0),
+        lab_route(3, 7, 2, 720.0), lab_wire(7, 8, 0), lab_wire(12, 8, 1),
+        lab_wire(8, 9, 0), lab_wire(8, 10, 0), lab_wire(0, 11, 0),
+    ]
+}
+
+priv fn lab_die(mut c: Circuit) {
+    let one = lab_frame([0, 0, 0, 24, 24, 0, 0, 0])
+    let two = lab_frame([3, 3, 0, 0, 0, 0, 192, 192])
+    let four = lab_frame([195, 195, 0, 0, 0, 0, 195, 195])
+    let six = lab_frame([195, 195, 0, 195, 195, 0, 195, 195])
+    c.parts = [
+        lab_part("clock", "Roll", 0.0, 144.0, 1, 0),
+        lab_part("register", "Face", 224.0, 64.0, 3, 0),
+        Part { kind: "rom", label: "Spots", bits: 64, ports: 3, x: 448.0, y: 0.0, data: [one, two, two | one, four, four | one, six] },
+        lab_part("matrix", "", 672.0, 0.0, 64, 0),
+        Part { kind: "rom", label: "Next", bits: 3, ports: 3, x: 448.0, y: 160.0, data: [1, 2, 3, 4, 5, 0] },
+        lab_part("tunnel", "Next", 672.0, 160.0, 3, 0),
+        lab_part("tunnel", "Next", 0.0, 0.0, 3, 0),
+    ]
+    c.wires = [
+        lab_wire(0, 1, 1), lab_wire(6, 1, 0), lab_wire(1, 2, 0),
+        lab_wire(2, 3, 0), lab_wire(1, 4, 0), lab_wire(4, 5, 0),
+    ]
+}
+
+priv fn lab_parity(mut c: Circuit) {
+    c.parts = [
+        lab_part("input", "Word", 0.0, 0.0, 4, 7),
+        lab_part("splitter", "", 192.0, 0.0, 4, 0),
+        Part { kind: "xor", ports: 4, x: 416.0, y: 0.0 },
+        lab_part("output", "Odd", 640.0, 0.0, 1, 0),
+    ]
+    c.wires = [lab_wire(0, 1, 0), lab_wire(2, 3, 0)]
+    for i in 0..4 { c.wires.push(Wire { src: 1, pin: i, dst: 2, slot: i }) }
+}
+
+priv fn lab_vote(mut c: Circuit) {
+    c.parts = [
+        lab_part("input", "A", 0.0, -160.0, 1, 1),
+        lab_part("input", "B", 0.0, 0.0, 1, 1),
+        lab_part("input", "C", 0.0, 160.0, 1, 0),
+        lab_part("and", "", 320.0, -160.0, 1, 0),
+        lab_part("and", "", 320.0, 0.0, 1, 0),
+        lab_part("and", "", 320.0, 160.0, 1, 0),
+        Part { kind: "or", ports: 3, x: 544.0, y: 0.0 },
+        lab_part("output", "Vote", 736.0, 0.0, 1, 0),
+    ]
+    c.wires = [
+        lab_route(0, 3, 0, 96.0), lab_route(0, 4, 0, 96.0),
+        lab_route(1, 3, 1, 160.0), lab_route(1, 5, 0, 160.0),
+        lab_route(2, 4, 1, 224.0), lab_route(2, 5, 1, 224.0),
+        lab_wire(3, 6, 0), lab_wire(4, 6, 1), lab_wire(5, 6, 2),
+        lab_wire(6, 7, 0),
+    ]
+}

@@ -1,0 +1,220 @@
+namespace loom
+
+priv const BOARD_TOP: f32 = 104.0
+priv const LIB: f32 = 215.0
+priv const LAB: f32 = 282.0
+
+priv fn viewport(a: Studio, size: ui.Size) -> ui.Size {
+    let sides=if a.library { LIB+1.0 } else { 0.0f32 }
+    if a.inspector { sides+=LAB+1.0 }
+    ui.Size { w:std.num.max(10.0f32,size.w-sides),h:std.num.max(10.0f32,size.h-BOARD_TOP-31.0) }
+}
+priv fn logo(mut v: ui.View<Msg>) {
+    v.canvas("mark",ui.Size { w:28.0,h:28.0 }) { mut c,_ =>
+        let s=stroke(ACCENT,3.0)
+        line(mut c,3.0,19.0,10.0,19.0,s)
+        line(mut c,10.0,19.0,10.0,7.0,s)
+        line(mut c,10.0,7.0,19.0,7.0,s)
+        line(mut c,19.0,7.0,19.0,19.0,s)
+        line(mut c,19.0,19.0,25.0,19.0,s)
+        for x in [3.0f32,25.0f32] { dot(mut c,ui.canvas.Pt.new(x,19.0),3.4,color(ACCENT)) }
+    }
+    word(mut v,"brand","Bitloom",18.0,INK,ui.FACE_BOLD)
+}
+priv fn toolbar(a: Studio, mut v: ui.View<Msg>) {
+    v.row("bar",ui.Box { h:fixed(58.0),align:.Center,gap:7.0,pad:ui.Insets.xy(16.0,0.0),style:bg(mut v,BAR) }) { mut v =>
+        logo(mut v)
+        icon(mut v,"menu","chevron.down","Project and export",false,.Act("File"))
+        icon(mut v,"save","square.and.arrow.down","Save project",false,.Act("Save"))
+        v.spacer("gap",fixed(5.0),fixed(1.0))
+        v.row("edit",ui.Box { w:.Hug,h:fixed(36.0),pad:ui.Insets.xy(3.0,0.0),gap:2.0,align:.Center,style:card(mut v,PANEL,9.0,HAIR) }) { mut v =>
+            icon(mut v,"select","cursorarrow","Select and wire",a.tool=="" && !a.hand,.Act("Select"))
+            icon(mut v,"pan","hand.raised","Pan",a.hand,.Act("Hand"))
+            icon(mut v,"undo","arrow.uturn.backward","Undo",false,.Act("Undo"))
+            icon(mut v,"redo","arrow.uturn.forward","Redo",false,.Act("Redo"))
+        }
+        v.spacer("push",.Fill,fixed(1.0))
+        v.row("run",ui.Box { w:.Hug,h:fixed(34.0),pad:ui.Insets.xy(14.0,0.0),gap:6.0,align:.Center,style:v.style(ui.Style { radius:8.0,bg:.Some(color(if a.playing || a.cycling { ACCENT } else { HIGH })),hover_bg:.Some(color(0xa4f7cf)) }) }) { mut v =>
+            symbol(mut v,if a.playing || a.cycling { "pause.fill" } else { "play.fill" },12.0,CANVAS)
+            word(mut v,"play",if a.playing || a.cycling { "Pause" } else { "Run" },13.0,CANVAS,ui.FACE_BOLD)
+        }
+        v.on_click(.Act("Run"))
+        v.describe_click_label("Run or pause simulation")
+        icon(mut v,"step","forward.end.fill","Step one clock edge",false,.Act("Step"))
+        icon(mut v,"reset","arrow.counterclockwise","Reset simulation",false,.Act("Reset"))
+        icon(mut v,"checks",if a.sim.error=="" { "checkmark.circle" } else { "exclamationmark.triangle" },"Check circuit",a.sim.error!="",.Act("Check circuit"))
+        action(mut v,"rate","${a.hz} Hz",false,.Act("Speed"))
+        spring(mut v)
+        if v.vp().w>1110.0 { action(mut v,"formula","ƒ   Formula",false,.Act("Formula")) }
+        if v.vp().w>1180.0 { action(mut v,"puzzles","Puzzles",false,.Act("Puzzles")) }
+        else { icon(mut v,"puzzles","puzzlepiece.extension","Wiring puzzles",false,.Act("Puzzles")) }
+        action(mut v,"examples","Examples",false,.Act("Examples"))
+        icon(mut v,"help","questionmark.circle","Keyboard shortcuts",false,.Act("Help"))
+        icon(mut v,"right","sidebar.right","Toggle analyzer",false,.Act("Inspector"))
+    }
+}
+priv fn groups(i: u64) -> Vec<str> {
+    match i {
+        0 => ["input","output","button","clock","constant","probe"]
+        1 => ["and","or","not","xor","nand","nor","xnor","buffer","tristate"]
+        2 => ["led","hex","seven","matrix","rgb"]
+        3 => ["splitter","join","tunnel","ground","power","pullup","pulldown","text"]
+        4 => ["mux","demux","decoder","encoder","priority"]
+        5 => ["add","sub","mult","div","neg","compare","shift","rotate","odd","even","popcount","reverse"]
+        _ => ["dff","tff","jkff","srff","register","shiftreg","counter","ram","rom","random"]
+    }
+}
+priv fn palette_icon(mut v: ui.View<Msg>,k: str,ink: u32) {
+    v.stack("symbolBox",ui.Box.fixed(26.0,24.0)) { mut v =>
+        if logic_gate(k) || k=="input" || k=="output" || k=="button" || k=="led" || k=="clock" {
+            v.canvas("mini",ui.Size { w:26.0,h:24.0 }) { mut c,_ =>
+                let p=Pen { x:13.0,y:12.0,z:0.28 }
+                let st=stroke(ink,1.45)
+                if logic_gate(k) {
+                    gate(mut c,p,k,64.0,ink,1.45)
+                    c.line(p.at(32.0,0.0),p.at(43.0,0.0),st)
+                    if k=="not" || k=="buffer" { c.line(p.at(-41.0,0.0),p.at(-27.0,0.0),st) }
+                    else { for y in [-14.0f32,14.0f32] { c.line(p.at(-44.0,y),p.at(-28.0,y),st) } }
+                } else if k=="input" || k=="button" {
+                    c.line(p.at(-15.0,0.0),p.at(15.0,0.0),stroke(ink,12.0))
+                    dot(mut c,p.at(14.0,0.0),4.0,color(PANEL))
+                } else if k=="clock" {
+                    line(mut c,3.0,17.0,8.0,17.0,st)
+                    line(mut c,8.0,17.0,8.0,7.0,st)
+                    line(mut c,8.0,7.0,17.0,7.0,st)
+                    line(mut c,17.0,7.0,17.0,17.0,st)
+                    line(mut c,17.0,17.0,22.0,17.0,st)
+                } else {
+                    c.arc(p.at(0.0,0.0),7.5,0.0,6.28318,st)
+                    dot(mut c,p.at(0.0,0.0),4.5,color(ink))
+                }
+            }
+        } else {
+            let name=match k { "probe" => "waveform.path.ecg", "constant" => "number", "text" => "textformat", "chip" => "cpu", "matrix" => "square.grid.3x3", "hex" | "seven" => "8.square", "rgb" => "circle.hexagongrid", "ram" | "rom" => "memorychip", "power" => "bolt", "ground" => "arrow.down.to.line", "join" | "mux" => "arrow.triangle.merge", "splitter" | "demux" => "arrow.triangle.branch", _ => "square.on.square" }
+            v.row("center",ui.Box { h:.Fill,align:.Center,justify:.Center }) { mut v => symbol(mut v,name,15.0,ink) }
+        }
+    }
+}
+priv fn library(a: Studio,mut v: ui.View<Msg>) {
+    v.col("library",ui.Box { w:fixed(LIB),h:.Fill,style:bg(mut v,PANEL) }) { mut v =>
+        v.col("search",ui.Box { gap:11.0,pad:ui.Insets.xy(15.0,15.0) }) { mut v =>
+            word(mut v,"title","Components",16.0,INK,ui.FACE_SEMIBOLD)
+            field(mut v,"filter","Search parts",a.query,true)
+        }
+        v.scroll("list",ui.Box { h:.Fill }) { mut v =>
+            v.col("groups",ui.Box { gap:4.0,pad:ui.Insets.xy(9.0,0.0) }) { mut v =>
+                let headings=["Inputs & outputs","Logic gates","Displays","Wiring","Routing","Arithmetic","Memory"]
+                let inks=[HIGH,CYAN,ACCENT,LILAC,0x83dce7u32,0xffbc85u32,0xe29ad4u32]
+                let needle=std.text.lower(a.query.trim())
+                let count: u64=0
+                for i in 0..7u64 {
+                    let collapsed=needle=="" && a.folded.contains(i)
+                    if needle=="" {
+                        v.row("section$i",ui.Box { h:fixed(27.0),gap:8.0,align:.Center,pad:ui.Insets.xy(6.0,0.0),style:hot(mut v,false) }) { mut v =>
+                            symbol(mut v,if collapsed { "chevron.right" } else { "chevron.down" },10.0,MUTED)
+                            word(mut v,"title",headings[i],12.0,MUTED,ui.FACE_SEMIBOLD)
+                        }
+                        v.on_click(.Pick("Fold",i))
+                        v.describe_click_label(headings[i])
+                    }
+                    if collapsed { continue }
+                    for k in groups(i) {
+                        let label=kind_title(k)
+                        if needle!="" && !std.text.lower(label).contains(needle) && !k.contains(needle) { continue }
+                        count+=1
+                        v.row("add$k",ui.Box { h:fixed(30.0),gap:11.0,pad:ui.Insets.xy(12.0,0.0),align:.Center,style:hot(mut v,a.tool==k) }) { mut v =>
+                            palette_icon(mut v,k,inks[i])
+                            text(mut v,"name",label,if a.tool==k { ACCENT } else { INK })
+                            if a.tool==k { spring(mut v); word(mut v,"check","✓",13.0,ACCENT,ui.FACE_BOLD) }
+                        }
+                        v.on_click(.Pick(k.clone(),NONE))
+                        v.on_drag { ev => .Some(Msg.Palette(k.clone(),NONE,ev)) }
+                        v.describe_click_label(label)
+                    }
+                }
+                if count==0 { sub(mut v,"none","No matching parts") }
+                for i in 0..a.p.sheets.len() {
+                    if can_add(a.p,a.sheet,i) {
+                        item(mut v,"ic$i",MenuEntry { glyph:"cpu", label:short(mut v,a.p.sheets[i].name,125.0,13.0), hint:"IC" },.Pick("IC",i))
+                        v.on_drag { ev => .Some(Msg.Palette("IC",i,ev)) }
+                    }
+                }
+            }
+        }
+        rule(mut v,"chipline",false)
+        v.row("chips",ui.Box { h:fixed(52.0),align:.Center,justify:.Center,gap:7.0,style:hot(mut v,false) }) { mut v =>
+            symbol(mut v,"cpu",15.0,LILAC)
+            text(mut v,"make","Create chip",LILAC)
+        }
+        v.on_click(.Act("Create chip"))
+        v.describe_click_label("Create a chip from selected gates")
+    }
+}
+priv fn tabs(a: Studio,mut v: ui.View<Msg>,w: f32) {
+    v.row("tabs",ui.Box { h:fixed(44.0),gap:4.0,align:.Center,pad:ui.Insets.xy(9.0,0.0),style:bg(mut v,PANEL) }) { mut v =>
+        icon(mut v,"lib","sidebar.left","Component library",false,.Act("Library"))
+        let many=a.p.sheets.len().to_f32()*145.0>w-293.0
+        for i in 0..a.p.sheets.len() {
+            if many && i!=a.sheet { continue }
+            v.row("tab$i",ui.Box { w:.Hug,h:fixed(30.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),gap:7.0,style:hot(mut v,i==a.sheet) }) { mut v =>
+                symbol(mut v,if i==0 { "point.3.connected.trianglepath.dotted" } else { "cpu" },13.0,if i==a.sheet { ACCENT } else { MUTED })
+                text(mut v,"name",short(mut v,a.p.sheets[i].name,110.0,13.0),if i==a.sheet { ACCENT } else { SOFT })
+            }
+            v.on_click(.Pick("Sheet",i))
+            v.describe_click_label(a.p.sheets[i].name)
+        }
+        icon(mut v,"new","plus","Add circuit",false,.Act("New circuit"))
+        if many { icon(mut v,"more","list.bullet","All circuits",false,.Act("Circuits")) }
+        spring(mut v)
+        icon(mut v,"minus","minus","Zoom out",false,.Act("Zoom out"))
+        word(mut v,"scale","${std.f64.round(a.scale*100.0).to_u64()}%",12.0,SOFT,ui.FACE_MEDIUM)
+        icon(mut v,"plus","plus","Zoom in",false,.Act("Zoom in"))
+        icon(mut v,"fit","viewfinder","Fit circuit",false,.Act("Fit"))
+    }
+}
+priv fn hint(a: Studio) -> str {
+    if a.toast!="" { return a.toast.clone() }
+    if a.hover.id!=NONE && a.hover.id<a.p.sheets[a.sheet].parts.len() {
+        let n=a.p.sheets[a.sheet].parts[a.hover.id]
+        let name=pin_name(a.p,n,a.hover.out,a.hover.pin)
+        let size=width(a.p,n,a.hover.out,a.hover.pin)
+        let val=if a.hover.out { signal(a.sim,a.hover.id,a.hover.pin) } else { incoming(a.sim,a.hover.id,a.hover.pin) }
+        return "$name  ·  $size bit  ·  ${formatted(val,a.radix)}"
+    }
+    if a.link.id!=NONE { return "Choose a pin to finish the wire    ·    Esc to cancel" }
+    if a.tool!="" { return "Click to place ${kind_title(a.tool)}    ·    Shift to place more    ·    Esc to cancel" }
+    if a.sim.error!="" { return a.sim.error.clone() }
+    if a.hand { return "Drag to pan    ·    Esc to select" }
+    if a.wire!=NONE { return "Drag to bend the wire    ·    Delete to disconnect" }
+    if !a.selected.is_empty() { return "${a.selected.len()} selected    ·    R to rotate    ·    Shift-click to extend selection" }
+    "Click an input to toggle    ·    Drag between pins to wire"
+}
+priv fn draw(a: Studio,mut v: ui.View<Msg>) {
+    let size=viewport(a,v.vp())
+    if a.modal=="" { bindings(mut v) }
+    v.stack("root",ui.Box.fill()) { mut v =>
+        v.col("workspace",ui.Box { h:.Fill,style:bg(mut v,CANVAS) }) { mut v =>
+            toolbar(a,mut v)
+            rule(mut v,"upper",false)
+            v.row("body",ui.Box { h:.Fill }) { mut v =>
+                if a.library { library(a,mut v); rule(mut v,"left",true) }
+                v.col("center",ui.Box { w:fixed(size.w),h:.Fill }) { mut v =>
+                    tabs(a,mut v,size.w)
+                    rule(mut v,"top",false)
+                    board(a,mut v,size)
+                }
+                if a.inspector { rule(mut v,"right",true); inspector(a,mut v) }
+            }
+            rule(mut v,"bottom",false)
+            v.row("status",ui.Box { h:fixed(30.0),pad:ui.Insets.xy(15.0,0.0),gap:14.0,align:.Center,style:bg(mut v,PANEL) }) { mut v =>
+                word(mut v,"state",if a.sim.error!="" { "●  Check circuit" } else if a.playing || a.cycling { "●  Running" } else { "●  Live" },12.0,if a.sim.error=="" { HIGH } else { BAD },ui.FACE_SEMIBOLD)
+                sub(mut v,"hint",short(mut v,hint(a),v.vp().w-450.0,12.0))
+                spring(mut v)
+                let c=a.p.sheets[a.sheet]
+                sub(mut v,"count","${c.parts.len()} parts     ${c.wires.len()} wires")
+                word(mut v,"ticks","Tick ${a.sim.ticks}",12.0,SOFT,ui.FACE_MONO)
+            }
+        }
+        if a.modal!="" { popup(a,mut v) }
+    }
+}

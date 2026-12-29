@@ -1,0 +1,74 @@
+namespace loom
+
+test "trace VCD contains an initial dump, snapshots in order and changed values only" {
+    let a = fresh(example(0))
+    a.live()
+    a.apply_row(3)
+    let file = trace_vcd(a)
+    assert file.contains(r"$timescale 1 ns $end")
+    assert file.contains("synthetic")
+    assert file.contains(r"$var wire 1 v4 p4_Sum $end")
+    assert file.contains("1v0\n0v1\n1v2\n0v3\n1v4\n0v5\n")
+    assert file.ends_with("#1\n#2\n1v1\n0v2\n1v3\n0v4\n1v5\n")
+}
+
+test "trace VCD preserves bus widths, partial unknowns, high impedance and faults" {
+    let a = fresh(example(10))
+    a.p.sheets[0].parts[0].label = "Name with space\n<>"
+    a.traces[0][0] = Signal { known: false, value: 9, unknown: 2 }
+    a.traces[0][1] = Signal { known: false, floating: true }
+    a.traces[0][3] = Signal { known: false, fault: true }
+    let file = trace_vcd(a)
+    assert file.contains(r"$var wire 4 v0 p0_Name_with_space___ [3:0] $end")
+    assert file.contains("b10x1 v0\nzv1\n")
+    assert file.contains("xv3\n")
+    assert !file.contains("<>")
+}
+
+test "trace windows overlap by one sample, stay in bounds and follow new events" {
+    let a = fresh(example(8))
+    for _ in 0..150u64 { a.advance() }
+    assert a.traces.len() == 128
+    let newest = trace_window(a)
+    assert newest.end == 128
+    trace_page(mut a, true)
+    let older = trace_window(a)
+    assert older.end == newest.first + 1
+    for _ in 0..128u64 { trace_page(mut a, true) }
+    assert trace_window(a).first == 0
+    a.advance()
+    assert a.trace_offset == 0
+    assert trace_window(a).end == 128
+}
+
+test "trace scene browses earlier samples, requests VCD and inspects a bus" {
+    let t = scene_session(example(8), 1440.0, 870.0)
+    for _ in 0..16u64 { t.app.advance() }
+    lab_scene_press(mut t, "body/rightpanel/segments/choices/pane1")
+    lab_scene_press(mut t, "body/rightpanel/scroll/body/tracePages/older")
+    assert t.app.trace_offset > 0
+    lab_scene_press(mut t, "body/rightpanel/scroll/body/tracePages/newer")
+    assert t.app.trace_offset == 0
+    lab_scene_press(mut t, "body/rightpanel/scroll/body/traceTitle/vcd")
+    assert t.app.request == "VCD"
+    lab_scene_press(mut t, "body/rightpanel/scroll/body/scope1")
+    assert t.app.selected == [1u64]
+}
+
+test "trace paging is reversible even when the oldest window overlaps" {
+    let a = fresh(example(8))
+    for _ in 0..16u64 { a.advance() }
+    trace_page(mut a, true)
+    let middle = a.trace_offset
+    trace_page(mut a, true)
+    assert trace_window(a).first == 0
+    trace_page(mut a, false)
+    assert a.trace_offset == middle
+    trace_page(mut a, false)
+    assert a.trace_offset == 0
+}
+
+test "trace empty sheets have no export" {
+    let a = fresh(Project { sheets: [Circuit { name: "Empty" }] })
+    assert trace_vcd(a).is_empty()
+}

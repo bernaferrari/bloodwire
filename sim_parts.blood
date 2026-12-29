@@ -1,0 +1,150 @@
+namespace loom
+
+/// Public component names double as stable file identifiers. Chip instances
+/// refer to the input and output parts of a separate sheet, in creation order.
+pub fn kinds() -> Vec<str> {
+    [
+        "input", "button", "clock", "constant", "ground", "power", "output",
+        "led", "probe", "hex", "seven", "rgb", "matrix", "text",
+        "buffer", "not", "and", "or", "xor", "nand", "nor", "xnor", "tristate",
+        "odd", "even", "pullup", "pulldown",
+        "tunnel", "splitter", "join", "mux", "demux", "decoder", "encoder", "priority",
+        "add", "sub", "mult", "div", "compare", "shift", "rotate", "neg", "reverse", "popcount",
+        "dff", "tff", "jkff", "srff", "register", "shiftreg", "counter", "ram", "rom", "random",
+    ]
+}
+
+priv fn sim_bits(a: Part) -> u64 { std.num.clamp(a.bits, 1, 64) }
+priv fn sim_ports(a: Part) -> u64 { std.num.clamp(a.ports, 2, 8) }
+
+priv fn sim_select(n: u64) -> u64 {
+    let count: u64 = 1
+    let values: u64 = 2
+    while values < n {
+        count += 1
+        values *= 2
+    }
+    count
+}
+
+priv fn sim_count(p: Project, sheet: u64, kind: str) -> u64 {
+    let count: u64 = 0
+    if sheet < p.sheets.len() {
+        for a in p.sheets[sheet].parts {
+            if a.kind == kind { count += 1 }
+        }
+    }
+    count
+}
+
+pub fn inputs(p: Project, a: Part) -> u64 {
+    match a.kind {
+        "chip" => sim_count(p, a.chip, "input"),
+        "input" | "button" | "clock" | "constant" | "ground" | "power" | "text" => 0,
+        "and" | "or" | "xor" | "nand" | "nor" | "xnor" | "encoder" | "priority" => sim_ports(a),
+        "join" => sim_bits(a),
+        "tristate" | "demux" | "mult" | "div" | "compare" | "rotate" | "shiftreg" | "shift" | "dff" | "tff" | "register" => 2,
+        "mux" | "add" | "sub" | "jkff" | "srff" => 3,
+        "ram" => 4,
+        _ => 1,
+    }
+}
+
+pub fn outputs(p: Project, a: Part) -> u64 {
+    match a.kind {
+        "chip" => sim_count(p, a.chip, "output"),
+        "output" | "led" | "probe" | "hex" | "seven" | "rgb" | "matrix" | "text" => 0,
+        "demux" | "encoder" | "priority" | "add" | "sub" | "mult" | "div" | "shift" | "rotate" | "shiftreg" => 2,
+        "compare" => 3,
+        "splitter" => sim_bits(a),
+        "decoder" => sim_ports(a),
+        _ => 1,
+    }
+}
+
+priv fn sim_port_index(p: Project, a: Part, output: bool, pin: u64) -> Option<u64> {
+    if a.chip >= p.sheets.len() { return .None }
+    let kind: str = if output { "output" } else { "input" }
+    let n: u64 = 0
+    for i in 0..p.sheets[a.chip].parts.len() {
+        if p.sheets[a.chip].parts[i].kind == kind {
+            if n == pin { return .Some(i) }
+            n += 1
+        }
+    }
+    .None
+}
+
+pub fn width(p: Project, a: Part, output: bool, pin: u64) -> u64 {
+    let bits = sim_bits(a)
+    match a.kind {
+        "chip" => {
+            if sim_port_index(p, a, output, pin) is .Some(i) {
+                return sim_bits(p.sheets[a.chip].parts[i])
+            }
+            1
+        },
+        "clock" => 1,
+        "splitter" => if output { 1 } else { bits },
+        "join" => if output { bits } else { 1 },
+        "tristate" | "demux" | "dff" | "tff" | "register" => if !output && pin == 1 { 1 } else { bits },
+        "mux" | "jkff" | "srff" => if !output && pin == 2 { 1 } else { bits },
+        "decoder" => if output { 1 } else { sim_select(sim_ports(a)) },
+        "encoder" | "priority" => if output && pin == 0 { sim_select(sim_ports(a)) } else { 1 },
+        "add" | "sub" => if (output && pin == 1) || (!output && pin == 2) { 1 } else { bits },
+        "odd" | "even" | "compare" => if output { 1 } else { bits },
+        "popcount" => if output { sim_select(bits + 1) } else { bits },
+        "shiftreg" => if output && pin == 0 { bits } else { 1 },
+        "rotate" | "shift" => if !output && pin == 1 { sim_select(bits) } else { bits },
+        "counter" | "random" => if output { bits } else { 1 },
+        "ram" | "rom" => {
+            if output || pin == 1 { return bits }
+            if pin == 0 { std.num.clamp(a.ports, 1, 16) } else { 1 }
+        },
+        _ => bits,
+    }
+}
+
+pub fn pin_name(p: Project, a: Part, output: bool, pin: u64) -> str {
+    if a.kind == "chip" {
+        if sim_port_index(p, a, output, pin) is .Some(i) {
+            if !p.sheets[a.chip].parts[i].label.is_empty() { return p.sheets[a.chip].parts[i].label.clone() }
+        }
+        return if output { "Y$pin" } else { "A$pin" }
+    }
+    if output {
+        return match a.kind {
+            "splitter" => "$pin",
+            "demux" | "decoder" => "Y$pin",
+            "encoder" | "priority" => if pin == 0 { "N" } else { "Valid" },
+            "add" => if pin == 0 { "Sum" } else { "Cout" },
+            "sub" => if pin == 0 { "Diff" } else { "Bout" },
+            "mult" => if pin == 0 { "Lo" } else { "Hi" },
+            "div" => if pin == 0 { "Quot" } else { "Rem" },
+            "compare" => match pin { 0 => ">", 1 => "=", _ => "<" },
+            "shiftreg" => if pin == 0 { "Q" } else { "MSB" },
+            "rotate" | "shift" => if pin == 0 { "Left" } else { "Right" },
+            "dff" | "tff" | "jkff" | "srff" | "register" | "counter" | "ram" | "rom" | "random" => "Q",
+            "clock" => "CLK",
+            _ => "Y",
+        }
+    }
+    match a.kind {
+        "join" | "encoder" | "priority" => "$pin",
+        "tristate" => if pin == 0 { "A" } else { "EN" },
+        "demux" => if pin == 0 { "A" } else { "S" },
+        "mux" => match pin { 0 => "A", 1 => "B", _ => "S" },
+        "add" => match pin { 0 => "A", 1 => "B", _ => "Cin" },
+        "sub" => match pin { 0 => "A", 1 => "B", _ => "Bin" },
+        "decoder" => "N",
+        "shiftreg" => if pin == 0 { "In" } else { "CLK" },
+        "rotate" | "shift" => if pin == 0 { "A" } else { "N" },
+        "dff" | "register" => if pin == 0 { "D" } else { "CLK" },
+        "tff" => if pin == 0 { "T" } else { "CLK" },
+        "jkff" => match pin { 0 => "J", 1 => "K", _ => "CLK" },
+        "srff" => match pin { 0 => "S", 1 => "R", _ => "CLK" },
+        "counter" | "random" => "CLK",
+        "ram" | "rom" => match pin { 0 => "Addr", 1 => "D", 2 => "WE", _ => "CLK" },
+        _ => match pin { 0 => "A", 1 => "B", 2 => "C", 3 => "D", 4 => "E", 5 => "F", 6 => "G", _ => "H" },
+    }
+}

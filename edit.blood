@@ -1,0 +1,275 @@
+namespace loom
+
+priv fn mask_bits(bits: u64) -> u64 {
+    if bits >= 64 { std.u64.MAX } else { (1u64 << bits)-1 }
+}
+
+priv fn default_part(kind: str, pt: Pt) -> Part {
+    let bits: u64 = match kind {
+        "matrix" => 64, "rgb" => 3, "seven" | "ram" | "rom" => 8
+        "odd" | "even" | "popcount" | "reverse" | "rotate" | "shiftreg" | "hex" | "counter" | "register" | "join" | "splitter" | "random" => 4
+        _ => 1
+    }
+    let label = match kind { "text" => "Note", "tunnel" => "Bus", _ => "" }
+    Part { kind: kind.clone(), x: snap(pt.x), y: snap(pt.y), bits, label: move label }
+}
+
+pub fn Studio.place(mut a: Studio, at: Pt, again: bool) {
+    let n = default_part(a.tool,at)
+    if n.kind == "chip" { n.chip = a.ic }
+    let id = a.p.sheets[a.sheet].parts.len()
+    if n.kind=="input" || n.kind=="output" {
+        let num: u64 = 1
+        for m in a.p.sheets[a.sheet].parts { if n.kind==m.kind { num+=1 } }
+        n.label = if n.kind=="input" { "In $num" } else { "Out $num" }
+    }
+    a.checkpoint()
+    a.p.sheets[a.sheet].parts.push(move n)
+    a.selected = [id]
+    a.wire = NONE
+    if !again { a.clear_tool() }
+    a.refresh()
+}
+
+pub fn Studio.connect(mut a: Studio, end: Port) {
+    if a.link.id == NONE || end.id == NONE { return }
+    if a.link.out == end.out {
+        a.link = end
+        a.toast = "Choose the opposite end of the connection"
+        return
+    }
+    let from = if end.out { end } else { a.link }
+    let to = if end.out { a.link } else { end }
+    let w = Wire { src: from.id, pin: from.pin, dst: to.id, slot: to.pin }
+    let parts = a.p.sheets[a.sheet].parts
+    let l = width(a.p,parts[w.src],true,w.pin)
+    let r = width(a.p,parts[w.dst],false,w.slot)
+    if l != r {
+        a.toast = "Width mismatch · $l to $r bits. Use a splitter or change the width."
+        return
+    }
+    a.link = Port {}
+    a.deselect()
+    a.checkpoint()
+    let wires: Vec<Wire> = []
+    for e in a.p.sheets[a.sheet].wires {
+        if e.dst != w.dst || e.slot != w.slot { wires.push(e) }
+    }
+    wires.push(w)
+    a.p.sheets[a.sheet].wires = move wires
+    a.refresh()
+}
+
+pub fn Studio.nudge(mut a: Studio, dx: f64, dy: f64) {
+    for i in a.selected {
+        a.p.sheets[a.sheet].parts[i].x += dx
+        a.p.sheets[a.sheet].parts[i].y += dy
+    }
+    for w in mut a.p.sheets[a.sheet].wires {
+        if w.bend != 0.0 && a.selected.contains(w.src) && a.selected.contains(w.dst) { w.bend += dx }
+    }
+}
+
+pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
+    let loc = Pt { x: e.x.to_f64(), y: e.y.to_f64() }
+    a.w = e.rect.w.to_f64()
+    a.h = e.rect.h.to_f64()
+    let pt = a.world(loc)
+    a.mouse = pt
+    a.hover = a.find_pin(pt)
+    match e.kind {
+        .Down { button, clicks } => {
+            a.moved = false
+            a.anchor = pt
+            a.origin = loc
+            if button != .Left || a.hand || e.mods.opt {
+                if a.link.id != NONE || a.tool != "" { a.clear_tool(); return }
+                a.drag = .Pan
+                return
+            }
+            if a.tool != "" { a.place(pt,e.mods.shift); return }
+            if a.hover.id != NONE {
+                if a.link.id != NONE { a.connect(a.hover); return }
+                a.link = a.hover
+                a.drag = .Route
+                return
+            }
+            if a.link.id != NONE { a.link = Port {}; return }
+            a.wire = NONE
+            let id = a.find_part(pt)
+            if id != NONE {
+                if e.mods.shift || e.mods.cmd {
+                    if a.selected.contains(id) {
+                        for i in 0..a.selected.len() {
+                            if a.selected[i] == id { let _ = a.selected.remove(i) ?? 0; break }
+                        }
+                        return
+                    }
+                    a.selected.push(id)
+                } else if !a.selected.contains(id) { a.selected = [id] }
+                let part = a.p.sheets[a.sheet].parts[id]
+                if part.kind == "chip" && clicks > 1 { a.show_sheet(part.chip); return }
+                if part.kind == "button" {
+                    a.p.sheets[a.sheet].parts[id].value = 1
+                    a.live()
+                    a.drag = .Button
+                } else { a.drag = .Move }
+                return
+            }
+            if !e.mods.shift { a.deselect() }
+            a.wire = a.find_wire(pt)
+            if a.wire != NONE { a.drag = .Bend; return }
+            a.drag = .Box
+        }
+        .Move => {
+            if a.drag == .Idle { return }
+            let dx = loc.x-a.origin.x
+            let dy = loc.y-a.origin.y
+            if !a.moved && dx*dx+dy*dy < 12.0 { return }
+            if !a.moved && (a.drag == .Move || a.drag == .Bend) { a.checkpoint() }
+            a.moved = true
+            match a.drag {
+                .Move => {
+                    let sx = snap(pt.x-a.anchor.x)
+                    let sy = snap(pt.y-a.anchor.y)
+                    a.nudge(sx,sy)
+                    a.anchor.x += sx
+                    a.anchor.y += sy
+                }
+                .Bend => if a.wire != NONE { a.p.sheets[a.sheet].wires[a.wire].bend = snap(pt.x) }
+                .Pan => {
+                    a.center.x -= dx/a.scale
+                    a.center.y -= dy/a.scale
+                    a.origin = loc
+                }
+                _ => {}
+            }
+        }
+        .Up { .. } => {
+            if a.drag == .Route && a.hover.id!=NONE && a.link!=a.hover { a.connect(a.hover) }
+            if a.drag == .Box && a.moved {
+                let parts = a.p.sheets[a.sheet].parts
+                for i in 0..parts.len() {
+                    let n = parts[i]
+                    if between(n.x,pt.x,a.anchor.x,0.0) && between(n.y,pt.y,a.anchor.y,0.0) && !a.selected.contains(i) { a.selected.push(i) }
+                }
+            }
+            if a.drag == .Button { a.release_buttons() }
+            if a.drag == .Move && !a.moved && a.selected.len()==1 && !e.mods.shift {
+                let i = a.selected[0]
+                let n = a.p.sheets[a.sheet].parts[i]
+                if n.kind == "input" {
+                    let value = if n.value >= mask_bits(n.bits) { 0u64 } else { n.value+1 }
+                    a.cycling = false
+                    a.p.sheets[a.sheet].parts[i].value = value
+                    a.live()
+                    a.deselect()
+                }
+            }
+            a.drag = .Idle
+        }
+        .Cancel => { a.release_buttons(); a.clear_tool() }
+        .Leave => { a.hover = Port {}; a.mouse = Pt { x: -1.0e8, y: -1.0e8 } }
+        .Wheel { dx, dy, precise } => {
+            if precise && !e.mods.cmd && !e.mods.ctrl {
+                a.center.x += dx.to_f64()/a.scale
+                a.center.y += dy.to_f64()/a.scale
+            } else { a.zoom(std.num.clamp(1.0-dy.to_f64()*0.012,0.72,1.35),loc) }
+        }
+        _ => {}
+    }
+}
+pub fn Studio.release_buttons(mut a: Studio) {
+    if a.drag != .Button { return }
+    for n in mut a.p.sheets[a.sheet].parts { if n.kind == "button" { n.value = 0 } }
+    a.live()
+}
+
+priv fn subset(c: Circuit, keep: Vec<u64>, invert: bool) -> (Circuit, Vec<u64>) {
+    let out = Circuit { name: c.name.clone() }
+    let ids: Vec<u64> = []
+    for i in 0..c.parts.len() {
+        if keep.contains(i) != invert {
+            ids.push(out.parts.len())
+            out.parts.push(c.parts[i].clone())
+        } else { ids.push(NONE) }
+    }
+    for w in c.wires {
+        if ids[w.src] != NONE && ids[w.dst] != NONE {
+            out.wires.push(Wire { src: ids[w.src], dst: ids[w.dst], ..w })
+        }
+    }
+    (move out,move ids)
+}
+
+pub fn Studio.copy_parts(mut a: Studio) {
+    if a.selected.is_empty() { return }
+    let (copy,_) = subset(a.p.sheets[a.sheet],a.selected,false)
+    a.clipboard = move copy
+}
+priv fn can_add(p: Project, parent: u64, target: u64) -> bool {
+    let stack: Vec<u64> = [target]
+    let seen: Set<u64> = Set.new()
+    while !stack.is_empty() {
+        let i = stack.pop() ?? break
+        if i == parent || i >= p.sheets.len() { return false }
+        if !seen.insert(i) { continue }
+        for n in p.sheets[i].parts { if n.kind == "chip" { stack.push(n.chip) } }
+    }
+    true
+}
+pub fn Studio.paste_parts(mut a: Studio) {
+    if a.clipboard.parts.is_empty() { return }
+    for n in a.clipboard.parts {
+        if n.kind == "chip" && !can_add(a.p,a.sheet,n.chip) { a.toast = "That would create a recursive chip"; return }
+    }
+    a.checkpoint()
+    a.clear_tool()
+    a.deselect()
+    let start = a.p.sheets[a.sheet].parts.len()
+    for n in mut a.clipboard.parts {
+        n.x += 32.0
+        n.y += 48.0
+        a.selected.push(a.p.sheets[a.sheet].parts.len())
+        a.p.sheets[a.sheet].parts.push(n.clone())
+    }
+    for w in mut a.clipboard.wires {
+        if w.bend != 0.0 { w.bend += 32.0 }
+        a.p.sheets[a.sheet].wires.push(Wire { src: w.src+start, dst: w.dst+start, ..w })
+    }
+    a.refresh()
+}
+
+// When an interface pin is deleted, later pins shift but retain their nets.
+pub fn Studio.remove_parts(mut a: Studio) {
+    if a.selected.is_empty() && a.wire == NONE { return }
+    a.checkpoint()
+    a.clear_tool()
+    if a.wire != NONE {
+        let _ = a.p.sheets[a.sheet].wires.remove(a.wire) ?? return
+    } else {
+        let (rest,ids) = subset(a.p.sheets[a.sheet],a.selected,true)
+        let ins: Vec<u64> = []
+        let outs: Vec<u64> = []
+        let i: u64 = 0
+        let o: u64 = 0
+        for j in 0..ids.len() {
+            let k = a.p.sheets[a.sheet].parts[j].kind
+            if k=="input" { ins.push(if ids[j]==NONE { NONE } else { i }); if ids[j]!=NONE { i+=1 } }
+            if k=="output" { outs.push(if ids[j]==NONE { NONE } else { o }); if ids[j]!=NONE { o+=1 } }
+        }
+        for c in mut a.p.sheets {
+            let next: Vec<Wire> = []
+            for w in c.wires {
+                let net = w
+                if c.parts[w.src].kind=="chip" && c.parts[w.src].chip==a.sheet { net.pin = outs[w.pin] }
+                if c.parts[w.dst].kind=="chip" && c.parts[w.dst].chip==a.sheet { net.slot = ins[w.slot] }
+                if net.pin!=NONE && net.slot!=NONE { next.push(net) }
+            }
+            c.wires = move next
+        }
+        a.p.sheets[a.sheet] = move rest
+    }
+    a.deselect()
+    a.refresh()
+}

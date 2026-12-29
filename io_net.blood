@@ -1,0 +1,177 @@
+namespace loom
+
+@derive(Copy)
+priv struct IoContact {
+    part: u64
+    pin: u64
+    output: bool
+    node: u64
+}
+
+priv struct IoNets {
+    ids: Map<IoPoint,u64> = Map.new()
+    parent: Vec<u64> = []
+    rank: Vec<u64> = []
+    labels: Map<str,u64> = Map.new()
+    contacts: Vec<IoContact> = []
+}
+
+priv fn IoNets.node(mut nets: IoNets, point: IoPoint) -> u64 {
+    if nets.ids.lookup(point) is .Some(id) { return id }
+    let id = nets.parent.len()
+    nets.ids.insert(point,id)
+    nets.parent.push(id)
+    nets.rank.push(0)
+    id
+}
+
+priv fn IoNets.root(nets: IoNets, id: u64) -> u64 {
+    let i = id
+    while nets.parent[i] != i { i = nets.parent[i] }
+    i
+}
+
+priv fn IoNets.join(mut nets: IoNets, a: u64, b: u64) {
+    let x = nets.root(a)
+    let y = nets.root(b)
+    if x == y { return }
+    if nets.rank[x] < nets.rank[y] { nets.parent[x] = y }
+    else {
+        nets.parent[y] = x
+        if nets.rank[x] == nets.rank[y] { nets.rank[x] += 1 }
+    }
+}
+
+@derive(Copy)
+priv struct IoEvent {
+    row: i64
+    pos: i64
+    end: i64
+    id: u64
+}
+
+// Each segment contributes a reach at its first endpoint. Sweeping both
+// axes joins taps and collinear overlaps in O(n log n). A crossing without
+// an endpoint or component contact is deliberately absent from the sweep.
+priv fn IoNets.sweep(mut nets: IoNets, lines: Vec<IoSegment>, horizontal: bool) {
+    let events: Vec<IoEvent> = []
+    for line in lines {
+        if horizontal != (line.a.y == line.b.y) { continue }
+        let first = if horizontal { line.a.x < line.b.x } else { line.a.y < line.b.y }
+        let a = if first { line.a } else { line.b }
+        let b = if first { line.b } else { line.a }
+        events.push(IoEvent {
+            row: if horizontal { a.y } else { a.x },
+            pos: if horizontal { a.x } else { a.y },
+            end: if horizontal { b.x } else { b.y },
+            id: nets.node(a),
+        })
+    }
+    for pt in nets.ids.keys_view() {
+        let row = if horizontal { pt.y } else { pt.x }
+        let pos = if horizontal { pt.x } else { pt.y }
+        let id = nets.ids.lookup(pt) ?? continue
+        events.push(IoEvent { row, pos, end: pos, id })
+    }
+    events.sort_by { a,b => if a.row == b.row { a.pos.cmp(b.pos) } else { a.row.cmp(b.row) } }
+    let prev = IoEvent { row: 0, pos: 0, end: std.i64.MIN, id: 0 }
+    for e in events {
+        if e.row == prev.row && e.pos <= prev.end {
+            nets.join(e.id,prev.id)
+            if e.end > prev.end { prev = e }
+        } else { prev = e }
+    }
+}
+
+priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<str>) -> str {
+    let drawing = book.drawings[sheet]
+    let nets = IoNets {}
+    let controls: Vec<IoControl> = []
+    let i: u64 = 0
+    for n in drawing.nodes {
+        if io_tunnel(n,book) {
+            let label = io_get(n,"label")
+            if label.is_empty() { return "Unnamed tunnel." }
+            let node = nets.node(n.at)
+            if nets.labels.lookup(label) is .Some(prev) { nets.join(node,prev) }
+            else { nets.labels.insert(move label,node) }
+            continue
+        }
+        let a = p.sheets[sheet].parts[i]
+        let shape = IoShape {
+            at:n.at, top:io_get(n,"selloc") == "tr",
+            classic: io_get(n,"appearance") == "classic" || !n.attr.contains("appearance") && book.classic,
+            size: if a.kind == "not" || io_gate(a.kind) { io_num(n,"size", if a.kind == "not" {30} else {50}).to_i64() } else { 50 }
+        }
+        for ctrl in io_controls(a,shape) { controls.push(ctrl) }
+        for output in [false,true] {
+            let count = if output { outputs(p,a) } else { inputs(p,a) }
+            if count > 1024 || count + nets.contacts.len() > 250000 { return "Too many chip terminals." }
+            for pin in 0..count {
+                let at = io_terminal(p,a,shape,output,pin)
+                let node = nets.node(at)
+                nets.contacts.push(IoContact { part:i, pin, output, node })
+            }
+        }
+        i += 1
+    }
+    for line in drawing.lines {
+        let _ = nets.node(line.a)
+        let _ = nets.node(line.b)
+    }
+    if !drawing.lines.is_empty() {
+        nets.sweep(drawing.lines,true)
+        nets.sweep(drawing.lines,false)
+    }
+    let sources = Map.new<u64,IoContact>()
+    for end in nets.contacts {
+        if end.output && p.sheets[sheet].parts[end.part].kind != "splitter" {
+            let key = nets.root(end.node)
+            if sources.contains(key) { return "A net has more than one driver." }
+            sources.insert(key,end)
+        }
+    }
+    // A passive file splitter becomes a join when its bus is undriven.
+    for end in nets.contacts {
+        if !end.output && p.sheets[sheet].parts[end.part].kind == "splitter" {
+            let key = nets.root(end.node)
+            if !sources.contains(key) {
+                p.sheets[sheet].parts[end.part].kind = "join"
+                sources.insert(key,end)
+            }
+        }
+    }
+    for end in nets.contacts {
+        if end.output && p.sheets[sheet].parts[end.part].kind == "splitter" {
+            let key = nets.root(end.node)
+            if sources.contains(key) { return "Two drivers share a splitter branch." }
+            sources.insert(key,end)
+        }
+    }
+    for ctrl in controls {
+        let .Some(id) = nets.ids.lookup(ctrl.point) else { continue }
+        if ctrl.idle <= 1 && sources.lookup(nets.root(id)) is .Some(driver) {
+            let a = p.sheets[sheet].parts[driver.part]
+            if a.kind == "constant" && a.value == ctrl.idle || a.kind == "ground" && ctrl.idle == 0 || a.kind == "power" && ctrl.idle == 1 {
+                continue
+            }
+        }
+        return "Connection to an unsupported control or output at ${io_loc(ctrl.point)}."
+    }
+    let unconnected: u64 = 0
+    for end in nets.contacts {
+        let kind = p.sheets[sheet].parts[end.part].kind.clone()
+        if end.output != (kind == "join") { continue }
+        let key = nets.root(end.node)
+        let .Some(driver) = sources.lookup(key) else {
+            if kind != "add" || end.pin != 2 { unconnected += 1 }
+            continue
+        }
+        let bits = width(p,p.sheets[sheet].parts[driver.part],true,driver.pin)
+        if kind == "probe" { p.sheets[sheet].parts[end.part].bits = bits }
+        if bits != width(p,p.sheets[sheet].parts[end.part],false,end.pin) { return "Mismatched data width on ${kind}." }
+        p.sheets[sheet].wires.push(Wire {src: driver.part, pin: driver.pin, dst: end.part, slot: end.pin})
+    }
+    if unconnected > 0 { warnings.push("${drawing.name} has $unconnected input pins without a driver. Check their connections.") }
+    ""
+}

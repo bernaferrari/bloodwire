@@ -1,0 +1,264 @@
+namespace loom
+
+// Use the same scene graph, hit testing, event dispatch and update callbacks
+// as the desktop loop. The backend is entirely in memory and uses no dialogs.
+priv struct StudioSession {
+    app: Studio
+    scene: ui.Scene<Msg>
+    window: ui.Window
+}
+
+priv fn scene_session(move p: Project, w: f32, h: f32) -> StudioSession {
+    let app = fresh(move p)
+    let area = viewport(app, ui.Size { w, h })
+    app.w = area.w.to_f64()
+    app.h = area.h.to_f64()
+    app.fit()
+    let scene = ui.Scene.open<Msg>(4096, w, h)
+    let window = ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _ = scene.step_with(app, mut window, ui.OutlineText {}, draw)
+    StudioSession { app: move app, scene: move scene, window: move window }
+}
+
+priv fn StudioSession.send(mut t: StudioSession, event: ui.Input) {
+    t.scene.input_with(mut t.app, event, draw, update)
+    let _ = t.scene.step_with(t.app, mut t.window, ui.OutlineText {}, draw)
+}
+
+priv fn StudioSession.rect(t: StudioSession, path: str) -> ui.Rect {
+    let id = ui.key("root").child("workspace")
+    for key in path.split("/") { id = id.child(key) }
+    let rect = t.scene.rect_of(id)
+    assert rect.is_some()
+    let r = rect ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert r.w > 0.0 && r.h > 0.0
+    r
+}
+
+priv fn StudioSession.click(mut t: StudioSession, x: f32, y: f32) {
+    t.send(.Move { x, y })
+    t.send(.Down { x, y })
+    t.send(.Up { x, y })
+}
+
+priv fn StudioSession.press(mut t: StudioSession, path: str) {
+    let r = t.rect(path)
+    t.click(r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+priv fn StudioSession.world_click(mut t: StudioSession, x: f64, y: f64) {
+    let r = t.rect("body/center/board")
+    let pt = t.app.screen(Pt { x, y })
+    t.click(r.x + pt.x.to_f32(), r.y + pt.y.to_f32())
+}
+
+test "scene toggles switches and drives the half adder from the live truth table" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    assert t.app.current_row() == 2
+    t.world_click(0.0, 192.0)
+    assert t.app.current_row() == 3
+    assert signal(t.app.sim, 4, 0) == Signal { value: 0 }
+    assert signal(t.app.sim, 5, 0) == Signal { value: 1 }
+    t.press("body/rightpanel/scroll/body/truth/row0")
+    assert t.app.current_row() == 0
+    t.press("body/rightpanel/scroll/body/actions/play")
+    assert t.app.cycling
+    for i in 1..=4 {
+        t.app.advance()
+        t.scene.invalidate()
+        t.send(.Tick { now_ns: i * 250000000 })
+        assert t.app.current_row() == i % 4
+    }
+    t.press("body/rightpanel/scroll/body/actions/play")
+    assert !t.app.cycling
+    t.press("body/rightpanel/segments/choices/pane1")
+    assert t.app.pane == 1
+}
+
+test "scene places from palette and edits the new gate through inspector and shortcuts" {
+    let t = scene_session(example(0), 1024.0, 660.0)
+    t.press("body/library/list/groups/addand")
+    assert t.app.tool == "and"
+    t.world_click(304.0, 352.0)
+    assert t.app.p.sheets[0].parts.len() == 7
+    assert t.app.selected.len() == 1 && t.app.selected[0] == 6
+    assert t.app.p.sheets[0].parts[6].kind == "and"
+    assert t.app.p.sheets[0].parts[6].x == 304.0
+    assert t.app.p.sheets[0].parts[6].y == 352.0
+    t.press("body/rightpanel/scroll/body/tools/rotate")
+    assert t.app.p.sheets[0].parts[6].turn == 1
+    t.send(.Key { key: .Right })
+    assert t.app.p.sheets[0].parts[6].x == 320.0
+    t.send(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert t.app.p.sheets[0].parts[6].x == 304.0
+    t.press("bar/edit/undo")
+    assert t.app.p.sheets[0].parts[6].turn == 0
+    t.press("bar/edit/undo")
+    assert t.app.p.sheets[0].parts.len() == 6
+    t.press("bar/edit/redo")
+    assert t.app.p.sheets[0].parts.len() == 7
+}
+
+test "scene drags between pin centers and exercises undo, redo and keyboard delete" {
+    let t = scene_session(Project { sheets: [Circuit {
+        name: "Patch", parts: [
+            Part { kind: "input", value: 1, x: -128.0, y: 0.0 },
+            Part { kind: "output", x: 128.0, y: 0.0 },
+        ],
+    }] }, 1440.0, 870.0)
+    let r = t.rect("body/center/board")
+    let start = t.app.screen(t.app.point(Port { id: 0, out: true }))
+    let end = t.app.screen(t.app.point(Port { id: 1, out: false }))
+    let x = r.x + start.x.to_f32()
+    let y = r.y + start.y.to_f32()
+    let to = r.x + end.x.to_f32()
+    t.send(.Move { x, y })
+    t.send(.Down { x, y })
+    assert t.app.link.id == 0
+    t.send(.Move { x: to, y })
+    t.send(.Up { x: to, y })
+    assert t.app.p.sheets[0].wires.len() == 1
+    assert signal(t.app.sim, 1, 0) == Signal { value: 1 }
+    t.press("bar/edit/undo")
+    assert t.app.p.sheets[0].wires.is_empty()
+    t.press("bar/edit/redo")
+    t.world_click(128.0, 0.0)
+    assert t.app.selected.len() == 1
+    t.send(.Key { key: .Backspace })
+    assert t.app.p.sheets[0].parts.len() == 1
+    assert t.app.p.sheets[0].wires.is_empty()
+}
+
+test "scene keyboard search finds a hidden component and places it" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    t.send(.Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } })
+    t.send(.Commit { text: "counter" })
+    assert t.app.query == "counter"
+    t.press("body/library/list/groups/addcounter")
+    assert t.app.tool == "counter"
+    t.world_click(128.0, 352.0)
+    assert t.app.p.sheets[0].parts[6].kind == "counter"
+    t.send(.Key { key: .Escape })
+    assert t.app.selected.is_empty()
+    assert t.app.query == ""
+}
+
+test "scene packages a half adder with the keyboard and opens its definition" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    t.send(.Key { key: .Char { ch: 'g' }, mods: ui.Mods { cmd: true } })
+    assert t.app.modal == "Create chip"
+    t.send(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    t.send(.Commit { text: "Add" })
+    assert t.app.draft == "Add"
+    t.send(.Key { key: .Enter })
+    assert t.app.modal == ""
+    assert t.app.p.sheets.len() == 2
+    assert t.app.p.sheets[1].name == "Add"
+    assert t.app.p.sheets[0].parts.len() == 5
+    assert t.app.p.sheets[0].parts[4].kind == "chip"
+    t.press("body/rightpanel/scroll/body/open")
+    assert t.app.sheet == 1
+    assert t.app.p.sheets[1].wires.len() == 6
+}
+
+test "scene edits an inspected component label and undoes the edit" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    t.world_click(304.0, 0.0)
+    assert t.app.selected.len() == 1
+    t.press("body/rightpanel/scroll/body/label")
+    assert t.app.modal == "Label"
+    t.send(.Commit { text: "Difference" })
+    assert t.app.draft == "Difference"
+    t.send(.Key { key: .Enter })
+    assert t.app.modal == ""
+    assert t.app.p.sheets[0].parts[2].label == "Difference"
+    t.send(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+    assert t.app.p.sheets[0].parts[2].label == ""
+}
+
+test "scene wheel zoom preserves the point under the cursor and fit restores framing" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    let r = t.rect("body/center/board")
+    let before = t.app.scale
+    let source = t.app.screen(Pt { x: 304.0, y: 192.0 })
+    t.send(.Wheel { x: r.x + source.x.to_f32(), y: r.y + source.y.to_f32(), dy: -12.0 })
+    assert t.app.scale > before
+    let after = t.app.screen(Pt { x: 304.0, y: 192.0 })
+    assert (source.x - after.x).abs() < 0.001
+    assert (source.y - after.y).abs() < 0.001
+    t.send(.Key { key: .Char { ch: 'f' } })
+    assert (t.app.scale - before).abs() < 0.001
+}
+
+priv fn StudioSession.drag_grid(mut t: StudioSession, from: Pt, to: Pt) {
+    let r = t.rect("body/center/board")
+    let a = t.app.screen(from)
+    let b = t.app.screen(to)
+    t.send(.Move { x: r.x + a.x.to_f32(), y: r.y + a.y.to_f32() })
+    t.send(.Down { x: r.x + a.x.to_f32(), y: r.y + a.y.to_f32() })
+    t.send(.Move { x: r.x + b.x.to_f32(), y: r.y + b.y.to_f32() })
+    t.send(.Up { x: r.x + b.x.to_f32(), y: r.y + b.y.to_f32() })
+}
+
+test "scene box-selects gates, moves the pair, and duplicates it with a shortcut" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    t.drag_grid(Pt { x: 224.0, y: -80.0 }, Pt { x: 384.0, y: 272.0 })
+    assert t.app.selected.len() == 2 && t.app.selected.contains(2) && t.app.selected.contains(3)
+    t.drag_grid(Pt { x: 304.0, y: 0.0 }, Pt { x: 341.0, y: 23.0 })
+    assert t.app.p.sheets[0].parts[2].x == 336.0
+    assert t.app.p.sheets[0].parts[3].y == 208.0
+    t.send(.Key { key: .Char { ch: 'd' }, mods: ui.Mods { cmd: true } })
+    assert t.app.p.sheets[0].parts.len() == 8
+    assert t.app.selected.len() == 2
+    assert t.app.p.sheets[0].wires.len() == 6
+    t.send(.Key { key: .Delete })
+    assert t.app.p.sheets[0].parts.len() == 6
+}
+
+test "scene wire bend can be adjusted, reset and removed" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    t.drag_grid(Pt { x: 112.0, y: 80.0 }, Pt { x: 148.0, y: 80.0 })
+    assert t.app.wire == 2
+    assert t.app.p.sheets[0].wires[2].bend == 144.0
+    t.press("body/rightpanel/scroll/body/straight")
+    assert t.app.p.sheets[0].wires[2].bend == 0.0
+    t.send(.Key { key: .Delete })
+    assert t.app.p.sheets[0].wires.len() == 5
+}
+
+test "scene rejects invalid formulas without discarding a project and loads valid formulas" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    t.press("bar/formula")
+    assert t.app.modal == "Formula"
+    t.send(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    t.send(.Commit { text: "A &" })
+    t.send(.Key { key: .Enter })
+    assert t.app.modal == "Formula"
+    assert !t.app.problem.is_empty()
+    assert t.app.p.sheets.len() == 1
+    t.send(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    t.send(.Commit { text: "Diff = A ^ B" })
+    t.send(.Key { key: .Enter })
+    assert t.app.modal == ""
+    assert t.app.p.sheets.len() == 2
+    assert t.app.sheet == 1
+    assert t.app.table.rows.len() == 4
+    assert t.app.table.rows[1][2].value == 1
+}
+
+test "scene palette drags a gate directly into a snapped position" {
+    let t = scene_session(example(0), 1440.0, 870.0)
+    let button = t.rect("body/library/list/groups/addand")
+    let board = t.rect("body/center/board")
+    let pos = t.app.screen(Pt { x: 301.0, y: 351.0 })
+    let x = button.x + button.w * 0.5
+    let y = button.y + button.h * 0.5
+    t.send(.Move { x,y })
+    t.send(.Down { x,y })
+    t.send(.Move { x: board.x+pos.x.to_f32(),y:board.y+pos.y.to_f32() })
+    t.send(.Up { x:board.x+pos.x.to_f32(),y:board.y+pos.y.to_f32() })
+    assert t.app.p.sheets[0].parts.len() == 7
+    assert t.app.p.sheets[0].parts[6].x == 304.0 && t.app.p.sheets[0].parts[6].y == 352.0
+    assert t.app.tool == ""
+}

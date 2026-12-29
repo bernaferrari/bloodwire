@@ -1,0 +1,153 @@
+namespace loom
+
+// Text to gates. Keep one source per variable, then share repeated terms by
+// their operand indices. Parentheses affect topology, including gate count.
+priv struct Formula {
+    tokens: Vec<str>
+    cursor: u64 = 0
+    c: Circuit = Circuit { name: "Formula" }
+    levels: Vec<u64> = []
+    shared: Map<str, u64> = Map.new()
+}
+
+priv fn lab_letter(c: u8) -> bool {
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+}
+
+priv fn lab_name(t: str) -> bool {
+    !t.is_empty() && lab_letter(t.byte(0))
+}
+
+priv fn lab_lex(formula: str) -> Vec<str> {
+    if formula.len() > 2048 { return [] }
+    let text = formula.replace("¬", "!").replace("∧", "&").replace("∨", "|").replace("⊕", "^").replace("·", "&")
+    let tokens: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let start = i
+        i += 1
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' { continue }
+        if tokens.len() >= 256 || c > 127 { return [] }
+        if lab_letter(c) {
+            while i < text.len() {
+                let b = text.byte(i)
+                if !lab_letter(b) && !(b >= '0' && b <= '9') { break }
+                i += 1
+            }
+        }
+        let word = text[start..i].clone()
+        tokens.push(match word {
+            "and" | "AND" | "*" => "&",
+            "or" | "OR" | "+" => "|",
+            "xor" | "XOR" => "^",
+            "not" | "NOT" | "~" => "!",
+            _ => move word,
+        })
+    }
+    move tokens
+}
+
+priv fn lab_level(op: str) -> u64 {
+    match op { "|" => 1, "^" => 2, "&" => 3, _ => 0 }
+}
+
+priv fn lab_variable(mut f: Formula, name: str) -> u64 {
+    if f.shared.lookup(name) is .Some(id) { return id }
+    let id = f.c.parts.len()
+    f.shared.insert(name.clone(), id)
+    f.c.parts.push(match name {
+        "0" => Part { kind: "ground", x: 0.0, y: 0.0 },
+        "1" => Part { kind: "power", x: 0.0, y: 0.0 },
+        _ => Part { kind: "input", label: name.clone(), x: 0.0, y: 0.0 },
+    })
+    f.levels.push(0)
+    id
+}
+
+priv fn lab_gate(mut f: Formula, op: str, a: u64, b: u64) -> u64 {
+    let key = "$op:$a:$b"
+    if f.shared.lookup(key) is .Some(id) { return id }
+    let id = f.c.parts.len()
+    f.shared.insert(move key, id)
+    let kind = match op { "&" => "and", "|" => "or", "^" => "xor", _ => "not" }
+    f.c.parts.push(Part { kind: move kind, x: 0.0, y: 0.0 })
+    f.c.wires.push(Wire { src: a, dst: id })
+    if op != "!" { f.c.wires.push(Wire { src: b, dst: id, slot: 1 }) }
+    let level = 1 + std.num.max(f.levels[a], f.levels[b])
+    f.levels.push(level)
+    id
+}
+
+priv fn lab_parse(mut f: Formula, min_level: u64, depth: u64) -> Option<u64> {
+    if depth >= 48 || f.cursor >= f.tokens.len() { return .None }
+    let token = f.tokens[f.cursor].clone()
+    f.cursor += 1
+    let head: u64 = 0
+    if token == "(" {
+        let .Some(a) = lab_parse(mut f, 1, depth + 1) else { return .None }
+        if f.cursor >= f.tokens.len() || f.tokens[f.cursor] != ")" { return .None }
+        f.cursor += 1
+        head = a
+    } else if token == "!" {
+        let .Some(a) = lab_parse(mut f, 4, depth + 1) else { return .None }
+        head = lab_gate(mut f, "!", a, a)
+    } else if lab_name(token) || token == "0" || token == "1" {
+        head = lab_variable(mut f, token)
+    } else { return .None }
+
+    while f.cursor < f.tokens.len() {
+        let op = f.tokens[f.cursor].clone()
+        if op == "'" {
+            head = lab_gate(mut f, "!", head, head)
+            f.cursor += 1
+            continue
+        }
+        let level = lab_level(op)
+        if level < min_level { break }
+        f.cursor += 1
+        let .Some(rhs) = lab_parse(mut f, level + 1, depth + 1) else { return .None }
+        head = lab_gate(mut f, op, head, rhs)
+    }
+    .Some(head)
+}
+
+priv fn lab_place(mut f: Formula, root: u64, label: str) {
+    let last = f.levels[root] + 1
+    let counts = Vec.filled<u64>(last + 1, 0)
+    let next = Vec.filled<u64>(last + 1, 0)
+    for level in f.levels { counts[level] += 1 }
+    for i in 0..f.c.parts.len() {
+        let level = f.levels[i]
+        let x = 240.0 * level.to_f64()
+        let y = 64.0 * (2.0 * next[level].to_f64() + 1.0 - counts[level].to_f64())
+        f.c.parts[i].x = x
+        f.c.parts[i].y = y
+        next[level] += 1
+    }
+    let sink = f.c.parts.len()
+    f.c.parts.push(Part { kind: "output", label: label.clone(), x: 240.0 * last.to_f64(), y: 0.0 })
+    f.c.wires.push(Wire { src: root, dst: sink })
+    // Leave different channels for wires from each source in a column.
+    for w in mut f.c.wires {
+        let level = f.levels[w.src]
+        let y = f.c.parts[w.src].y
+        let lane = y / 128.0 + (counts[level].to_f64() - 1.0) / 2.0
+        w.bend = f.c.parts[w.src].x + 64.0 + 112.0 * (lane + 1.0) / (counts[level].to_f64() + 1.0)
+    }
+}
+
+/// Accepts a single named or unnamed Boolean expression. A project with no
+/// sheets indicates a syntax error. The caller must preserve the current work.
+pub fn synthesize(formula: str) -> Project {
+    let f = Formula { tokens: lab_lex(formula) }
+    let label: str = "Y"
+    if f.tokens.len() > 2 && f.tokens[1] == "=" && lab_name(f.tokens[0]) {
+        label = f.tokens[0].clone()
+        f.cursor = 2
+    }
+    let .Some(root) = lab_parse(mut f, 1, 0) else { return Project { sheets: [] } }
+    if f.cursor != f.tokens.len() { return Project { sheets: [] } }
+    lab_place(mut f, root, label)
+    Project { sheets: [move f.c] }
+}

@@ -1,0 +1,104 @@
+namespace loom
+
+priv const MAX_DOCUMENT: u64 = 16_777_216
+
+pub fn Studio.report(mut a: Studio, move lines: Vec<str>) {
+    a.info=move lines
+    a.dialog("Report","")
+}
+
+priv fn recovery_folder() -> str needs { std.sys.Env } {
+    let home=std.sys.Env.var_non_empty("HOME") ?? return ""
+    if std.os.target_os()==1 { return std.path.join(home,"Library/Application Support/Bitloom Blood") }
+    std.path.join(home,".local/state/bitloom-blood")
+}
+
+priv fn recovery_path(folder: str) -> str {
+    if folder=="" { "" } else { std.path.join(folder,"Recovery.bitloom") }
+}
+
+// Only an explicit Save action writes to the user's chosen file.
+pub fn Studio.backup(mut a: Studio, folder: str) needs { std.sys.Fs } {
+    if !a.recovery || folder=="" { return }
+    a.recovery=false
+    let data=write_project(a.p)
+    if data.len()>MAX_DOCUMENT || io_validate(a.p)!="" ||
+       (try std.sys.Fs.make_dir_all(folder)).is_err() ||
+       (try std.sys.Fs.write_atomic(recovery_path(folder),data)).is_err() {
+        a.toast="Recovery copy unavailable. Use Save as to keep your work."
+    }
+}
+
+pub fn Studio.read_file(mut a: Studio, path: str, action: str) needs { std.sys.Fs } {
+    let .Ok(stat)=try std.sys.Fs.stat(path) else {
+        a.report([if action=="Restore" { "No recovery copy yet." } else { "Cannot open the selected file." }])
+        return
+    }
+    if stat.len>MAX_DOCUMENT { a.report(["Files up to 16 MiB are supported."]); return }
+    let raw=std.sys.Fs.read_text(path) ?? { a.report(["Could not read this file as UTF-8 text."]); return }
+    if action=="Vectors" {
+        let lines=vectors(a.p,a.sheet,raw)
+        a.report(move lines)
+        return
+    }
+    let opened=read_project(raw)
+    if opened.error!="" { a.report([opened.error.clone()]); return }
+    let native=opened.native && action!="Restore" && path.ends_with(".bitloom")
+    a.replace_project(move opened.project)
+    a.dirty=!native
+    a.recovery=false
+    if native { a.file=path.clone() }
+    else { a.toast=if action=="Restore" { "Recovered a copy. Save to choose a destination." } else { "Imported a copy. Save to choose a destination." } }
+    if !opened.warnings.is_empty() { a.report(move opened.warnings) }
+}
+
+pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, std.sys.Fs } {
+    let ext=match action {
+        "Verilog" => "v", "Circuit XML" => "circ", "VCD" => "vcd", "SVG" => "svg", "CSV" => "csv", _ => "bitloom"
+    }
+    let native=ext=="bitloom"
+    let err=io_validate(a.p)
+    if err!="" { a.report([err.clone()]); return }
+    let issues: Vec<str>=match action {
+        "Verilog" => hdl_issues(a.p), "Circuit XML" => circ_issues(a.p), _ => []
+    }
+    if !issues.is_empty() { a.report(move issues); return }
+    let content=match action {
+        "Verilog" => verilog(a.p),
+        "Circuit XML" => to_circ(a.p),
+        "SVG" => schematic_svg(a.p,a.sheet,a.sim),
+        "CSV" => table_csv(a.table),
+        "VCD" => trace_vcd(a),
+        _ => write_project(a.p)
+    }
+    if content=="" { a.report(["There is no data to export for this circuit."]); return }
+    if native && content.len()>MAX_DOCUMENT { a.report(["This project exceeds the 16 MiB project limit."]); return }
+    let path=""
+    if action=="Save" && a.file!="" { path=a.file.clone() }
+    else {
+        let name=a.p.sheets[if native { 0 } else { a.sheet }].name.replace("/","-").replace(":","-").replace("\\","-")
+        let stem=if name=="" || name.len()>120 { "Circuit" } else { name.clone() }
+        let options=ui.desktop.SaveFileOptions { title:.Some(if native { "Save Bitloom project" } else { "Export $action" }),default_name:.Some("$stem.$ext"),allowed_extensions:[ext.clone()] }
+        let .Ok(choice)=try ui.desktop.save_file(options) else { a.report(["The save dialog is unavailable."]); return }
+        path=choice ?? return
+    }
+    if (try std.sys.Fs.write_atomic(path,content)).is_err() { a.report(["Could not write the file. Check the destination and available space."]); return }
+    if native { a.file=path.clone(); a.dirty=false; a.recovery=false }
+    let leaf=std.path.file_name(path) ?? "file"
+    a.toast=if native { "Saved $leaf" } else { "Exported $leaf" }
+}
+
+pub fn Studio.file_request(mut a: Studio, folder: str) needs { ui.desktop.Host, std.sys.Fs } {
+    let action=std.mem.replace(mut a.request,"")
+    if action=="" { return }
+    if action=="Load hex" || action=="Save hex" { memory_io(mut a,action=="Load hex"); return }
+    if action=="Restore" { a.read_file(recovery_path(folder),action); return }
+    if action=="Open" || action=="Vectors" {
+        let opts=ui.desktop.OpenFileOptions { title:.Some(if action=="Vectors" { "Run test vectors" } else { "Open a project or import a circuit" }) }
+        let .Ok(choice)=try ui.desktop.open_files(opts) else { a.report(["The file dialog is unavailable."]); return }
+        let paths=choice ?? return
+        if !paths.is_empty() { a.read_file(paths[0],action) }
+        return
+    }
+    a.export_file(action)
+}

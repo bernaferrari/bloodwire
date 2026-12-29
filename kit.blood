@@ -1,0 +1,119 @@
+namespace loom
+
+priv const CANVAS: u32 = 0x11141b
+priv const PANEL: u32 = 0x191c24
+priv const BAR: u32 = 0x1e212a
+priv const RAISED: u32 = 0x282c37
+priv const HAIR: u32 = 0x30343f
+priv const EDGE: u32 = 0x424858
+priv const INK: u32 = 0xeff1f6
+priv const SOFT: u32 = 0xc5cad6
+priv const MUTED: u32 = 0x959eb2
+priv const HIGH: u32 = 0x76efb6
+priv const LOW: u32 = 0x778caf
+priv const ACCENT: u32 = 0xffb17d
+priv const LILAC: u32 = 0xb6a6ff
+priv const CYAN: u32 = 0x8bcdff
+priv const BAD: u32 = 0xff7a92
+
+priv fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb,1.0) }
+priv fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb,alpha) }
+priv fn fixed(w: f32) -> ui.Sizing { .Fixed(w) }
+priv fn bg(mut v: ui.View<Msg>, rgb: u32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(color(rgb)), clip_children: true })
+}
+priv fn card(mut v: ui.View<Msg>, rgb: u32, r: f32, edge: u32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(color(rgb)), radius: r, border: .Some(color(edge)), border_w: if rgb==edge { 0.0 } else { 1.0 } })
+}
+priv fn hot(mut v: ui.View<Msg>, selected: bool) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(if selected { tint(ACCENT,0.13) } else { ui.Color.clear() }), hover_bg: .Some(color(HAIR)), pressed_bg: .Some(color(EDGE)), radius: 6.0 })
+}
+priv fn word(mut v: ui.View<Msg>, id: str, s: str, size: f32, ink: u32, face: u8) {
+    v.text(id,s,v.style(ui.Style { font: ui.Font.sized(size,face),color: .Some(color(ink)) }))
+}
+priv fn text(mut v: ui.View<Msg>, id: str, s: str, ink: u32) {
+    word(mut v,id,s,13.0,ink,ui.FACE_MEDIUM)
+}
+priv fn sub(mut v: ui.View<Msg>, id: str, s: str) {
+    word(mut v,id,s,12.0,MUTED,ui.FACE_MEDIUM)
+}
+priv fn short(mut v: ui.View<Msg>, s: str, w: f32, size: f32) -> str {
+    let font = ui.Font.sized(size,ui.FACE_SEMIBOLD)
+    if v.measure_text(s,font) <= w { return s.clone() }
+    let n = std.num.min(s.len(),(w*0.3).to_u64())
+    while n>0 {
+        let end = s.floor_char_boundary(n)
+        if v.measure_text(s[0..end],font)+size <= w { return "${s[0..end]}…" }
+        n-=1
+    }
+    "…"
+}
+priv fn spring(mut v: ui.View<Msg>) { v.spacer("space",.Fill,.Fixed(1.0)) }
+priv fn rule(mut v: ui.View<Msg>, id: str, vert: bool) {
+    if vert { v.rect(id,ui.Box { w: fixed(1.0),h:.Fill,style:bg(mut v,HAIR) }) }
+    else { v.rect(id,ui.Box { h:fixed(1.0),style:bg(mut v,HAIR) }) }
+}
+priv fn symbol(mut v: ui.View<Msg>, name: str, size: f32, ink: u32) {
+    v.system_symbol("symbol",name,size+3.0,size,1,.Color { color:color(ink) })
+}
+priv fn icon(mut v: ui.View<Msg>, id: str, name: str, label: str, active: bool, move msg: Msg) {
+    v.row(id,ui.Box { w:fixed(32.0),h:fixed(32.0),align:.Center,justify:.Center,style:hot(mut v,active) }) { mut v =>
+        symbol(mut v,name,15.0,if active { ACCENT } else { SOFT })
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+priv fn action(mut v: ui.View<Msg>, id: str, label: str, primary: bool, move msg: Msg) {
+    let st = v.style(ui.Style { bg:.Some(color(if primary { ACCENT } else { RAISED })), radius:7.0, color:.Some(color(if primary { CANVAS } else { INK })), hover_bg:.Some(color(if primary { 0xffc49e } else { EDGE })), font:ui.Font.sized(12.5,ui.FACE_SEMIBOLD), pad:ui.Insets.xy(12.0,3.0),text_align:.Some(.Center),text_trim:.Cap })
+    v.button_box(id,label,.Hug,fixed(31.0),st,move msg)
+}
+priv struct MenuEntry { glyph: str, label: str, hint: str = "" }
+priv fn item(mut v: ui.View<Msg>, id: str, entry: MenuEntry, move msg: Msg) {
+    let glyph=entry.glyph
+    let label=entry.label
+    let hint=entry.hint
+    v.row(id,ui.Box { h:fixed(36.0),gap:10.0,pad:ui.Insets.xy(9.0,0.0),align:.Center,style:hot(mut v,false) }) { mut v =>
+        symbol(mut v,glyph,14.0,SOFT)
+        text(mut v,"key",label,INK)
+        spring(mut v)
+        sub(mut v,"hint",hint)
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+priv fn field(mut v: ui.View<Msg>, id: str, hint: str, value: str, search: bool) {
+    let st = v.style(ui.Style { bg:.Some(color(CANVAS)),border:.Some(color(HAIR)),border_w:1.0,radius:7.0,pad:ui.Insets.xy(10.0,6.0),font:ui.Font.sized(13.0,ui.FACE_REGULAR),color:.Some(color(if value=="" { MUTED } else { INK })),caret_ink:.Some(color(ACCENT)) })
+    v.field(id,hint,value,ui.FieldSpec { w:.Fill,h:fixed(34.0),style:st }) { move s =>
+        if search { Msg.Query(move s) } else { Msg.Edit(move s) }
+    }
+}
+priv fn kind_title(k: str) -> str {
+    match k {
+        "input" => "Input", "button" => "Button", "constant" => "Constant", "clock" => "Clock"
+        "output" => "Output", "probe" => "Probe", "text" => "Text", "ground" => "Ground", "power" => "Power"
+        "tunnel" => "Tunnel", "splitter" => "Splitter", "join" => "Join", "buffer" => "Buffer", "tristate" => "Tri-state"
+        "mux" => "Multiplexer", "demux" => "Demultiplexer", "encoder" => "Encoder", "decoder" => "Decoder"
+        "priority" => "Priority encoder", "counter" => "Counter", "register" => "Register", "random" => "Random"
+        "dff" => "D flip-flop", "tff" => "T flip-flop", "jkff" => "JK flip-flop", "srff" => "SR flip-flop"
+        "add" => "Adder", "sub" => "Subtractor", "mult" => "Multiplier", "div" => "Divider", "neg" => "Negate"
+        "shift" => "Shifter", "compare" => "Comparator", "hex" => "Hex digit", "seven" => "7-segment"
+        "matrix" => "LED matrix", "rgb" => "RGB LED", "chip" => "Chip"
+        _ => std.text.ascii_upper_str(k)
+    }
+}
+priv fn ink_for(s: Signal) -> u32 {
+    if s.fault { BAD } else if s.floating { MUTED } else if !s.known { ACCENT } else if s.value!=0 { HIGH } else { LOW }
+}
+priv fn formatted(s: Signal, radix: u64) -> str {
+    if s.fault { return "!" }
+    if s.floating { return "Z" }
+    if !s.known { return "X" }
+    if radix==16 { return std.text.fmt_hex_u64_upper(s.value,1) }
+    if radix==2 && s.value>1 {
+        let n = s.value
+        let strval = ""
+        while n>0 { strval = "${n%2}$strval"; n/=2 }
+        return strval
+    }
+    "${s.value}"
+}

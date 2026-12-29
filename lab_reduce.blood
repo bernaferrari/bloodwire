@@ -1,0 +1,98 @@
+namespace loom
+
+// A cube stores its constrained variables and a bitset of the covered rows.
+// With at most six inputs every row fits into one u64.
+@derive(Copy)
+priv struct Cube {
+    mask: u64
+    value: u64
+    rows: u64
+}
+
+priv fn lab_primes(count: u64, ones: u64) -> Vec<Cube> {
+    let primes: Vec<Cube> = []
+    let rows = Vec.filled<u64>(count, 0)
+    // Every superset has fewer set bits and a numerically smaller mask.
+    for mask in 0..count {
+        for i in 0..count { rows[i] = 0 }
+        for i in 0..count { rows[i & mask] |= 1 << i }
+        for value in 0..count {
+            let covered = rows[value]
+            if covered == 0 || (covered & ones) != covered { continue }
+            let redundant = for prime in primes {
+                if (prime.rows & covered) == covered { break true }
+            } else { false }
+            if !redundant { primes.push(Cube { mask, value, rows: covered }) }
+        }
+    }
+    move primes
+}
+
+priv fn lab_term(t: Table, cube: Cube) -> str {
+    let pieces: Vec<str> = []
+    for i in 0..t.nin {
+        let bit: u64 = 1 << (t.nin - i - 1)
+        if (cube.mask & bit) == 0 { continue }
+        let prefix: str = if (cube.value & bit) == 0 { "!" } else { "" }
+        pieces.push("$prefix${t.headers[i]}")
+    }
+    if pieces.is_empty() { return "1" }
+    std.text.join(pieces, " & ")
+}
+
+/// Return an equivalent reduced sum of products. The cover prioritizes rows
+/// with a single possible implicant, then the largest gain per remaining term.
+/// A bus, floating output, or invalid table has no single Boolean reduction.
+pub fn minimized(t: Table, column: u64) -> str {
+    if t.nin > 6 || column < t.nin || column >= t.headers.len() { return "" }
+    if column < t.widths.len() && t.widths[column] != 1 { return "" }
+    let count: u64 = 1 << t.nin
+    if t.rows.len() != count { return "" }
+    let ones: u64 = 0
+    for i in 0..count {
+        if column >= t.rows[i].len() { return "" }
+        let s = t.rows[i][column]
+        if !s.known || s.fault || s.floating || s.value > 1 { return "" }
+        if s.value == 1 { ones |= 1 << i }
+    }
+    if ones == 0 { return "0" }
+    let primes = lab_primes(count, ones)
+    let selected: Vec<Cube> = []
+    let remaining = ones
+    while remaining != 0 {
+        let best: u64 = 0
+        let gain: u64 = 0
+        for i in 0..primes.len() {
+            let n = (primes[i].rows & remaining).popcount()
+            if n > gain || (n == gain && primes[i].mask.popcount() < primes[best].mask.popcount()) {
+                gain = n
+                best = i
+            }
+        }
+        for row in 0..count {
+            let bit: u64 = 1 << row
+            if (bit & remaining) == 0 { continue }
+            let matches: u64 = 0
+            let only: u64 = 0
+            for j in 0..primes.len() {
+                if (primes[j].rows & bit) != 0 {
+                    matches += 1
+                    only = j
+                    if matches == 2 { break }
+                }
+            }
+            if matches == 1 { best = only; break }
+        }
+        if gain == 0 { return "" }
+        selected.push(primes[best])
+        remaining ^= primes[best].rows & remaining
+    }
+    let terms: Vec<str> = []
+    for i in 0..selected.len() {
+        let rest: u64 = 0
+        for j in 0..selected.len() { if j != i { rest |= selected[j].rows } }
+        if rest == ones { selected[i].rows = 0 }
+        else { terms.push(lab_term(t, selected[i])) }
+    }
+    std.text.join(terms, " | ")
+}

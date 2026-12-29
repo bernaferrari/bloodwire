@@ -1,0 +1,160 @@
+namespace loom
+
+// Both the terminal and dialog inspect one already-settled circuit. An
+// upstream failure is reported at its source, not once per downstream pin.
+@derive(Copy,Eq)
+priv enum CheckKind { Missing, Width, Conflict, Divide, Encode, Fault }
+
+@derive(Copy)
+priv struct CheckIssue {
+    kind: CheckKind
+    part: u64
+    pin: u64 = 0
+    actual: u64 = 0
+    expected: u64 = 0
+}
+
+priv struct CheckReport {
+    missing: u64 = 0
+    faults: u64 = 0
+    items: Vec<CheckIssue> = []
+}
+
+priv fn check_add(mut result: CheckReport, issue: CheckIssue) {
+    if issue.kind == .Missing { result.missing += 1 } else { result.faults += 1 }
+    if result.items.len() < 96 { result.items.push(issue) }
+}
+
+priv fn check_pin(part: u64, pin: u64) -> u64 { (part << 32) | pin }
+
+priv fn check_optional(k: str, pin: u64) -> bool {
+    (k is "pullup" | "pulldown") || (k is "add" | "sub") && pin == 2
+}
+
+priv fn check_sheet(p: Project, sheet: u64, s: Sim) -> CheckReport {
+    let c = p.sheets[sheet]
+    let result = CheckReport {}
+    let aliases = Map.new<str,u64>()
+    let root = Vec.with_capacity<u64>(c.parts.len())
+    for i in 0..c.parts.len() {
+        let a = c.parts[i]
+        let id = i
+        if a.kind == "tunnel" && !a.label.is_empty() {
+            if aliases.lookup(a.label) is .Some(peer) {
+                id = peer
+                if a.bits != c.parts[peer].bits {
+                    check_add(mut result,CheckIssue {kind:.Width,part:i,actual:c.parts[peer].bits,expected:a.bits})
+                }
+            } else { aliases.insert(a.label.clone(),i) }
+        }
+        root.push(id)
+    }
+    let wired = Set.new<u64>()
+    let upstream = Set.new<u64>()
+    let mismatched = Set.new<u64>()
+    for w in c.wires {
+        if w.src >= c.parts.len() || w.dst >= c.parts.len() { continue }
+        let key = check_pin(root[w.dst],w.slot)
+        let _ = wired.insert(key)
+        if signal(s,w.src,w.pin).fault { let _ = upstream.insert(key) }
+        let actual = width(p,c.parts[w.src],true,w.pin)
+        let expected = width(p,c.parts[w.dst],false,w.slot)
+        if actual != expected && mismatched.insert(key) {
+            check_add(mut result,CheckIssue {kind:.Width,part:w.dst,pin:w.slot,actual,expected})
+        }
+    }
+    for i in 0..c.parts.len() {
+        let a = c.parts[i]
+        if root[i] != i { continue }
+        let inherited = false
+        for j in 0..inputs(p,a) {
+            let key = check_pin(i,j)
+            if !wired.contains(key) && !check_optional(a.kind,j) {
+                check_add(mut result,CheckIssue {kind:.Missing,part:i,pin:j,expected:width(p,a,false,j)})
+            }
+            if incoming(s,i,j).fault {
+                inherited = true
+                if !upstream.contains(key) && !mismatched.contains(key) {
+                    check_add(mut result,CheckIssue {kind:.Conflict,part:i,pin:j})
+                }
+            }
+        }
+        if inherited { continue }
+        for j in 0..outputs(p,a) {
+            if !signal(s,i,j).fault { continue }
+            let kind: CheckKind = match a.kind {
+                "div" => .Divide, "encoder" => .Encode, _ => .Fault,
+            }
+            check_add(mut result,CheckIssue {kind,part:i,pin:j})
+            break
+        }
+    }
+    move result
+}
+
+priv fn check_title(p: Project, sheet: u64, issue: CheckIssue) -> str {
+    let a = p.sheets[sheet].parts[issue.part]
+    let name = if a.kind == "chip" && a.chip < p.sheets.len() { p.sheets[a.chip].name.clone() } else { kind_title(a.kind) }
+    if a.label.is_empty() { "$name  #${issue.part + 1}" } else { "${a.label}  ·  $name" }
+}
+
+priv fn check_detail(p: Project, sheet: u64, issue: CheckIssue) -> str {
+    let a = p.sheets[sheet].parts[issue.part]
+    let title = pin_name(p,a,issue.kind == .Fault,issue.pin)
+    match issue.kind {
+        .Missing => if a.kind == "tunnel" { "This tunnel needs a source." } else { "$title needs a ${issue.expected}-bit connection." },
+        .Width => "$title needs a ${issue.expected}-bit signal. Received ${issue.actual}-bit data.",
+        .Conflict => "Conflicting drivers on $title. Enable one at a time.",
+        .Divide => "Division by zero. Set B to a nonzero value.",
+        .Encode => "Multiple inputs are high. Use a priority encoder.",
+        .Fault => if a.kind == "chip" { "Inspect $title inside this chip." } else { "Signal fault on $title. Check its inputs." },
+    }
+}
+
+priv fn check_row(a: Studio, mut v: ui.View<Msg>, issue: CheckIssue, index: u64) {
+    let title = check_title(a.p,a.sheet,issue)
+    let detail = check_detail(a.p,a.sheet,issue)
+    let missing = issue.kind == .Missing
+    v.row("issue$index",ui.Box {h:fixed(55.0),align:.Center,gap:11.0,pad:ui.Insets.xy(10.0,0.0),style:hot(mut v,false)}) { mut v =>
+        symbol(mut v,if missing { "cable.connector" } else { "exclamationmark.triangle.fill" },15.0,if missing { ACCENT } else { BAD })
+        v.col("description",ui.Box {w:.Fill,gap:4.0}) { mut v =>
+            word(mut v,"part",short(mut v,title,336.0,13.0),13.0,INK,ui.FACE_SEMIBOLD)
+            word(mut v,"reason",short(mut v,detail,336.0,12.0),12.0,SOFT,ui.FACE_REGULAR)
+        }
+        v.row("arrow",ui.Box {w:fixed(15.0)}) { mut v => symbol(mut v,"chevron.right",11.0,MUTED) }
+    }
+    v.on_click(.Pick("Locate",issue.part))
+    v.describe_click_label("Locate $title. $detail")
+}
+
+priv fn checks_view(a: Studio,mut v: ui.View<Msg>) {
+    let report = check_sheet(a.p,a.sheet,a.sim)
+    let c = a.p.sheets[a.sheet]
+    let count = report.faults + report.missing
+    let ok = count == 0 && a.sim.error.is_empty()
+    let title = if ok { "No wiring issues found" } else if count == 0 { "Simulation stopped" } else if count == 1 { "1 issue to review" } else { "$count issues to review" }
+    let ink = if ok { HIGH } else if report.faults > 0 || !a.sim.error.is_empty() { BAD } else { ACCENT }
+    v.row("summary",ui.Box {h:fixed(68.0),align:.Center,gap:12.0,pad:ui.Insets.xy(14.0,0.0),style:card(mut v,CANVAS,9.0,HAIR)}) { mut v =>
+        symbol(mut v,if ok { "checkmark.circle.fill" } else { "exclamationmark.circle.fill" },22.0,ink)
+        v.col("counts",ui.Box {w:.Fill,gap:5.0}) { mut v =>
+            word(mut v,"headline",title,14.0,ink,ui.FACE_SEMIBOLD)
+            let name = short(mut v,c.name,155.0,12.0)
+            sub(mut v,"detail","$name  ·  ${c.parts.len()} parts  ·  ${c.wires.len()} wires")
+        }
+    }
+    if !a.sim.error.is_empty() { word(mut v,"simulation",short(mut v,a.sim.error,408.0,13.0),13.0,BAD,ui.FACE_MEDIUM) }
+    if ok {
+        if c.parts.is_empty() {
+            sub(mut v,"empty","Place a component to start checking its connections.")
+        } else {
+            sub(mut v,"verified","Check the behavior of this circuit with expected outputs.")
+            item(mut v,"vectors",MenuEntry {glyph:"checkmark.circle",label:"Run test vectors",hint:"CSV"},.Act("Vectors"))
+        }
+        return
+    }
+    if count > 0 {
+        sub(mut v,"instructions","Select an issue to locate the component.")
+        for i in 0..report.items.len() { check_row(a,mut v,report.items[i],i) }
+        if count > report.items.len() { sub(mut v,"more","Showing the first ${report.items.len()} issues.") }
+    }
+}

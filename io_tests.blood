@@ -1,0 +1,214 @@
+namespace loom
+
+priv fn io_fixture() -> Project {
+    Project { sheets: [Circuit {
+        name: "A & B"
+        parts: [
+            Part { kind: "input", x: -32.0, y: 64.0, label: "A" },
+            Part { kind: "input", x: -32.0, y: 192.0, label: "B" },
+            Part { kind: "and", x: 128.0, y: 128.0 },
+            Part { kind: "output", x: 320.0, y: 128.0, label: "Sum <1> 🦊" }
+        ]
+        wires: [Wire {src: 0, dst: 2}, Wire {src: 1, dst: 2, slot: 1}, Wire {src: 2, dst: 3}]
+    }] }
+}
+
+test "project JSON retains all state and geometry" {
+    let p = io_fixture()
+    p.sheets[0].parts[0].value = std.u64.MAX
+    p.sheets[0].parts[0].bits = 64
+    p.sheets[0].parts[0].x = -125.25
+    p.sheets[0].wires[0].bend = 55.0
+    let file = write_project(p)
+    let loaded = read_project(file)
+    assert loaded.error == ""
+    assert write_project(loaded.project) == file
+}
+
+test "damaged files never replace the current project" {
+    assert !read_project("{").error.is_empty()
+    assert !read_project(r#"{"sheets":[]}"#).error.is_empty()
+    let p = io_fixture()
+    p.sheets[0].wires[0].dst = 999
+    assert !read_project(write_project(p)).error.is_empty()
+    p.sheets[0].wires[0].dst = 2
+    p.sheets[0].parts.push(Part {kind:"chip", x:0.0, y:0.0})
+    assert read_project(write_project(p)).error.contains("recursive")
+}
+
+test "hardware description uses safe identifiers and explicit drivers" {
+    let p = io_fixture()
+    let hdl = verilog(p)
+    assert hdl.contains("module top(")
+    assert hdl.contains("input wire p0_A")
+    assert hdl.contains("assign n2_0 = (i2_0 & i2_1);")
+    assert !hdl.contains("🦊")
+    p.sheets[0].wires.clear()
+    assert !hdl_issues(p).is_empty()
+    assert verilog(p).is_empty()
+}
+
+test "XML reader enforces structure and bounds" {
+    let doc = read_project(r#"<project><circuit name="CPU &amp; Bus"><comp lib="0" loc="(0,0)" name="Pin"><a name="label" val="Input"/></comp></circuit></project>"#)
+    assert doc.error == ""
+    assert doc.project.sheets[0].name == "CPU & Bus"
+    assert doc.project.sheets[0].parts[0].label == "Input"
+    assert !read_project(r#"<project><circuit name="A"></project>"#).error.is_empty()
+    assert !read_project(r#"<project><circuit name="A"><comp name="Other" loc="(0,0)"/></circuit></project>"#).error.is_empty()
+}
+
+test "rotated gate offsets use page order" {
+    let p = io_fixture()
+    let place = IoShape {at: IoPoint{x:100,y:80}}
+    assert io_terminal(p,p.sheets[0].parts[2],place,false,0) == IoPoint {x:50,y:60}
+    p.sheets[0].parts[2].turn = 1
+    assert io_terminal(p,p.sheets[0].parts[2],place,false,0) == IoPoint {x:80,y:30}
+}
+
+test "a T junction connects and an unmarked crossing stays insulated" {
+    let doc = read_project(r#"<project><circuit name="Cross">
+      <comp lib="0" name="Pin" loc="(0,40)"/>
+      <comp lib="0" name="Pin" loc="(30,0)"/>
+      <comp lib="0" name="Pin" loc="(80,40)"><a name="output" val="true"/></comp>
+      <comp lib="0" name="Pin" loc="(30,80)"><a name="output" val="true"/></comp>
+      <comp lib="0" name="Pin" loc="(50,80)"><a name="output" val="true"/></comp>
+      <wire from="(80,40)" to="(0,40)"/>
+      <wire from="(30,0)" to="(30,80)"/>
+      <wire from="(50,40)" to="(50,80)"/>
+      </circuit></project>"#)
+    assert doc.error == ""
+    let wires = doc.project.sheets[0].wires
+    assert wires.len() == 3
+    assert wires[0].src == 0 && wires[1].src == 1 && wires[2].src == 0
+}
+
+test "schematic round trip retains wiring and escaped names" {
+    let p = io_fixture()
+    let file = to_circ(p)
+    assert file.contains("Sum &lt;1&gt; 🦊")
+    let loaded = read_project(file)
+    assert loaded.error == ""
+    let c = loaded.project.sheets[0]
+    assert c.name == p.sheets[0].name && c.parts[3].label == p.sheets[0].parts[3].label
+    assert c.wires.len() == 3
+    for i in 0..3 { assert c.wires[i] == p.sheets[0].wires[i] }
+}
+
+test "export refuses a lossy conversion" {
+    let p = io_fixture()
+    p.sheets[0].parts[2].kind = "mult"
+    assert !circ_issues(p).is_empty()
+    assert to_circ(p) == ""
+}
+
+test "web projects migrate by part ID across chips and preserve gate inversions" {
+    let file = r#"{"main":"top","circuits":{
+      "child":{"name":"Inverter","parts":[
+        {"id":"in","kind":"switch","x":0,"y":0},
+        {"id":"gate","kind":"and","x":12,"y":0,"props":{"inputs":2,"negate":1}},
+        {"id":"one","kind":"const","x":0,"y":7},
+        {"id":"out","kind":"led","x":25,"y":0}],
+        "wires":[
+        {"from":{"part":"in","pin":"o"},"to":{"part":"gate","pin":"i0"}},
+        {"from":{"part":"one","pin":"o"},"to":{"part":"gate","pin":"i1"}},
+        {"from":{"part":"gate","pin":"o"},"to":{"part":"out","pin":"i"}}]},
+      "top":{"name":"Main","parts":[
+        {"id":"x","kind":"switch","x":1,"y":2,"label":"Input"},
+        {"id":"u","kind":"chip","x":14,"y":2,"props":{"circuit":"child"}},
+        {"id":"z","kind":"led","x":28,"y":2}],
+        "notes":[{"x":0,"y":-3,"text":"Try it"}],
+        "wires":[
+        {"from":{"part":"x","pin":"o"},"to":{"part":"u","pin":"in"}},
+        {"from":{"part":"u","pin":"out"},"to":{"part":"z","pin":"i"}}]}
+    }}"#
+    let result = read_project(file)
+    assert result.error == "" && !result.native
+    assert result.project.sheets[0].name == "Main"
+    assert result.project.sheets[0].parts[3].label == "Try it"
+    let sim = Sim {}
+    settle(result.project,0,mut sim)
+    assert signal(sim,2,0).value == 1
+    result.project.sheets[0].parts[0].value = 1
+    settle(result.project,0,mut sim)
+    assert signal(sim,2,0).value == 0
+    assert read_project(write_project(result.project)).native
+}
+
+test "control wires cannot be silently dropped during migration" {
+    let xml = r#"<project source="2.7.1"><circuit name="Timing">
+      <comp lib="0" name="Pin" loc="(100,50)"/>
+      <comp lib="4" name="Register" loc="(200,40)"/>
+      <wire from="(100,50)" to="(170,50)"/>
+    </circuit></project>"#
+    assert read_project(xml).error.contains("unsupported control")
+    assert read_project(xml.replace("Pin","Constant")).error == ""
+}
+
+test "a ROM reads packed hexadecimal words and rejects excessive runs" {
+    let xml = r#"<project><circuit name="Boot">
+      <comp lib="4" name="ROM" loc="(100,50)">
+        <a name="addrWidth" val="2"/><a name="dataWidth" val="8"/>
+        <a name="contents">addr/data: 2 8
+        00 2*aa ff</a>
+      </comp>
+    </circuit></project>"#
+    let imported = read_project(xml)
+    assert imported.error == ""
+    let rom = imported.project.sheets[0].parts[0]
+    assert rom.data.len() == 4 && rom.data[2] == 170 && rom.data[3] == 255
+    assert read_project(xml.replace("2*aa","500000*aa")).error.contains("memory contents")
+    let result = read_project(to_circ(imported.project))
+    assert result.error == "" && result.project.sheets[0].parts[0].data == rom.data
+}
+
+test "input width labels do not alter hardware port widths" {
+    let p = Project { sheets: [Circuit {name:"Bus",parts:[
+        Part {kind:"input",x:0.0,y:0.0,bits:64,label:"8/clk"},
+        Part {kind:"splitter",x:288.0,y:0.0,bits:64},
+        Part {kind:"join",x:624.0,y:0.0,bits:64},
+        Part {kind:"output",x:928.0,y:0.0,bits:64,label:"input"}
+    ], wires:[Wire {src:0,dst:1},Wire {src:2,dst:3}]}] }
+    for i in 0..64 { p.sheets[0].wires.push(Wire {src:1,pin:i,dst:2,slot:i}) }
+    let hdl = verilog(p)
+    assert hdl.contains("input wire [63:0] p0_8_clk")
+    assert hdl.contains("output wire [63:0] p3_input")
+    let loaded = read_project(to_circ(p))
+    assert loaded.error == ""
+    assert loaded.project.sheets[0].parts[2].kind == "join"
+    assert loaded.project.sheets[0].wires.len() == 66
+}
+
+test "the file origin survives detection and repeated exports keep a stable margin" {
+    let p = io_fixture()
+    let file = to_circ(p)
+    let imported = read_project(file)
+    assert !imported.native && imported.error == ""
+    assert to_circ(imported.project) == file
+    let native = read_project(write_project(p))
+    assert native.native && native.error == ""
+    assert !read_project(r#"<project><circuit name="A"></circuit></project>Garbage"#).error.is_empty()
+}
+
+test "HDL covers the catalog with an explicit expression per driven port" {
+    let p = Project {sheets: [Circuit {name:"Catalog"}]}
+    for kind in kinds() {
+        let a = Part {kind:kind.clone(), x:0.0, y:0.0, label:"Bus", bits:8, ports:4}
+        let id = p.sheets[0].parts.len()
+        p.sheets[0].parts.push(a.clone())
+        for j in 0..inputs(p,a) {
+            let source = p.sheets[0].parts.len()
+            let bits = width(p,a,false,j)
+            p.sheets[0].parts.push(Part {kind:"input", x:0.0, y:0.0, bits})
+            p.sheets[0].wires.push(Wire {src:source, dst:id, slot:j})
+        }
+    }
+    let doc = verilog(p)
+    assert !doc.is_empty()
+    for i in 0..p.sheets[0].parts.len() {
+        let a = p.sheets[0].parts[i]
+        for j in 0..outputs(p,a) {
+            let wire = io_hdl_wire(i,j)
+            assert doc.contains(" $wire = ") || doc.contains("{$wire,") || doc.contains(", $wire,") || doc.contains(", $wire} = ") || doc.contains("{$wire} = ")
+        }
+    }
+}

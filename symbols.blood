@@ -1,0 +1,160 @@
+namespace loom
+
+// A uniform transform for schematic symbols, their pins and palette miniatures.
+@derive(Copy)
+pub struct Pen {
+    x: f32
+    y: f32
+    z: f32 = 1.0
+    turn: u64 = 0
+}
+pub fn Pen.at(p: Pen, x: f32, y: f32) -> ui.canvas.Pt {
+    let q = rotated(x.to_f64(),y.to_f64(),p.turn)
+    ui.canvas.Pt.new(p.x+p.z*q.x.to_f32(),p.y+p.z*q.y.to_f32())
+}
+priv fn stroke(ink: u32, w: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { ink: color(ink), width:w, caps:1 }
+}
+priv fn line(mut c: ui.canvas.Ctx, x: f32, y: f32, u: f32, v: f32, st: ui.canvas.StrokeStyle) {
+    c.line(ui.canvas.Pt.new(x,y),ui.canvas.Pt.new(u,v),st)
+}
+priv fn dot(mut c: ui.canvas.Ctx, pt: ui.canvas.Pt, r: f32, fill: ui.Color) {
+    c.line(pt,pt.translate(0.012,0.0),ui.canvas.StrokeStyle { ink:fill, width:r*2.0, caps:1 })
+}
+priv fn frame(mut c: ui.canvas.Ctx,p: Pen,w: f32,h: f32,r: f32,st: ui.canvas.StrokeStyle) {
+    let x=w*0.5
+    let y=h*0.5
+    c.line(p.at(-x+r,-y),p.at(x-r,-y),st)
+    c.quad_bezier(p.at(x-r,-y),p.at(x,-y),p.at(x,-y+r),st)
+    c.line(p.at(x,-y+r),p.at(x,y-r),st)
+    c.quad_bezier(p.at(x,y-r),p.at(x,y),p.at(x-r,y),st)
+    c.line(p.at(x-r,y),p.at(-x+r,y),st)
+    c.quad_bezier(p.at(-x+r,y),p.at(-x,y),p.at(-x,y-r),st)
+    c.line(p.at(-x,y-r),p.at(-x,-y+r),st)
+    c.quad_bezier(p.at(-x,-y+r),p.at(-x,-y),p.at(-x+r,-y),st)
+}
+priv fn logic_gate(k: str) -> bool {
+    match k { "and" | "nand" | "or" | "xor" | "nor" | "xnor" | "not" | "buffer" => true, _ => false }
+}
+priv fn gate(mut c: ui.canvas.Ctx,p: Pen,k: str,h: f32,ink: u32,weight: f32) {
+    let st=stroke(ink,weight)
+    let b = h*0.5-4.0
+    let inv = k=="nand" || k=="nor" || k=="xnor" || k=="not"
+    let end: f32 = if inv { 22.0 } else { 32.0 }
+    if k=="and" || k=="nand" {
+        c.line(p.at(-30.0,-b),p.at(-30.0,b),st)
+        for sign in [-1.0f32,1.0f32] {
+            let y=b*sign
+            c.line(p.at(-30.0,y),p.at(-3.0,y),st)
+            c.cubic_bezier(p.at(-3.0,y),p.at(15.0,y),p.at(end,y*0.52),p.at(end,0.0),st)
+        }
+    } else if k=="not" || k=="buffer" {
+        c.line(p.at(-27.0,-b),p.at(-27.0,b),st)
+        c.line(p.at(-27.0,-b),p.at(end,0.0),st)
+        c.line(p.at(-27.0,b),p.at(end,0.0),st)
+    } else {
+        for sign in [-1.0f32,1.0f32] {
+            let y=b*sign
+            c.cubic_bezier(p.at(-31.0,y),p.at(-4.0,y),p.at(end-16.0,y*0.91),p.at(end,0.0),st)
+        }
+        c.quad_bezier(p.at(-31.0,-b),p.at(-5.0,0.0),p.at(-31.0,b),st)
+        if k=="xor" || k=="xnor" { c.quad_bezier(p.at(-38.0,-b),p.at(-12.0,0.0),p.at(-38.0,b),st) }
+    }
+    if inv { c.arc(p.at(27.0,0.0),5.0*p.z,0.0,6.28318,st) }
+}
+priv fn display7(mut c: ui.canvas.Ctx,p: Pen,n: u64) {
+    for i in 0..7u64 {
+        let st = stroke(if (n & (1u64<<i))!=0 { HIGH } else { HAIR },p.z*3.5)
+        if i==0 || i==3 || i==6 {
+            let y: f32 = if i==0 { -20.0 } else if i==3 { 20.0 } else { 0.0 }
+            c.line(p.at(-8.0,y),p.at(8.0,y),st)
+        } else {
+            let x: f32 = if i>=4 { -11.0 } else { 11.0 }
+            let y: f32 = if i==1 || i==5 { -1.0 } else { 1.0 }
+            c.line(p.at(x,y*3.0),p.at(x,y*17.0),st)
+        }
+    }
+    if n>=128 { dot(mut c,p.at(19.0,20.0),2.0*p.z,color(HIGH)) }
+}
+priv fn paint_body(mut c: ui.canvas.Ctx,p: Pen,k: str,h: f32,s: Signal) {
+    let z=p.z
+    let ink=ink_for(s)
+    let st=stroke(SOFT,z*2.1)
+    if logic_gate(k) {
+        gate(mut c,p,k,h,INK,z*2.4)
+    } else if k=="input" || k=="button" {
+        let on = s.value!=0
+        let track = if on { 0x1a493d } else { 0x252e41 }
+        c.line(p.at(-14.0,0.0),p.at(14.0,0.0),stroke(ink,42.0*z))
+        c.line(p.at(-14.0,0.0),p.at(14.0,0.0),stroke(track,38.0*z))
+        dot(mut c,p.at(if on { 14.0 } else { -14.0 },0.0),14.0*z,color(ink))
+    } else if k=="output" || k=="led" || k=="rgb" {
+        let light = if k=="rgb" && s.known { rgb_for(s.value) } else { ink }
+        let pos=p.at(0.0,0.0)
+        if s.value!=0 {
+            dot(mut c,pos,43.0*z,tint(light,0.045))
+            dot(mut c,pos,34.0*z,tint(light,0.08))
+        }
+        dot(mut c,pos,26.0*z,color(light))
+        dot(mut c,pos,23.8*z,color(CANVAS))
+        dot(mut c,pos,19.5*z,if s.value==0 { color(0x253046) } else { color(light) })
+    } else if k=="matrix" {
+        for i in 0..64u64 {
+            let bright = ((s.value >> i)&1)!=0
+            dot(mut c,p.at(((i%8).to_f32()-3.5)*7.4,((i/8).to_f32()-3.5)*7.4),2.95*z,color(if bright { ACCENT } else { HAIR }))
+        }
+    } else if k=="clock" {
+        frame(mut c,p,60.0,50.0,10.0,st)
+        let wave=stroke(ink,3.0*z)
+        c.line(p.at(-19.0,10.0),p.at(-9.0,10.0),wave)
+        c.line(p.at(-9.0,10.0),p.at(-9.0,-10.0),wave)
+        c.line(p.at(-9.0,-10.0),p.at(9.0,-10.0),wave)
+        c.line(p.at(9.0,-10.0),p.at(9.0,10.0),wave)
+        c.line(p.at(9.0,10.0),p.at(19.0,10.0),wave)
+    } else if k!="text" {
+        frame(mut c,p,72.0,h-4.0,8.0,stroke(if k=="chip" { LILAC } else { SOFT },2.0*z))
+        if k=="seven" { display7(mut c,p,s.value) }
+        if k=="hex" {
+            let segments = [63u64,6,91,79,102,109,125,7,127,111,119,124,57,94,121,113]
+            if s.known { display7(mut c,p,segments[s.value%16]) }
+        }
+    }
+}
+priv fn rgb_for(n: u64) -> u32 {
+    let palette = [0x30374au32,0xff6979,0x5aec95,0xffdd77,0x6da7ff,0xff8fe6,0x5bede5,0xf6faff]
+    palette[n%8]
+}
+priv fn reach(k: str, out: bool, y: f32, h: f32) -> f32 {
+    if out && logic_gate(k) { return 32.0 }
+    match k {
+        "and" | "nand" | "clock" => 30.0
+        "buffer" | "not" => 27.0
+        "input" | "button" => 35.0
+        "or" | "nor" | "xor" | "xnor" => 18.0+13.0*y*y/((h*0.5-4.0)*(h*0.5-4.0))
+        "output" | "led" | "rgb" => 26.0
+        "matrix" => 33.0
+        _ => 36.0
+    }
+}
+
+// Word-valued terminals use a numeric display. A one-bit switch would
+// otherwise make decimal 2 and decimal 15 look identical.
+priv fn bus_terminal(mut c: ui.canvas.Ctx, p: Pen, s: Signal, output: bool) {
+    let ink=ink_for(s)
+    let fill=if output && s.known && s.value!=0 { ink } else if s.known && s.value!=0 { 0x1a493d } else { 0x252e41 }
+    if output && s.known && s.value!=0 {
+        c.line(p.at(-13.0,0.0),p.at(13.0,0.0),ui.canvas.StrokeStyle { ink:tint(ink,0.09),width:61.0*p.z,caps:1 })
+    }
+    c.line(p.at(-13.0,0.0),p.at(13.0,0.0),stroke(ink,44.0*p.z))
+    c.line(p.at(-13.0,0.0),p.at(13.0,0.0),stroke(fill,40.0*p.z))
+}
+
+priv fn board_pin(mut c: ui.canvas.Ctx, p: Pen, dy: f32, reach_pt: f32, out: bool, wide: bool, ink: u32, highlight: bool) {
+    let sign=if out { 1.0f32 } else { -1.0f32 }
+    let pt=p.at(sign*48.0,dy)
+    c.line(p.at(sign*reach_pt,dy),pt,stroke(ink,(if wide { 3.9f32 } else { 2.4f32 })*p.z))
+    let r=std.num.max(2.1f32,(if wide { 5.8f32 } else { 4.9f32 })*p.z)
+    if highlight { dot(mut c,pt,r+5.5,tint(ink,0.34)) }
+    dot(mut c,pt,if highlight { r+1.8 } else { r },color(ink))
+    dot(mut c,pt,r*0.50,color(CANVAS))
+}

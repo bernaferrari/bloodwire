@@ -1,0 +1,37 @@
+namespace loom
+
+@derive(std.Json)
+pub struct Part {
+    pub kind: str
+    pub x: f64
+    pub y: f64
+    pub label: str = ""
+    pub bits: u64 = 1
+    pub value: u64 = 0
+    pub ports: u64 = 2
+    pub turn: u64 = 0
+    pub data: Vec<u64> = []
+    pub chip: u64 = 0
+}
+
+@derive(std.Json, Copy, Eq)
+pub struct Wire {
+    pub src: u64
+    pub pin: u64 = 0
+    pub dst: u64
+    pub slot: u64 = 0
+    pub bend: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct Circuit {
+    pub name: str
+    pub parts: Vec<Part> = []
+    pub wires: Vec<Wire> = []
+}
+
+@derive(std.Json)
+pub struct Project {
+    pub sheets: Vec<Circuit>
+    pub version: u64 = 1
+}

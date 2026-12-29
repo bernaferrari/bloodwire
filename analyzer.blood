@@ -1,0 +1,175 @@
+namespace loom
+
+priv fn heading(mut v: ui.View<Msg>,id: str,title: str) {
+    word(mut v,id,title,15.0,INK,ui.FACE_SEMIBOLD)
+}
+priv fn property(mut v: ui.View<Msg>,id: str,label: str,value: str,ink: u32,move msg: Msg) {
+    v.row(id,ui.Box { h:fixed(32.0),align:.Center,gap:7.0,pad:ui.Insets.xy(6.0,0.0),style:hot(mut v,false) }) { mut v =>
+        text(mut v,"label",short(mut v,label,102.0,13.0),SOFT)
+        spring(mut v)
+        word(mut v,"val",short(mut v,value,115.0,13.0),13.0,ink,ui.FACE_SEMIBOLD)
+    }
+    v.on_click(move msg)
+    v.describe_click_label("$label  $value")
+}
+priv fn shows_ports(k: str) -> bool {
+    match k { "and" | "or" | "xor" | "nand" | "nor" | "xnor" | "decoder" | "encoder" | "priority" | "ram" | "rom" => true, _ => false }
+}
+priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    let k=n.kind
+    let memory=k=="ram" || k=="rom"
+    heading(mut v,"title",kind_title(k))
+    property(mut v,"label","Label",if n.label=="" { "Add label" } else { n.label },ACCENT,.Act("Label"))
+    if k=="chip" { property(mut v,"open","Edit circuit",a.p.sheets[n.chip].name,LILAC,.Pick("Sheet",n.chip)) }
+    if k!="chip" && k!="clock" && k!="text" {
+        property(mut v,"bits","Data bits","${n.bits}",ACCENT,.Act("Data bits"))
+    }
+    if shows_ports(k) { property(mut v,"ports",if memory { "Address bits" } else { "Ports" },"${n.ports}",ACCENT,.Act("Ports")) }
+    if memory {
+        property(mut v,"memory","Memory","${1u64<<n.ports} × ${n.bits} bits",ACCENT,.Act("Memory viewer"))
+    } else if inputs(a.p,n)==0 || k=="counter" || k=="register" || k.ends_with("ff") || k=="shiftreg" {
+        if k!="text" && k!="ground" && k!="power" { property(mut v,"initial","Value","${n.value}",ACCENT,.Act("Value")) }
+    }
+    property(mut v,"turn","Rotation","${n.turn*90}°",ACCENT,.Act("Rotate"))
+    for out in [false,true] {
+        let count=if out { outputs(a.p,n) } else { inputs(a.p,n) }
+        if count==0 { continue }
+        rule(mut v,"divider$out",false)
+        sub(mut v,"group$out",if out { "OUTPUTS" } else { "INPUTS" })
+        for j in 0..count {
+            let s=if out { signal(a.sim,id,j) } else { incoming(a.sim,id,j) }
+            let name=pin_name(a.p,n,out,j)
+            let bits=width(a.p,n,out,j)
+            property(mut v,"pin$out$j","$name  ·  $bits b",formatted(s,a.radix),ink_for(s),.Pick(if out { "Source" } else { "Sink" },j))
+        }
+    }
+}
+priv fn properties(a: Studio,mut v: ui.View<Msg>) {
+    v.row("tools",ui.Box { align:.Center,h:fixed(34.0) }) { mut v =>
+        word(mut v,"title","Selection",13.0,MUTED,ui.FACE_SEMIBOLD)
+        spring(mut v)
+        if !a.selected.is_empty() {
+            icon(mut v,"rotate","rotate.right","Rotate",false,.Act("Rotate"))
+            icon(mut v,"copy","plus.square.on.square","Duplicate",false,.Act("Duplicate"))
+        }
+        icon(mut v,"delete","trash","Delete",false,.Act("Delete"))
+        icon(mut v,"close","xmark","Deselect",false,.Act("Escape"))
+    }
+    rule(mut v,"sel",false)
+    if a.wire!=NONE {
+        let w=a.p.sheets[a.sheet].wires[a.wire]
+        let s=signal(a.sim,w.src,w.pin)
+        heading(mut v,"title","Wire")
+        property(mut v,"signal","Signal",formatted(s,a.radix),ink_for(s),.Act("Radix"))
+        let parts=a.p.sheets[a.sheet].parts
+        property(mut v,"src","From",kind_title(parts[w.src].kind),ACCENT,.Pick("Part",w.src))
+        property(mut v,"dst","To",kind_title(parts[w.dst].kind),ACCENT,.Pick("Part",w.dst))
+        action(mut v,"straight","Reset bend",false,.Act("Unbend"))
+    } else if a.selected.len()==1 { inspector_part(a,mut v,a.selected[0]) }
+    else {
+        heading(mut v,"title","${a.selected.len()} components")
+        action(mut v,"make","Create chip",true,.Act("Create chip"))
+    }
+    rule(mut v,"data",false)
+    property(mut v,"base","Number base",if a.radix==16 { "Hex" } else if a.radix==2 { "Binary" } else { "Decimal" },LILAC,.Act("Radix"))
+    item(mut v,"back",MenuEntry { glyph:"waveform.path.ecg", label:"Back to analysis", hint:"Esc" },.Act("Escape"))
+}
+
+priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
+    let t=a.table
+    v.row("titlebar",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
+        heading(mut v,"title","Truth table")
+        spring(mut v)
+        if !t.rows.is_empty() { icon(mut v,"export","square.and.arrow.up","Save table as CSV",false,.Act("CSV")) }
+    }
+    if t.rows.is_empty() {
+        sub(mut v,"empty",short(mut v,t.error,245.0,12.0))
+        action(mut v,"scope","View timing trace",false,.Pick("Pane",1))
+        return
+    }
+    let here=a.current_row()
+    let limit=std.num.min(6u64,t.headers.len())
+    let cell=(LAB-43.0)/limit.to_f32()
+    v.col("truth",ui.Box { style:card(mut v,CANVAS,9.0,HAIR),pad:ui.Insets.all(4.0),gap:1.0 }) { mut v =>
+        v.row("header",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
+            for j in 0..limit {
+                v.row("h$j",ui.Box { w:fixed(cell),h:.Fill,align:.Center,justify:.Center }) { mut v =>
+                    word(mut v,"name",short(mut v,t.headers[j],cell-3.0,12.0),12.0,if j<t.nin { MUTED } else { CYAN },ui.FACE_SEMIBOLD)
+                }
+            }
+        }
+        rule(mut v,"under",false)
+        let start=a.page*8
+        for i in start..std.num.min(start+8,t.rows.len()) {
+            let st=v.style(ui.Style { radius:5.0,bg:.Some(if i==here { tint(HIGH,0.115) } else { ui.Color.clear() }),hover_bg:.Some(color(RAISED)),border_w:if i==here { 1.0 } else { 0.0 },border:.Some(tint(HIGH,0.34)) })
+            v.row("row$i",ui.Box { h:fixed(35.0),align:.Center,style:st }) { mut v =>
+                for j in 0..limit {
+                    let val=t.rows[i][j]
+                    v.row("c$j",ui.Box { w:fixed(cell),h:.Fill,align:.Center,justify:.Center }) { mut v =>
+                        word(mut v,"digit",short(mut v,formatted(val,a.radix),cell-3.0,13.0),14.0,if val.known && val.value==0 { MUTED } else { ink_for(val) },ui.FACE_MONO)
+                    }
+                }
+            }
+            v.on_click(.Pick("Row",i))
+            v.describe_click_label("Set inputs to row ${i+1}")
+        }
+    }
+    if t.headers.len()>limit { sub(mut v,"more","First 6 signals shown. CSV includes all.") }
+    v.row("actions",ui.Box { h:fixed(38.0),gap:5.0,align:.Center }) { mut v =>
+        action(mut v,"play",if a.cycling { "Pause rows" } else { "Play all rows" },false,.Act("Cycle"))
+        spring(mut v)
+        if t.rows.len()>8 {
+            icon(mut v,"prev","chevron.left","Previous page",false,.Act("Prev"))
+            sub(mut v,"number","${a.page+1}/${(t.rows.len()+7)/8}")
+            icon(mut v,"next","chevron.right","Next page",false,.Act("Next"))
+        } else { sub(mut v,"count","${t.rows.len()} cases") }
+    }
+    rule(mut v,"func",false)
+    heading(mut v,"functions","Expressions")
+    for j in t.nin..std.num.min(t.nin+64,t.headers.len()) {
+        let expr=t.exprs[j]
+        let pretty=expr.replace("^","⊕").replace("&","·").replace("|","+")
+        v.row("expr$j",ui.Box { gap:6.0,h:fixed(34.0),align:.Center,pad:ui.Insets.xy(6.0,0.0),style:hot(mut v,false) }) { mut v =>
+            word(mut v,"name",short(mut v,t.headers[j],66.0,13.0),13.0,CYAN,ui.FACE_SEMIBOLD)
+            word(mut v,"expression",short(mut v,"=  $pretty",151.0,13.0),13.0,SOFT,ui.FACE_MONO)
+        }
+        v.on_click(.Pick("Expression",j))
+        v.describe_click_label("Show expression for ${t.headers[j]}")
+    }
+}
+priv fn inspector(a: Studio,mut v: ui.View<Msg>) {
+    v.col("rightpanel",ui.Box { w:fixed(LAB),h:.Fill,style:bg(mut v,PANEL) }) { mut v =>
+        let selected=!a.selected.is_empty() || a.wire!=NONE
+        if !selected {
+            v.row("segments",ui.Box { h:fixed(62.0),pad:ui.Insets.xy(16.0,13.0),align:.Center }) { mut v =>
+                v.row("choices",ui.Box { h:.Fill,gap:2.0,pad:ui.Insets.all(3.0),style:card(mut v,CANVAS,9.0,HAIR) }) { mut v =>
+                    for j in 0..3u64 {
+                        let label=if j==0 { "Table" } else if j==1 { "Trace" } else { "Map" }
+                        v.row("pane$j",ui.Box { h:.Fill,justify:.Center,gap:7.0,align:.Center,style:if a.pane==j { card(mut v,RAISED,6.0,EDGE) } else { hot(mut v,false) } }) { mut v =>
+                            symbol(mut v,if j==0 { "tablecells" } else if j==1 { "waveform.path.ecg" } else { "square.grid.2x2" },13.0,if a.pane==j { ACCENT } else { MUTED })
+                            text(mut v,"name",label,if a.pane==j { INK } else { MUTED })
+                        }
+                        v.on_click(.Pick("Pane",j))
+                        v.describe_click_label(label)
+                    }
+                }
+            }
+        }
+        v.scroll("scroll",ui.Box { h:.Fill }) { mut v =>
+            v.col("body",ui.Box { gap:11.0,pad:ui.Insets.xy(16.0,12.0) }) { mut v =>
+                if a.puzzle!=0 && a.sheet==0 && !selected { puzzle_box(a,mut v) }
+                if selected { properties(a,mut v) }
+                else if a.pane==1 { trace_view(a,mut v) }
+                else if a.pane==2 { kmap_view(a,mut v) }
+                else { table_view(a,mut v) }
+            }
+        }
+        if !selected {
+            rule(mut v,"foot",false)
+            v.row("verify",ui.Box { h:fixed(52.0),align:.Center,pad:ui.Insets.xy(10.0,0.0) }) { mut v =>
+                item(mut v,"vectors",MenuEntry { glyph:"checkmark.circle", label:"Run test vectors", hint:"CSV" },.Act("Vectors"))
+            }
+        }
+    }
+}

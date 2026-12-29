@@ -1,0 +1,145 @@
+namespace loom
+
+/// File-space pins for supported appearances. Both directions of the
+/// adapter share these rules, independently of native canvas geometry.
+@derive(Copy)
+priv struct IoShape {
+    at: IoPoint
+    classic: bool = true
+    size: i64 = 50
+    top: bool = false
+}
+
+/// Extra controls on file-format parts have no corresponding native pin.
+/// Refuse an attached net except for an explicit inactive constant.
+@derive(Copy)
+priv struct IoControl {
+    point: IoPoint
+    idle: u64 = 2
+}
+
+priv fn io_controls(a: Part, s: IoShape) -> Vec<IoControl> {
+    let t = a.turn
+    match a.kind {
+        "register" => if s.classic {
+            [IoControl {point:s.offset(t,-10,20),idle:0}, IoControl {point:s.offset(t,-30,10),idle:1}]
+        } else {
+            [IoControl {point:s.offset(t,30,90),idle:0}, IoControl {point:s.offset(t,0,50),idle:1}]
+        },
+        "dff" => if s.classic {
+            [IoControl {point:s.offset(t,-10,30),idle:0}, IoControl {point:s.offset(t,-30,30),idle:0}, IoControl {point:s.offset(t,0,20)}]
+        } else {
+            [IoControl {point:s.offset(t,20,60),idle:0}, IoControl {point:s.offset(t,20,0),idle:0}, IoControl {point:s.offset(t,50,50)}]
+        },
+        "ram" => [IoControl {point:s.offset(t,0,60),idle:1}],
+        "counter" => if s.classic {
+            [IoControl {point:s.offset(t,-10,20),idle:0}, IoControl {point:s.offset(t,-30,-10),idle:0},
+             IoControl {point:s.offset(t,-20,-20),idle:1}, IoControl {point:s.offset(t,-30,10),idle:1}, IoControl {point:s.offset(t,0,10)}]
+        } else {
+            [IoControl {point:s.offset(t,0,20),idle:0}, IoControl {point:s.offset(t,0,30),idle:0},
+             IoControl {point:s.offset(t,0,50),idle:1}, IoControl {point:s.offset(t,0,70),idle:1}, IoControl {point:s.offset(t,190,50)}]
+        },
+        _ => [],
+    }
+}
+
+priv fn IoShape.offset(s: IoShape, turn: u64, x: i64, y: i64) -> IoPoint {
+    let (dx,dy) = match turn {
+        1 => (-y,x),
+        2 => (-x,-y),
+        3 => (y,-x),
+        _ => (x,y),
+    }
+    IoPoint { x: s.at.x + dx, y: s.at.y + dy }
+}
+
+priv fn io_gate_offset(n: i64, j: i64, size: i64) -> i64 {
+    if n <= 3 {
+        let distance: i64 = if size == 30 { 10 } else if n == 3 && size == 70 { 30 } else { 20 }
+        return if j == 0 { -distance } else if j == n - 1 { distance } else { 0 }
+    }
+    if n == 4 && size == 70 { return j * 20 - 30 }
+    let extra: i64 = if n % 2 == 0 && j >= n / 2 { 1 } else { 0 }
+    (j - n / 2 + extra) * 10
+}
+
+// Native chip ports keep creation order. External symbols order each side
+// by the positions of its pins, which can differ after a drag.
+priv fn io_rank(p: Project, a: Part, output: bool, pin: u64) -> i64 {
+    let kind = if output { "output" } else { "input" }
+    let c = p.sheets[a.chip]
+    let index: u64 = 0
+    for i in 0..c.parts.len() {
+        let target = c.parts[i]
+        if target.kind != kind { continue }
+        if index == pin {
+            let rank: i64 = 0
+            for j in 0..c.parts.len() {
+                let other = c.parts[j]
+                if other.kind == kind && (other.y < target.y || other.y == target.y && (other.x < target.x || other.x == target.x && j < i)) {
+                    rank += 1
+                }
+            }
+            return rank
+        }
+        index += 1
+    }
+    pin.to_i64()
+}
+
+priv fn io_terminal(p: Project, a: Part, shape: IoShape, output: bool, pin: u64) -> IoPoint {
+    let k = a.kind
+    let turn = a.turn
+    let j = pin.to_i64()
+    let order: i64 = if turn == 1 || turn == 2 { -1 } else { 1 }
+    if io_gate(k) && !output {
+        let depth = shape.size
+        if k == "xor" || k == "xnor" { depth += 10 }
+        if k == "nand" || k == "nor" || k == "xnor" { depth += 10 }
+        return shape.offset(turn, -depth, order * io_gate_offset(a.ports.to_i64(), j, shape.size))
+    }
+    let (x,y): (i64,i64) = match k {
+        "chip" => {
+            let rank = io_rank(p, a, output, pin)
+            let offset = (outputs(p,a).to_i64() - inputs(p,a).to_i64()) / 2
+            if output { (0,rank * 10) } else { (-30,(rank + offset) * 10) }
+        },
+        "splitter" | "join" => {
+            if output == (k == "splitter") { (20,(j - a.bits.to_i64()) * 10) } else { (0,0) }
+        },
+        "buffer" => if output { (0,0) } else { (-20,0) },
+        "not" => if output { (0,0) } else { (-shape.size,0) },
+        "compare" => if output { (0,j*10-10) } else { (-40,j*20-10) },
+        "add" => {
+            if output { if pin == 0 { (0,0) } else { (-20,20) } }
+            else if pin == 2 { (-20,-20) } else { (-40,j*20-10) }
+        },
+        "mux" => {
+            let side: i64 = if (turn >= 2) == shape.top { 20 } else { -20 }
+            if output { (0,0) } else if pin == 2 { (-20,side) } else { (-30,(j*20-10)*order) }
+        },
+        "demux" => if output { (30,j*20-10) } else if pin == 0 { (0,0) } else { (20,20) },
+        "dff" => {
+            if shape.classic {
+                if output { (0,0) } else if pin == 0 { (-40,20) } else { (-40,0) }
+            } else {
+                if output { (50,10) } else if pin == 0 { (-10,10) } else { (-10,50) }
+            }
+        },
+        "register" => {
+            if shape.classic {
+                if output { (0,0) } else if pin == 0 { (-30,0) } else { (-20,20) }
+            } else {
+                if output { (60,30) } else if pin == 0 { (0,30) } else { (0,70) }
+            }
+        },
+        "counter" => {
+            if shape.classic { if output { (0,0) } else { (-20,20) } }
+            else { if output { (190,110) } else { (0,80) } }
+        },
+        "rom" => if output { (240,60) } else { (0,10) },
+        "ram" => if output { (240,90) } else { match pin { 0 => (0,10), 1 => (0,90), 2 => (0,50), _ => (0,70) } },
+        _ => (0,0),
+    }
+    shape.offset(turn, x,y)
+}

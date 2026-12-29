@@ -1,0 +1,226 @@
+namespace loom
+
+pub struct Table {
+    pub headers: Vec<str> = []
+    pub ids: Vec<u64> = []
+    pub exprs: Vec<str> = []
+    pub widths: Vec<u64> = []
+    pub nin: u64 = 0
+    pub rows: Vec<Vec<Signal>> = []
+    pub error: str = ""
+}
+
+priv fn lab_sink(kind: str) -> bool {
+    match kind {
+        "output" | "led" | "probe" | "hex" | "rgb" | "matrix" | "seven" => true,
+        _ => false,
+    }
+}
+
+priv fn lab_source(kind: str) -> bool {
+    kind == "input" || kind == "button"
+}
+
+priv fn lab_caption(a: Part, i: u64) -> str {
+    if !a.label.is_empty() { return a.label.clone() }
+    if lab_source(a.kind) { return "I${i + 1}" }
+    if lab_sink(a.kind) { return "Y${i + 1}" }
+    "${a.kind}${i + 1}"
+}
+
+// A latch made from plain gates also has history. Do not advertise a static
+// truth table for any sheet whose wire graph contains a feedback path.
+priv fn lab_feedback(c: Circuit) -> bool {
+    let count = c.parts.len()
+    let degree = Vec.filled<u64>(count, 0)
+    let edges = Vec.filled<Vec<u64>>(count, [])
+    let aliases: Map<str, u64> = Map.new()
+    let canonical = Vec.with_capacity<u64>(count)
+    for i in 0..count {
+        let a = c.parts[i]
+        let id = i
+        if a.kind == "tunnel" && !a.label.is_empty() {
+            if aliases.lookup(a.label) is .Some(peer) { id = peer }
+            else { aliases.insert(a.label.clone(), i) }
+        }
+        canonical.push(id)
+    }
+    for wire in c.wires {
+        if wire.src >= count || wire.dst >= count { continue }
+        let target = canonical[wire.dst]
+        degree[target] += 1
+        edges[canonical[wire.src]].push(target)
+    }
+    let queue: Vec<u64> = []
+    for i in 0..count { if degree[i] == 0 { queue.push(i) } }
+    let j: u64 = 0
+    while j < queue.len() {
+        let src = queue[j]
+        for dest in edges[src] {
+            degree[dest] -= 1
+            if degree[dest] == 0 { queue.push(dest) }
+        }
+        j += 1
+    }
+    j != count
+}
+
+// Count repeated chip instances without expanding them. Zero marks an
+// unanalyzable sheet. MAX marks an ancestor in the current DFS path.
+priv fn lab_cost(p: Project, sheet: u64, mut costs: Vec<u64>, depth: u64) -> u64 {
+    if depth >= 64 || sheet >= p.sheets.len() || costs[sheet] == std.u64.MAX { return 0 }
+    if costs[sheet] != 0 { return costs[sheet] }
+    costs[sheet] = std.u64.MAX
+    let c = p.sheets[sheet]
+    let n = c.parts.len() + c.wires.len() + 1
+    for a in c.parts {
+        match a.kind {
+            "clock" | "dff" | "tff" | "jkff" | "srff" | "register" | "shiftreg" | "ram" | "counter" | "random" => return 0,
+            "chip" => {
+                let child = lab_cost(p, a.chip, mut costs, depth + 1)
+                if child == 0 { return 0 }
+                n = std.num.min(1048577, n + child)
+            },
+            _ => {}
+        }
+    }
+    if lab_feedback(c) { return 0 }
+    costs[sheet] = n
+    n
+}
+
+/// Generate rows from a copy, so probing a table never drives the live circuit.
+/// The first input is the most significant field. Buses occupy one column.
+pub fn truth(p: Project, sheet: u64) -> Table {
+    if sheet >= p.sheets.len() { return Table { error: "No active circuit" } }
+    let t = Table {}
+    let bits: u64 = 0
+    for side in 0..2 {
+        for i in 0..p.sheets[sheet].parts.len() {
+            let a = p.sheets[sheet].parts[i]
+            if side == 0 {
+                if !lab_source(a.kind) { continue }
+                bits += std.num.clamp(a.bits, 1, 64)
+                t.nin += 1
+            } else if !lab_sink(a.kind) { continue }
+            t.headers.push(lab_caption(a, i))
+            t.ids.push(i)
+            t.widths.push(a.bits)
+        }
+    }
+    let costs = Vec.filled<u64>(p.sheets.len(), 0)
+    let cost = lab_cost(p, sheet, mut costs, 0)
+    if cost == 0 {
+        return Table { error: "Use traces for memory or feedback" }
+    }
+    if t.ids.len() == t.nin { return Table { error: "Add an output or probe" } }
+    if bits > 8 { return Table { error: "Use at most 8 input bits" } }
+    let count: u64 = 1 << bits
+    if count * cost > 1048576 || count * t.ids.len() > 262144 {
+        return Table { error: "Inspect a smaller subcircuit" }
+    }
+    let q = p.clone()
+    // Sequential elements and feedback paths were rejected above. Reuse
+    // the compiled graph and its event queue across all input combinations.
+    let sim = Sim {}
+    t.rows = Vec.with_capacity(count)
+    for n in 0..count {
+        let row = Vec.with_capacity<Signal>(t.ids.len())
+        let remaining = bits
+        for j in 0..t.nin {
+            let i = t.ids[j]
+            let size = std.num.clamp(q.sheets[sheet].parts[i].bits, 1, 64)
+            remaining -= size
+            let mask: u64 = (1 << size) - 1
+            let value = (n >> remaining) & mask
+            q.sheets[sheet].parts[i].value = value
+            row.push(Signal { value })
+        }
+        settle(q, sheet, mut sim)
+        if !sim.error.is_empty() { return Table { error: sim.error.clone() } }
+        for j in t.nin..t.ids.len() { row.push(signal(sim, t.ids[j], 0)) }
+        t.rows.push(move row)
+    }
+    // Cache the visible summaries once per edit. All expressions use the
+    // same wire index, and the simulator can run without reformatting them.
+    let cone = lab_index(p.sheets[sheet])
+    t.exprs = Vec.filled(t.ids.len(), "")
+    for j in t.nin..std.num.min(t.ids.len(), t.nin + 64) {
+        cone.budget = 96
+        t.exprs[j] = lab_expr(p, sheet, t.ids[j], 0, mut cone, false)
+    }
+    move t
+}
+
+priv struct LabCone {
+    budget: u64 = 96
+    path: Vec<u64> = []
+    drivers: Map<u64, Wire> = Map.new()
+}
+
+priv fn lab_operand(p: Project, sheet: u64, id: u64, slot: u64, mut cone: LabCone, nested: bool) -> str {
+    let .Some(w) = cone.drivers.lookup(id * 64 + slot) else { return "?" }
+    if w.src == std.u64.MAX { return "?" }
+    lab_expr(p, sheet, w.src, w.pin, mut cone, nested)
+}
+
+priv fn lab_expr(p: Project, sheet: u64, id: u64, pin: u64, mut cone: LabCone, nested: bool) -> str {
+    if id >= p.sheets[sheet].parts.len() { return "?" }
+    if cone.budget == 0 || cone.path.len() > 32 { return "…" }
+    if cone.path.contains(id) { return "feedback" }
+    cone.path.push(id)
+    defer { let _ = cone.path.pop() ?? 0 }
+    cone.budget -= 1
+    let a = p.sheets[sheet].parts[id]
+    if lab_source(a.kind) { return lab_caption(a, id) }
+    if lab_sink(a.kind) || a.kind == "buffer" { return lab_operand(p, sheet, id, 0, mut cone, nested) }
+    match a.kind {
+        "ground" => return "0",
+        "power" => return "1",
+        "constant" => return "${a.value}",
+        "not" => return "!${lab_operand(p, sheet, id, 0, mut cone, true)}",
+        "and" | "or" | "xor" | "nand" | "nor" | "xnor" => {
+            let op = match a.kind { "and" | "nand" => " & ", "or" | "nor" => " | ", _ => " ^ " }
+            let terms: Vec<str> = []
+            for j in 0..inputs(p, a) {
+                terms.push(lab_operand(p, sheet, id, j, mut cone, true))
+            }
+            let joined = std.text.join(terms, op)
+            if a.kind is "nand" | "nor" | "xnor" { return "!($joined)" }
+            if nested { return "($joined)" }
+            return move joined
+        },
+        "mux" => {
+            let x = lab_operand(p, sheet, id, 0, mut cone, true)
+            let y = lab_operand(p, sheet, id, 1, mut cone, true)
+            let sel = lab_operand(p, sheet, id, 2, mut cone, true)
+            if sel.len() + x.len() + y.len() > 512 { return "…" }
+            let text = "(!$sel & $x) | ($sel & $y)"
+            if nested { return "($text)" }
+            return move text
+        },
+        _ => {}
+    }
+    let name = lab_caption(a, id)
+    if outputs(p, a) <= 1 { return move name }
+    "$name.${pin_name(p, a, true, pin)}"
+}
+
+priv fn lab_index(c: Circuit) -> LabCone {
+    let cone = LabCone {}
+    for w in c.wires {
+        if w.dst >= c.parts.len() || w.slot >= 64 { continue }
+        let key = w.dst * 64 + w.slot
+        if cone.drivers.contains(key) { cone.drivers.insert(key, Wire { src: std.u64.MAX, dst: w.dst }) }
+        else { cone.drivers.insert(key, w) }
+    }
+    move cone
+}
+
+/// Render one combinational cone with explicit precedence. A driver lookup
+/// keeps traversal linear in wire count. Cycles and shared drivers are marked.
+pub fn expression(p: Project, sheet: u64, part: u64) -> str {
+    if sheet >= p.sheets.len() || part >= p.sheets[sheet].parts.len() { return "" }
+    let cone = lab_index(p.sheets[sheet])
+    lab_expr(p, sheet, part, 0, mut cone, false)
+}

@@ -1,0 +1,268 @@
+namespace loom
+
+/// Hierarchical Verilog-2005. Every sheet is a module. Observers on the
+/// top sheet are outputs, including lamps and displays. A shared edge
+/// input drives every oscillator, including those inside nested chips.
+priv fn io_hdl_port(a: Part, i: u64) -> str {
+    let name = "p$i"
+    if !a.label.is_empty() {
+        name.push("_")
+        for k in 0..std.num.min(a.label.len(), 48) {
+            let b = a.label.byte(k)
+            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+                name.push(a.label[k..k + 1])
+            } else { name.push("_") }
+        }
+    }
+    name
+}
+
+priv fn io_hdl_range(n: u64) -> str { if n == 1 { "" } else { "[${n - 1}:0] " } }
+priv fn io_hdl_wire(i: u64, pin: u64) -> str { "n${i}_$pin" }
+priv fn io_hdl_module(sheet: u64) -> str { if sheet == 0 { "top" } else { "chip_$sheet" } }
+priv fn io_mask(bits: u64) -> u64 { std.u64.MAX >> (64 - bits) }
+
+priv fn io_hdl_state(k: str) -> bool {
+    k is "counter" | "register" | "dff" | "jkff" | "srff" | "tff" | "shiftreg"
+}
+
+priv fn io_hdl_observer(k: str) -> bool {
+    k == "led" || k == "probe" || k == "hex" || k == "seven" || k == "rgb" || k == "matrix"
+}
+
+priv fn io_hdl_key(i: u64, pin: u64) -> u64 { (i << 32) | pin }
+
+pub fn hdl_issues(p: Project) -> Vec<str> {
+    let problem = io_validate(p)
+    if !problem.is_empty() { return [problem.clone()] }
+    let issues: Vec<str> = []
+    for c in p.sheets {
+        let connected = Set.new<u64>()
+        for w in c.wires {
+            let _ = connected.insert(io_hdl_key(w.dst, w.slot))
+            if width(p, c.parts[w.src], true, w.pin) != width(p, c.parts[w.dst], false, w.slot) {
+                issues.push("${c.name} has a wire between different pin widths.")
+                break
+            }
+        }
+        for i in 0..c.parts.len() {
+            let a = c.parts[i]
+            if a.kind == "tunnel" && a.label.is_empty() { issues.push("Name each tunnel before exporting Verilog.") }
+            for j in 0..inputs(p,a) {
+                if (a.kind is "tunnel" | "pullup" | "pulldown") || (a.kind == "add" || a.kind == "sub") && j == 2 { continue }
+                if !connected.contains(io_hdl_key(i, j)) {
+                    issues.push("${c.name} has an unconnected ${a.kind} input (${pin_name(p,a,false,j)}).")
+                    break
+                }
+            }
+            if issues.len() >= 16 { return issues }
+        }
+    }
+    issues
+}
+
+priv fn io_hdl_memory(mut body: str, a: Part, i: u64, ins: Vec<str>, y: str) {
+    let size = 1u64 << a.ports
+    body.push("  reg [${a.bits - 1}:0] mem$i [0:${size - 1}];\n  integer j$i;\n  initial begin\n")
+    body.push("    for (j$i = 0; j$i < $size; j$i = j$i + 1) mem$i[j$i] = 0;\n")
+    for j in 0..a.data.len() {
+        if a.data[j] > 0 {
+            body.push("    mem$i[$j] = ${a.bits}'h${std.text.fmt_hex_u64(a.data[j] & io_mask(a.bits), 0)};\n")
+        }
+    }
+    body.push("  end\n  assign $y = mem$i[${ins[0]}];\n")
+    if a.kind == "ram" { body.push("  always @(posedge ${ins[3]}) if (${ins[2]}) mem$i[${ins[0]}] <= ${ins[1]};\n") }
+}
+
+priv fn io_hdl_logic(mut body: str, a: Part, i: u64, ins: Vec<str>) {
+    let n = a.bits
+    let k = a.kind
+    let y = io_hdl_wire(i, 0)
+    let z = io_hdl_wire(i, 1)
+    let l = ins.get_cloned(0) ?? ""
+    let r = ins.get_cloned(1) ?? ""
+    let s = ins.get_cloned(2) ?? ""
+    if k == "random" {
+        let seed = if a.value == 0 { 0xb51b246ce8013a5b } else { a.value }
+        body.push("  reg [63:0] state$i;\n  reg [${n - 1}:0] word$i;\n")
+        body.push("  wire [63:0] a$i = state$i ^ (state$i << 13);\n")
+        body.push("  wire [63:0] b$i = a$i ^ (a$i >> 7);\n")
+        body.push("  wire [63:0] c$i = b$i ^ (b$i << 17);\n")
+        body.push("  initial begin state$i = 64'd$seed; word$i = 64'd${a.value}; end\n")
+        body.push("  always @(posedge $l) begin state$i <= c$i; word$i <= c$i; end\n")
+        body.push("  assign $y = word$i;\n")
+        return
+    }
+    if io_hdl_state(k) {
+        let next = match k {
+            "counter" => "$y + 1'b1",
+            "shiftreg" => "($y << 1) | $l",
+            "tff" => "$y ^ $l",
+            "jkff" => "($l & ~$y) | (~$r & $y)",
+            "srff" => "(($l | $y) & ~$r) | ($l & $r & ${n}'bx)",
+            _ => l.clone(),
+        }
+        body.push("  initial $y = ${n}'d${a.value & io_mask(n)};\n")
+        body.push("  always @(posedge ${ins[ins.len() - 1]}) $y <= $next;\n")
+        if k == "shiftreg" { body.push("  assign $z = $y >> ${n - 1};\n") }
+        return
+    }
+    if io_gate(k) {
+        let op = match k { "and" | "nand" => " & ", "or" | "nor" => " | ", _ => " ^ " }
+        let inv = if k == "nand" || k == "nor" || k == "xnor" { "~" } else { "" }
+        body.push("  assign $y = $inv(${std.text.join(ins,op)});\n")
+        return
+    }
+    match k {
+        "power" | "ground" | "constant" => {
+            let value = if k == "power" { io_mask(n) } else if k == "ground" { 0 } else { a.value & io_mask(n) }
+            body.push("  assign $y = ${n}'d$value;\n")
+        },
+        "clock" => {
+            let inv = if a.value & 1 == 1 { "~" } else { "" }
+            body.push("  assign $y = ${inv}tick;\n")
+        },
+        "buffer" => body.push("  assign $y = $l;\n"),
+        "pullup" | "pulldown" => {
+            let bit = if k == "pullup" { "1" } else { "0" }
+            body.push("  assign $y = ($l === ${n}'bz) ? {${n}{1'b$bit}} : $l;\n")
+        },
+        "odd" => body.push("  assign $y = ^$l;\n"),
+        "even" => body.push("  assign $y = ~^$l;\n"),
+        "reverse" | "popcount" => {
+            let terms: Vec<str> = []
+            for j in 0..n { terms.push(if n == 1 { l.clone() } else { "${l}[$j]" }) }
+            if k == "reverse" { body.push("  assign $y = {${std.text.join(terms,", ")}};\n") }
+            else { body.push("  assign $y = ${std.text.join(terms," + ")};\n") }
+        },
+        "rotate" => {
+            body.push("  assign $y = ($l << ($r % $n)) | ($l >> ($n - $r % $n));\n")
+            body.push("  assign $z = ($l >> ($r % $n)) | ($l << ($n - $r % $n));\n")
+        },
+        "not" => body.push("  assign $y = ~$l;\n"),
+        "neg" => body.push("  assign $y = -$l;\n"),
+        "tristate" => body.push("  assign $y = $r ? $l : ${n}'bz;\n"),
+        "mux" => body.push("  assign $y = $s ? $r : $l;\n"),
+        "demux" => body.push("  assign $y = $r ? 0 : $l;\n  assign $z = $r ? $l : 0;\n"),
+        "add" | "sub" => {
+            let op = if k == "add" { "+" } else { "-" }
+            body.push("  assign {$z, $y} = $l $op $r $op $s;\n")
+        },
+        "mult" => body.push("  assign {$z, $y} = $l * $r;\n"),
+        "div" => body.push("  assign $y = $l / $r;\n  assign $z = $l % $r;\n"),
+        "compare" => body.push("  assign $y = $l > $r;\n  assign $z = $l == $r;\n  assign ${io_hdl_wire(i,2)} = $l < $r;\n"),
+        "shift" => body.push("  assign $y = $l << $r;\n  assign $z = $l >> $r;\n"),
+        "decoder" => {
+            for j in 0..a.ports { body.push("  assign ${io_hdl_wire(i,j)} = $l == $j;\n") }
+        },
+        "encoder" | "priority" => {
+            let select: str = "0"
+            for j in 0..a.ports { select = "${ins[j]} ? $j : ($select)" }
+            let valid = std.text.join(ins," | ")
+            if k == "encoder" {
+                let conflicts: Vec<str> = []
+                for j in 0..a.ports {
+                    for h in 0..j { conflicts.push("(${ins[j]} & ${ins[h]})") }
+                }
+                let invalid = std.text.join(conflicts, " | ")
+                body.push("  assign $z = ($invalid) ? 1'bx : ($valid);\n  assign $y = ($invalid) ? 'bx : ($select);\n")
+            } else { body.push("  assign $z = $valid;\n  assign $y = $select;\n") }
+        },
+        "ram" | "rom" => io_hdl_memory(mut body, a, i, ins, y),
+        "splitter" | "join" => {
+            let wires: Vec<str> = []
+            for j in 0..n {
+                let bit = n - 1 - j
+                wires.push(if k == "splitter" { io_hdl_wire(i, bit) } else { ins[bit].clone() })
+            }
+            let list = std.text.join(wires, ", ")
+            if k == "splitter" { body.push("  assign {$list} = $l;\n") }
+            else { body.push("  assign $y = {$list};\n") }
+        },
+        _ => {},
+    }
+}
+
+priv fn io_hdl_in(i: u64, pin: u64) -> str { "i${i}_$pin" }
+
+priv fn io_hdl_sheet(mut doc: str, p: Project, sheet: u64, clocked: bool) {
+    let c = p.sheets[sheet]
+    let ports: Vec<str> = []
+    let declarations: str = ""
+    let body: str = ""
+    let tunnels = Map.new<str, u64>()
+    let connected = Set.new<u64>()
+    if clocked { ports.push("input wire tick") }
+    for w in c.wires {
+        let _ = connected.insert(io_hdl_key(w.dst, w.slot))
+        body.push("  assign ${io_hdl_in(w.dst,w.slot)} = ${io_hdl_wire(w.src,w.pin)};\n")
+    }
+    for i in 0..c.parts.len() {
+        let a = c.parts[i]
+        let k = a.kind
+        let y = io_hdl_wire(i,0)
+        let ins: Vec<str> = []
+        for j in 0..inputs(p,a) {
+            let name = io_hdl_in(i,j)
+            declarations.push("  wire ${io_hdl_range(width(p,a,false,j))}$name;\n")
+            if !connected.contains(io_hdl_key(i,j)) && (k is "add" | "sub") { body.push("  assign $name = 1'b0;\n") }
+            ins.push(move name)
+        }
+        for j in 0..outputs(p,a) {
+            let storage = if io_hdl_state(k) && j == 0 { "reg" } else { "wire" }
+            declarations.push("  $storage ${io_hdl_range(width(p,a,true,j))}${io_hdl_wire(i,j)};\n")
+        }
+        let id = io_hdl_port(a,i)
+        let bus = io_hdl_range(a.bits)
+        if k == "input" || k == "button" && sheet == 0 {
+            ports.push("input wire $bus$id")
+            body.push("  assign $y = $id;\n")
+        } else if k == "button" {
+            body.push("  assign $y = ${a.bits}'d${a.value & io_mask(a.bits)};\n")
+        } else if k == "output" || io_hdl_observer(k) && sheet == 0 {
+            ports.push("output wire $bus$id")
+            body.push("  assign $id = ${ins[0]};\n")
+        } else if k == "tunnel" {
+            if !tunnels.contains(a.label) {
+                tunnels.insert(a.label.clone(), i)
+                declarations.push("  wire ${bus}net$i;\n")
+            }
+            let net = tunnels.lookup(a.label) ?? i
+            if connected.contains(io_hdl_key(i,0)) { body.push("  assign net$net = ${ins[0]};\n") }
+            body.push("  assign $y = net$net;\n")
+        } else if k == "chip" {
+            let links: Vec<str> = []
+            if clocked { links.push(".tick(tick)") }
+            let j: u64 = 0
+            let h: u64 = 0
+            for pos in 0..p.sheets[a.chip].parts.len() {
+                let child = p.sheets[a.chip].parts[pos]
+                let port = io_hdl_port(child,pos)
+                if child.kind == "input" {
+                    links.push(".$port(${ins[j]})")
+                    j += 1
+                } else if child.kind == "output" {
+                    links.push(".$port(${io_hdl_wire(i,h)})")
+                    h += 1
+                }
+            }
+            body.push("  ${io_hdl_module(a.chip)} u$i(${std.text.join(links,", ")});\n")
+        } else { io_hdl_logic(mut body, a, i, ins) }
+    }
+    doc.push("module ${io_hdl_module(sheet)}(\n  ${std.text.join(ports,",\n  ")}\n);\n")
+    doc.push(declarations)
+    doc.push(body)
+    doc.push("endmodule\n\n")
+}
+
+pub fn verilog(p: Project) -> str {
+    if !hdl_issues(p).is_empty() { return "" }
+    let clocked = false
+    for c in p.sheets {
+        for a in c.parts { if a.kind == "clock" { clocked = true } }
+    }
+    let doc = "// Bitloom | Verilog-2005\n`default_nettype none\n"
+    for i in 0..p.sheets.len() { io_hdl_sheet(mut doc, p, i, clocked) }
+    doc.push("`default_nettype wire\n")
+    doc
+}

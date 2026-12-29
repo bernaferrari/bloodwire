@@ -1,0 +1,96 @@
+namespace loom
+
+priv fn diagnostic_report(p: Project) -> CheckReport {
+    let s = Sim {}
+    settle(p,0,mut s)
+    check_sheet(p,0,s)
+}
+
+test "checks cover valid sample circuits without flagging optional inputs" {
+    for i in 0..example_names().len() {
+        let result = diagnostic_report(example(i))
+        assert result.missing == 0 && result.faults == 0 && result.items.is_empty()
+    }
+    let p = Project { sheets:[Circuit { name:"Defaults",parts:[
+        Part {kind:"add",x:0.0,y:0.0},
+        Part {kind:"sub",x:0.0,y:0.0},
+        Part {kind:"pullup",x:0.0,y:0.0},
+        Part {kind:"pulldown",x:0.0,y:0.0}
+    ]}] }
+    let result = diagnostic_report(p)
+    assert result.missing == 4 && result.faults == 0
+    for issue in result.items { assert issue.kind == .Missing && issue.pin < 2 }
+}
+
+test "checks locate missing pins and distinguish width errors from their downstream effects" {
+    let p = example(0)
+    let _ = p.sheets[0].wires.remove(0)?
+    let open = diagnostic_report(p)
+    assert open.missing == 1 && open.items[0].part == 2 && open.items[0].pin == 0
+    assert check_detail(p,0,open.items[0]).contains("A needs")
+    p.sheets[0].parts[0].bits = 4
+    let mismatch = diagnostic_report(p)
+    assert mismatch.faults == 1 && mismatch.missing == 1
+    let issue = mismatch.items[0]
+    assert issue.kind == .Width && issue.part == 3 && issue.actual == 4 && issue.expected == 1
+}
+
+test "checks explain live divide-by-zero faults and clear when the divisor changes" {
+    let p = Project {sheets:[Circuit {name:"Divide",parts:[
+        Part {kind:"input",x:0.0,y:0.0},
+        Part {kind:"div",x:0.0,y:0.0},
+        Part {kind:"probe",x:0.0,y:0.0}
+    ],wires:[Wire {src:0,dst:1}, Wire {src:0,dst:1,slot:1}, Wire {src:1,dst:2}]}]}
+    let s = Sim {}
+    settle(p,0,mut s)
+    let fault = check_sheet(p,0,s)
+    assert fault.faults == 1 && fault.items[0].kind == .Divide && fault.items[0].part == 1
+    p.sheets[0].parts[0].value = 1
+    settle(p,0,mut s)
+    assert check_sheet(p,0,s).items.is_empty()
+}
+
+test "checks collapse tunnel aliases into one net and keep duplicate drivers distinguishable" {
+    let p = Project {sheets:[Circuit {name:"Shared bus",parts:[
+        Part {kind:"ground",x:0.0,y:0.0},
+        Part {kind:"power",x:0.0,y:0.0},
+        Part {kind:"tunnel",label:"Line",x:0.0,y:0.0},
+        Part {kind:"tunnel",label:"Line",x:0.0,y:0.0}
+    ]}]}
+    assert diagnostic_report(p).missing == 1
+    p.sheets[0].wires.push(Wire {src:0,dst:3})
+    assert diagnostic_report(p).items.is_empty()
+    p.sheets[0].wires.push(Wire {src:1,dst:2})
+    let fault = diagnostic_report(p)
+    assert fault.faults == 1 && fault.items[0].kind == .Conflict && fault.items[0].part == 2
+}
+
+test "checks bound the detail list while preserving full counts" {
+    let p = Project {sheets:[Circuit {name:"Many missing pins"}]}
+    for _ in 0..64 { p.sheets[0].parts.push(Part {kind:"nand",x:0.0,y:0.0}) }
+    let r = diagnostic_report(p)
+    assert r.missing == 128 && r.items.len() == 96
+}
+
+test "diagnostic dialog locates a missing input in the live editor" {
+    let p = example(0)
+    let _ = p.sheets[0].wires.remove(0)?
+    let t = scene_session(move p,1024.0,660.0)
+    t.app.modal = "Check circuit"
+    t.scene.invalidate()
+    let _ = t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+    let id = ui.key("root").child("overlay").child("dialog").child("choices").child("content").child("issue0")
+    let r = t.scene.rect_of(id) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+    assert r.w > 380.0 && r.h > 40.0
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    let events: Vec<ui.Input> = [.Move { x, y },.Down { x, y },.Up { x, y }]
+    for e in events {
+        t.scene.input_with(mut t.app,e,draw,update)
+        let _ = t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+    }
+    assert t.app.modal == ""
+    assert t.app.selected.len() == 1 && t.app.selected[0] == 2
+    assert t.app.center.x == t.app.p.sheets[0].parts[2].x
+    assert t.app.center.y == t.app.p.sheets[0].parts[2].y
+}

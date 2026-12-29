@@ -1,0 +1,15 @@
+namespace loom
+
+test "every component has named, bounded pins" {
+    let p = Project { sheets: [] }
+    for name in kinds() {
+        let a = Part { kind: name.clone(), x: 0.0, y: 0.0, bits: 64, ports: 8 }
+        for out in [false, true] {
+            let n = if out { outputs(p, a) } else { inputs(p, a) }
+            for i in 0..n {
+                assert !pin_name(p, a, out, i).is_empty()
+                assert width(p, a, out, i) >= 1 && width(p, a, out, i) <= 64
+            }
+        }
+    }
+}

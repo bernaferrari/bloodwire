@@ -1,0 +1,50 @@
+namespace loom
+
+priv fn answer_keys(id: u64) -> Vec<Wire> {
+    match id {
+        1 => [Wire { src:3,dst:5 }]
+        2 => [
+            Wire { src:0,dst:4 }, Wire { src:3,dst:4,slot:1 },
+            Wire { src:3,dst:5 }, Wire { src:1,dst:5,slot:1 },
+            Wire { src:4,dst:6 }, Wire { src:5,dst:6,slot:1 }, Wire { src:6,dst:2 }
+        ]
+        3 => [
+            Wire { src:0,dst:4 }, Wire { src:1,dst:4,slot:1 },
+            Wire { src:0,dst:5 }, Wire { src:2,dst:5,slot:1 },
+            Wire { src:1,dst:6 }, Wire { src:2,dst:6,slot:1 },
+            Wire { src:4,dst:7 }, Wire { src:5,dst:7,slot:1 }, Wire { src:6,dst:7,slot:2 },
+            Wire { src:7,dst:3 }
+        ]
+        4 => [
+            Wire { src:2,dst:4 },
+            Wire { src:0,dst:5 }, Wire { src:4,dst:5,slot:1 },
+            Wire { src:1,dst:6 }, Wire { src:2,dst:6,slot:1 },
+            Wire { src:5,dst:7 }, Wire { src:6,dst:7,slot:1 }, Wire { src:7,dst:3 }
+        ]
+        _ => example(1).sheets[0].wires.slice(3,8)
+    }
+}
+test "each wiring puzzle has a failing case, a solution, and a reversible last wire" {
+    for i in 1..=5u64 {
+        let a=fresh(example(0))
+        a.choose("Puzzle",i)
+        assert grade(a).first!=NONE
+        for w in answer_keys(i) {
+            a.link=Port { id:w.src,pin:w.pin,out:true }
+            a.connect(Port { id:w.dst,pin:w.slot })
+        }
+        let score=grade(a)
+        assert score.problem==""
+        assert score.count==a.table.rows.len()
+        assert score.first==NONE
+        a.act("Undo")
+        assert a.puzzle==i && grade(a).first!=NONE
+        a.act("Redo")
+        assert grade(a).first==NONE
+    }
+}
+test "four NANDs cannot be bypassed with a single XOR" {
+    let a=fresh(synthesize("Y = A ^ B"))
+    a.puzzle=2
+    assert grade(a).problem!=""
+}

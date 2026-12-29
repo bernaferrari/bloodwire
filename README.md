@@ -1,0 +1,100 @@
+# Bitloom
+
+A native digital circuit editor and simulator written in [Blood](https://github.com/anomalyco/blood). Build a chip, drive its inputs from a truth table, then watch it work inside a larger circuit. The editor, solver, command line and tests run locally.
+
+![The half adder in Bitloom with A high, B low, Sum high and Carry low. The matching truth table row is highlighted.](docs/images/editor.png)
+
+## Try it
+
+Open **Bitloom.app** from the local `out` folder, or run `blood run` in this checkout. The first circuit is a working half adder.
+
+1. Click **B**. Both inputs are now high. Sum switches off and Carry lights up. Reading Carry then Sum gives binary `10`.
+2. Click **Play all rows** or choose any row yourself. **Map** shows the same inputs in Gray order. Select a high cell to see a group and its simplified term.
+3. Press **⌘G** to turn the gates into a chip. Name it and press Return. Double-click the chip to edit the shared definition. Switch back with the tabs.
+4. Try **Puzzles** for five wiring challenges, or open **Examples → Tiny CPU**, choose **Trace** and press Space.
+
+## Build and verify
+
+This build targets Apple silicon macOS 15 or later. Install Clang 16+ and the official [Blood toolchain](https://github.com/anomalyco/blood). The package pins Blood 0.0.26 and the lockfile records the Blood library revisions. On a machine with the Blood launcher available, run
+
+```sh
+blood toolchain install 0.0.26
+blood pkg fetch
+blood test
+blood check
+blood lint
+mkdir -p out
+blood build -o out/Bitloom
+./out/Bitloom
+```
+
+The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood checks. `pnpm build:mac` builds the binary, assembles `out/Bitloom.app` and verifies a local ad hoc signature. The bundle has no JavaScript runtime, web view, server or external simulator dependency. It has no distribution signature or notarization.
+
+## Build on the grid
+
+| Gesture | Result |
+| --- | --- |
+| Drag a component from the library, or click it and then click the grid | Place it on a 16-point grid. Hold Shift on placement for another copy. |
+| ⌘K | Search all component groups. |
+| Hover over a pin | See its name, direction, width and value. |
+| Drag pin to pin, or click both ends | Connect in either direction. Connecting to an occupied input replaces its previous source. |
+| Drag a wire | Adjust its bend. Select it to reset the bend or delete the connection. |
+| Click an input | Flip one bit or advance a bus value. Shift-click to inspect or edit the input. |
+| Drag on the background or Shift-click | Select several components. |
+| R, arrow keys, ⌘D, Delete | Rotate, nudge, duplicate or remove the selection. |
+| ⌘C / ⌘X / ⌘V | Copy, cut or paste a selection with its internal wires. |
+| ⌘Z / ⇧⌘Z | Undo or redo a design change. |
+| Trackpad scroll, Option-drag or hand tool | Pan. Use a mouse wheel, Command-scroll or the zoom controls to scale around the pointer or center. |
+| F | Fit the active sheet. |
+| Space / S | Run or pause, or step one clock edge. On combinational designs with an input table, Run cycles the rows. |
+| Click the current sheet name or the + beside the tabs | Rename the sheet or add another circuit. |
+| ⌘G | Make a reusable chip. With nothing selected, use the whole sheet. |
+| Esc | Close a dialog, cancel wiring or return to analysis. |
+
+The checkmark beside the simulation controls runs **Check circuit**. Select an issue to center its component. Pin values use green for high, blue-gray for low, X for unknown, Z for high impedance and ! for faults. Signal colors are paired with numeric values at the terminals.
+
+## From a formula to a working chip
+
+Choose **Formula**, enter `Vote = (A & B) | (B & C) | (A & C)` and press Return. The result opens on a new sheet. A reusable circuit becomes available at the bottom of the component library on sheets that can use it without recursion. Input and Output pins keep creation order. Each instance has independent memory.
+
+| Inspect a Boolean function | Follow an eight-instruction program |
+| --- | --- |
+| ![Karnaugh map of the sum and carry functions of a full adder](docs/images/map.png) | ![Tiny CPU timing trace with program counter, operand and accumulator buses](docs/images/trace.png) |
+
+**Trace** records settled samples, with hexadecimal values on buses. VCD export uses synthetic sample spacing. Use probes to watch specific internal pins. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
+
+## Five wiring puzzles
+
+![Four NANDs puzzle with open pins on the schematic and a four-row test panel](docs/images/puzzle.png)
+
+Fix a carry line, build XOR from four NAND gates, count votes, select a channel and combine two half adders. The score checks all input combinations after each edit. **Try row** drives a failing case and the bulb reveals a hint. Keep the terminal labels and their order. Save a puzzle like any circuit. The challenge score belongs to the current session.
+
+## Files
+
+The chevron next to **Bitloom** opens the project menu. Use **⌘S** to save a native `.bitloom` design. **⌘O** also opens individual Forge projects and supported `.circ` circuit XML as copies. A failed import leaves the current design intact. Save and recovery writes use atomic replacement.
+
+The editor keeps one local recovery copy after design edits. Choose **Recover last workspace** to open it as a copy. On macOS it lives in `~/Library/Application Support/Bitloom Blood/Recovery.bitloom`. A later editing session can replace it. Save named projects for permanent storage. Simulation history and live RAM writes are transient.
+
+## Headless tools
+
+```sh
+./out/Bitloom --truth --example 0
+./out/Bitloom --check --example 1
+./out/Bitloom --trace 16 --example 8
+./out/Bitloom --convert --formula 'Lamp = A & !B' > lamp.bitloom
+./out/Bitloom --svg lamp.bitloom > lamp.svg
+./out/Bitloom --render editor.png --example 8 --view Trace
+```
+
+- [Command line](docs/CLI.md) covers checks, vector replay, conversion and exports.
+- [Simulation](docs/Engine.md) lists the 55 built-in parts, pin conventions, solver behavior and reproducible benchmarks.
+- [Lab notes](docs/Examples.md) walk through all twelve examples, formulas, test vectors, maps and traces.
+- [File exchange](docs/Exchange.md) describes the supported Forge, XML and Verilog subsets.
+
+## Scope and license
+
+This is a separate native implementation of the circuit-design workflow. The application and its tests use Blood with the official Blood UI, desktop and data libraries. The macOS app icon was also generated in Blood. Its source is in [macos/icon](macos/icon).
+
+The existing MIT Bitloom project informed the workflows and interchange conventions. Development used original circuits and tests without consulting Logisim sources, binaries, assets or documentation. Full feature parity and external `.circ` compatibility have not been established. Import and export reject unsupported parts or attributes. There is no FPGA deployment flow, physical timing model, custom chip-face designer or HDL source editor. The web project's 3D board, processor courses, games, classroom tools and network collaboration remain in the original project.
+
+[MIT license](LICENSE) · [Blood license and notices](notices/blood/THIRD-PARTY-NOTICES.md)

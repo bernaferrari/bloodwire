@@ -1,0 +1,8 @@
+/out/
+/.build/
+.DS_Store
+*.dSYM
+/node_modules/
+/.agents/skills/blood
+/macos/icon/Bitloom.png
+/macos/icon/Bitloom.iconset/

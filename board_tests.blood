@@ -1,0 +1,83 @@
+namespace loom
+
+priv fn routing_pair(turn_a: u64, turn_b: u64, x: f64, y: f64) -> Project {
+    Project { sheets: [Circuit { name: "Bends", parts: [
+        Part { kind:"input", x:0.0, y:0.0, turn:turn_a },
+        Part { kind:"output", x, y, turn:turn_b },
+    ], wires:[Wire { src:0, dst:1 }] }] }
+}
+
+test "board feedback path and picking agree even across a reverse connection" {
+    let a=fresh(routing_pair(0,0,-256.0,0.0))
+    let c=a.p.sheets[0]
+    let r=wire_route(a.p,c,c.wires[0])
+    assert r.count==6
+    assert r.points[1].x>48.0 && r.points[4].x < -304.0
+    assert r.points[2].y < -32.0 && r.points[2].y==r.points[3].y
+    assert a.find_wire(Pt { x:-128.0, y:r.points[2].y })==0
+    assert a.find_wire(Pt { x:-128.0, y:0.0 })==NONE
+    let svg=schematic_svg(a.p,0,a.sim)
+    assert svg.contains("V${svg_number(r.points[2].y)}")
+}
+
+test "board routes every pin orientation around its terminal bodies" {
+    let offsets:[Pt;10]=[
+        Pt { x:224.0 }, Pt { x:-224.0 }, Pt { y:224.0 }, Pt { y:-224.0 },
+        Pt { x:224.0,y:224.0 }, Pt { x:-224.0,y:-224.0 },
+        Pt { x:224.0,y:64.0 }, Pt { x:-224.0,y:64.0 },
+        Pt { x:64.0,y:224.0 }, Pt { x:64.0,y:-224.0 },
+    ]
+    for turn in 0..4 {
+        for other in 0..4 {
+            for loc in offsets {
+                let p=routing_pair(turn,other,loc.x,loc.y)
+                let c=p.sheets[0]
+                let r=wire_route(p,c,c.wires[0])
+                assert r.count>=2 && r.count<=6
+                assert r.points[0]==port_pos(p,c.parts[0],true,0)
+                assert r.points[r.count-1]==port_pos(p,c.parts[1],false,0)
+                for i in 1..r.count {
+                    let u=r.points[i-1]
+                    let v=r.points[i]
+                    assert u.x==v.x || u.y==v.y
+                    for a in c.parts {
+                        assert !(between(a.x,u.x,v.x,30.0) && between(a.y,u.y,v.y,30.0))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "board fan-out marks shared trunks separately for each source pin" {
+    let a=fresh(example(0))
+    let routes=board_nets(a)
+    assert routes[0].first && routes[1].first
+    assert !routes[2].first && !routes[3].first
+    assert routes[2].junction==.Some(a.screen(Pt { x:112.0, y:0.0 }))
+    assert routes[3].junction==.Some(a.screen(Pt { x:192.0, y:192.0 }))
+    let bus=fresh(example(10))
+    let paths=board_nets(bus)
+    assert paths[0].bits==4 && show_bus_mark(paths[0],1.0)
+    for i in 2..6 { assert paths[i].first && paths[i].bits==1 }
+}
+
+test "board hovering an active terminal reveals port details without swallowing the click" {
+    let t=scene_session(example(10),1024.0,660.0)
+    let id=ui.key("root").child("workspace").child("body").child("center").child("board")
+    let r=t.scene.rect_of(id) ?? ui.Rect.zero()
+    assert r.w>0.0
+    let pt=t.app.screen(t.app.point(Port { id:0,out:true }))
+    let x=r.x+pt.x.to_f32()
+    let y=r.y+pt.y.to_f32()
+    t.scene.input_with(mut t.app,.Move { x,y },draw,update)
+    let _=t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+    assert t.app.hover==Port { id:0,out:true }
+    let card_rect=t.scene.rect_of(id.child("tipOffset").child("pinTip")) ?? ui.Rect.zero()
+    assert card_rect.w>0.0 && card_rect.x>=r.x && card_rect.x+card_rect.w<=r.x+r.w
+    t.scene.input_with(mut t.app,.Down { x,y },draw,update)
+    t.scene.input_with(mut t.app,.Up { x,y },draw,update)
+    assert t.app.link==Port { id:0,out:true }
+    t.scene.input_with(mut t.app,.Key { key:.Escape },draw,update)
+    assert t.app.link.id==NONE
+}

@@ -1,0 +1,39 @@
+namespace loom
+
+test "select, duplicate, move, delete and recover a wired pair" {
+    let a = fresh(example(0))
+    a.selected = [0,2]
+    a.copy_parts()
+    a.paste_parts()
+    assert a.selected.len() == 2
+    assert a.p.sheets[0].parts.len() == 8
+    assert a.p.sheets[0].wires.len() == 7
+    a.nudge(-16.0,0.0)
+    a.remove_parts()
+    assert a.p.sheets[0].parts.len() == 6
+    a.restore(false)
+    assert a.p.sheets[0].parts.len() == 8
+    a.restore(true)
+    assert a.p.sheets[0].parts.len() == 6
+}
+
+priv fn mouse_event(k: ui.InputKind, pt: Pt) -> ui.InputEvent {
+    ui.InputEvent { kind: k.clone(), x: pt.x.to_f32(), y: pt.y.to_f32(), rect: ui.Rect.new(0.0,0.0,920.0,700.0), mods: ui.Mods {}, time_ns: 0 }
+}
+test "connect from a pin by dragging then toggle a switch" {
+    let a = fresh(Project { sheets: [Circuit { name: "Test" }] })
+    a.tool = "input"
+    a.place(Pt {},false)
+    a.tool = "output"
+    a.place(Pt { x: 192.0 },false)
+    let from = a.screen(Pt { x: 48.0 })
+    let to = a.screen(Pt { x: 144.0 })
+    a.pointer(mouse_event(.Down { button: .Left, clicks: 1 },from))
+    a.pointer(mouse_event(.Move,to))
+    a.pointer(mouse_event(.Up { button: .Left },to))
+    assert a.p.sheets[0].wires.len()==1
+    let center = a.screen(Pt {})
+    a.pointer(mouse_event(.Down { button: .Left, clicks: 1 },center))
+    a.pointer(mouse_event(.Up { button: .Left },center))
+    assert a.p.sheets[0].parts[0].value==1
+}

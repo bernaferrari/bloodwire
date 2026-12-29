@@ -1,0 +1,206 @@
+namespace loom
+
+priv fn io_name(k: str) -> str {
+    match k {
+        "input" | "output" => "Pin",
+        "constant" | "power" | "ground" => "Constant",
+        "clock" => "Clock", "tunnel" => "Tunnel", "led" => "LED",
+        "probe" => "Probe", "button" => "Button",
+        "splitter" | "join" => "Splitter",
+        "buffer" => "Buffer", "not" => "NOT Gate",
+        "and" => "AND Gate", "or" => "OR Gate", "xor" => "XOR Gate",
+        "nand" => "NAND Gate", "nor" => "NOR Gate", "xnor" => "XNOR Gate",
+        "mux" => "Multiplexer", "demux" => "Demultiplexer",
+        "add" => "Adder", "compare" => "Comparator", "counter" => "Counter",
+        "register" => "Register", "dff" => "D Flip-Flop",
+        "ram" => "RAM", "rom" => "ROM", "text" => "Text",
+        _ => "",
+    }
+}
+
+priv fn io_library(k: str) -> u64 {
+    if io_gate(k) || k == "buffer" || k == "not" { return 1 }
+    match k {
+        "mux" | "demux" => 2,
+        "compare" | "add" => 3,
+        "rom" | "ram" | "register" | "counter" | "dff" => 4,
+        "led" | "button" => 5,
+        "text" => 6,
+        _ => 0,
+    }
+}
+
+priv fn io_escape(raw: str) -> str {
+    let b = std.bytes.Bytes.new()
+    xml.escape_attr(mut b, raw)
+    b.to_str() ?? ""
+}
+
+priv fn io_property(mut doc: str, key: str, value: str) {
+    doc.push("<a name=\"$key\" val=\"${io_escape(value)}\"/>")
+}
+
+priv fn io_loc(point: IoPoint) -> str { "(${point.x},${point.y})" }
+
+priv fn io_write_node(mut doc: str, p: Project, a: Part, pos: IoPoint) {
+    let k = a.kind
+    let attr = if k == "chip" { "" } else { "lib=\"${io_library(k)}\" " }
+    let name = if k == "chip" { p.sheets[a.chip].name.clone() } else { io_name(k) }
+    doc.push("    <comp ${attr}name=\"${io_escape(name)}\" loc=\"${io_loc(pos)}\">")
+    if !a.label.is_empty() { io_property(mut doc, if k=="text" { "text" } else { "label" }, a.label) }
+    let facing = if k == "output" || k == "led" || k == "probe" { "west" } else if k == "input" { "east" }
+        else { match a.turn { 0 => "east", 1 => "south", 2 => "west", _ => "north" } }
+    if k != "text" { io_property(mut doc,"facing",facing) }
+    if !(k is "chip" | "text" | "ram" | "rom" | "led" | "button" | "clock") { io_property(mut doc,"width","${a.bits}") }
+    if io_gate(k) {
+        io_property(mut doc,"inputs","${a.ports}")
+        if k == "xor" || k == "xnor" { io_property(mut doc,"xor","odd") }
+    }
+    match k {
+        "input" | "output" => io_property(mut doc,"output",if k == "input" { "false" } else { "true" }),
+        "constant" | "power" | "ground" => {
+            let v = if k == "power" { io_mask(a.bits) } else if k == "ground" { 0 } else { a.value & io_mask(a.bits) }
+            io_property(mut doc,"value","0x${std.text.fmt_hex_u64(v,0)}")
+        },
+        "splitter" | "join" => {
+            io_property(mut doc,"incoming","${a.bits}")
+            io_property(mut doc,"fanout","${a.bits}")
+        },
+        "mux" | "demux" => {
+            io_property(mut doc,"select","1")
+            io_property(mut doc,"enable","false")
+        },
+        "compare" => io_property(mut doc,"mode","unsigned"),
+        "dff" | "counter" | "register" => {
+            io_property(mut doc,"appearance","classic")
+            io_property(mut doc,"trigger","rising")
+            if k == "counter" {
+                io_property(mut doc,"max","0x${std.text.fmt_hex_u64(io_mask(a.bits),0)}")
+                io_property(mut doc,"ongoal","wrap")
+            }
+        },
+        "ram" | "rom" => {
+            io_property(mut doc,"addrWidth","${a.ports}")
+            io_property(mut doc,"dataWidth","${a.bits}")
+            io_property(mut doc,"appearance","classic")
+            if k == "rom" {
+                let contents = "addr/data: ${a.ports} ${a.bits}\n"
+                for word in a.data {
+                    contents.push(std.text.fmt_hex_u64(word & io_mask(a.bits),0))
+                    contents.push(" ")
+                }
+                io_property(mut doc,"contents",contents)
+            } else {
+                io_property(mut doc,"asyncread","true")
+                io_property(mut doc,"databus","bibus")
+                io_property(mut doc,"trigger","rising")
+            }
+        },
+        _ => {},
+    }
+    doc.push("</comp>\n")
+}
+
+priv fn io_shapes(p: Project, c: Circuit) -> Vec<IoShape> {
+    let min_x = 10000000.0
+    let min_y = 10000000.0
+    let margin: i64 = 120
+    for a in c.parts {
+        min_x = std.num.min(a.x,min_x)
+        min_y = std.num.min(a.y,min_y)
+        if a.kind == "splitter" || a.kind == "join" { margin = std.num.max(margin,40 + a.bits.to_i64()*10) }
+        if a.kind == "chip" {
+            let rows = std.num.max(inputs(p,a),outputs(p,a))
+            margin = std.num.max(margin,40 + rows.to_i64()*10)
+        }
+    }
+    let shapes: Vec<IoShape> = []
+    for a in c.parts {
+        let x = margin + (a.x/16.0).round().to_i64()*10 - (min_x/16.0).round().to_i64()*10
+        let y = margin + (a.y/16.0).round().to_i64()*10 - (min_y/16.0).round().to_i64()*10
+        shapes.push(IoShape { at: IoPoint {x,y}, size: if a.kind == "not" {30} else {50} })
+    }
+    shapes
+}
+
+pub fn circ_issues(p: Project) -> Vec<str> {
+    let problem = io_validate(p)
+    if !problem.is_empty() { return [problem.clone()] }
+    let names = Set.new<str>()
+    let issues: Vec<str> = []
+    for c in p.sheets {
+        if c.name.is_empty() || !names.insert(c.name.clone()) { issues.push("Give each circuit a distinct name.") }
+        let occupied = Set.new<IoPoint>()
+        let shapes = io_shapes(p,c)
+        for i in 0..c.parts.len() {
+            let a = c.parts[i]
+            let k = a.kind
+            if k != "chip" && io_name(k).is_empty() {
+                issues.push("${c.name} uses $k, which has no .circ representation here.")
+                if issues.len() >= 16 { return issues }
+                continue
+            }
+            if k == "chip" && (outputs(p,a) == 0 || outputs(p,a) > 512 || inputs(p,a) > 512) { issues.push("Each exported chip needs outputs and at most 512 pins per side.") }
+            if (k is "counter" | "register" | "dff" | "rom" | "ram" | "demux") && a.turn != 0 { issues.push("Rotate $k to face east before exporting.") }
+            if (k is "led" | "button" | "dff") && a.bits > 1 { issues.push("The .circ $k element requires one bit.") }
+            if k == "tunnel" && (a.label.is_empty() || a.label.starts_with("loom_")) { issues.push("Give each tunnel a name without the reserved loom_ prefix.") }
+            if k == "ram" && !a.data.is_empty() { issues.push("Initialized RAM needs a native project.") }
+            if io_hdl_state(k) && a.value != 0 { issues.push("Only zero-initialized registers and counters can be exported.") }
+            for ctrl in io_controls(a,shapes[i]) {
+                if !occupied.insert(ctrl.point) { issues.push("Move overlapping pins apart in ${c.name} before exporting.") }
+            }
+            if k == "tunnel" {
+                if !occupied.insert(shapes[i].at) { issues.push("Move overlapping tunnels apart in ${c.name}.") }
+            } else {
+                for output in [false,true] {
+                    let count = if output { outputs(p,a) } else { inputs(p,a) }
+                    if count > 512 { continue }
+                    for pin in 0..count {
+                        let point = io_terminal(p,a,shapes[i],output,pin)
+                        if point.x < 0 || point.y < 0 || point.x > 6000000 || point.y > 6000000 { issues.push("Move components closer together to fit .circ coordinates.") }
+                        if !occupied.insert(point) { issues.push("Move overlapping pins apart in ${c.name} before exporting.") }
+                    }
+                }
+            }
+            if issues.len() >= 16 { return issues }
+        }
+        let sinks = Set.new<u64>()
+        for w in c.wires {
+            if width(p,c.parts[w.src],true,w.pin) != width(p,c.parts[w.dst],false,w.slot) { issues.push("Resolve bus-width mismatches in ${c.name}.") }
+            if !sinks.insert(io_hdl_key(w.dst,w.slot)) { issues.push("More than one wire drives an input in ${c.name}.") }
+            if issues.len() >= 16 { return issues }
+        }
+    }
+    issues
+}
+
+/// Use one generated tunnel name per driver so that visible crossings
+/// cannot silently introduce junctions in a different editor.
+pub fn to_circ(p: Project) -> str {
+    if !circ_issues(p).is_empty() { return "" }
+    let doc = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project source=\"2.7.1\" version=\"1.0\">\n"
+    let libs = ["Wiring","Gates","Plexers","Arithmetic","Memory","I/O","Base"]
+    for j in 0..libs.len() { doc.push("  <lib name=\"$j\" desc=\"#${libs[j]}\"/>\n") }
+    doc.push("  <main name=\"${io_escape(p.sheets[0].name)}\"/>\n")
+    for c in p.sheets {
+        let shapes = io_shapes(p,c)
+        doc.push("  <circuit name=\"${io_escape(c.name)}\">\n    <a name=\"appearance\" val=\"classic\"/>\n")
+        for i in 0..c.parts.len() { io_write_node(mut doc,p,c.parts[i],shapes[i].at) }
+        let emitted = Set.new<IoPoint>()
+        for w in c.wires {
+            let source = io_terminal(p,c.parts[w.src],shapes[w.src],true,w.pin)
+            let sink = io_terminal(p,c.parts[w.dst],shapes[w.dst],false,w.slot)
+            let bits = width(p,c.parts[w.src],true,w.pin)
+            for point in [source,sink] {
+                if point == source && !emitted.insert(point) { continue }
+                doc.push("    <comp lib=\"0\" name=\"Tunnel\" loc=\"${io_loc(point)}\">")
+                io_property(mut doc,"label","loom_${w.src}_${w.pin}")
+                io_property(mut doc,"width","$bits")
+                doc.push("</comp>\n")
+            }
+        }
+        doc.push("  </circuit>\n")
+    }
+    doc.push("</project>\n")
+    doc
+}

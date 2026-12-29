@@ -1,0 +1,196 @@
+namespace loom
+
+// Keep each map at most four cells on each axis. Extra inputs select planes,
+// ordered by Gray code so neighbors differ by a single bit, including wraps.
+@derive(Copy)
+priv struct KmapAxes {
+    planes: u64
+    rows: u64
+    cols: u64
+}
+
+priv fn kmap_axes(n: u64) -> KmapAxes {
+    let cols: u64 = if n == 2 { 1 } else { 2 }
+    let rows: u64 = if n < 4 { 1 } else { 2 }
+    KmapAxes { planes: n - cols - rows, rows, cols }
+}
+
+priv fn kmap_gray(i: u64) -> u64 { i ^ (i >> 1) }
+
+priv fn kmap_index(a: KmapAxes, plane: u64, row: u64, col: u64) -> u64 {
+    (kmap_gray(plane) << (a.cols + a.rows)) | (kmap_gray(row) << a.cols) | kmap_gray(col)
+}
+
+priv fn kmap_header(i: u64, bits: u64) -> str {
+    let gray = kmap_gray(i)
+    if bits == 1 { return "$gray" }
+    "${gray / 2}${gray % 2}"
+}
+
+priv fn kmap_labels(t: Table, start: u64, n: u64) -> str {
+    if n == 1 { return t.headers[start].clone() }
+    "${t.headers[start]} ${t.headers[start + 1]}"
+}
+
+priv fn kmap_problem(t: Table) -> str {
+    if !t.error.is_empty() { return t.error.clone() }
+    if t.nin < 2 || t.nin > 6 { return "Use two to six one-bit inputs." }
+    if t.headers.len() <= t.nin || t.widths.len() != t.headers.len() { return "Add a one-bit output." }
+    for i in 0..t.nin {
+        if t.widths[i] != 1 { return "Split input buses into single bits." }
+    }
+    if t.rows.len() != (1u64 << t.nin) { return "A complete truth table is required." }
+    for row in t.rows {
+        if row.len() != t.headers.len() { return "A complete truth table is required." }
+    }
+    for j in t.nin..t.headers.len() {
+        if t.widths[j] == 1 { return "" }
+    }
+    "Add a one-bit output or LED."
+}
+
+priv fn kmap_ones(t: Table, j: u64) -> u64 {
+    let ones: u64 = 0
+    for i in 0..t.rows.len() {
+        let s = t.rows[i][j]
+        if s.known && !s.fault && !s.floating && s.value == 1 { ones |= 1 << i }
+    }
+    ones
+}
+
+// A prime implicant can straddle either edge or connect two planes. Use its
+// row set directly, so the highlight and its product always describe the
+// same assignments, even when the corresponding region looks disconnected.
+priv fn kmap_group(count: u64, ones: u64, here: u64) -> Cube {
+    let best = Cube { mask: 0, value: 0, rows: 0 }
+    if here >= count || (ones & (1u64 << here)) == 0 { return best }
+    for cube in lab_primes(count, ones) {
+        if (cube.rows & (1u64 << here)) != 0 && cube.rows.popcount() > best.rows.popcount() {
+            best = cube
+        }
+    }
+    best
+}
+
+priv fn kmap_cell(mut v: ui.View<Msg>, t: Table, j: u64, i: u64, here: u64, group: u64, w: f32) {
+    let value = t.rows[i][j]
+    let digit = lab_cell(value)
+    let active = i == here
+    let high = value.known && value.value == 1
+    let marked = (group & (1u64 << i)) != 0
+    let fill = if marked { tint(HIGH, 0.18) } else if high { tint(HIGH, 0.08) } else { color(PANEL) }
+    let edge = if active { color(ACCENT) } else if marked { tint(HIGH, 0.72) } else { color(HAIR) }
+    let st = v.style(ui.Style {
+        radius: 6.0, bg: .Some(fill), border: .Some(edge), border_w: if active { 2.0 } else { 1.0 },
+        hover_bg: .Some(if high { tint(HIGH, 0.24) } else { color(RAISED) }),
+    })
+    v.row("cell$i", ui.Box { w: fixed(w), h: fixed(39.0), align: .Center, justify: .Center, gap: 5.0, style: st }) { mut v =>
+        word(mut v, "index", "m$i", 10.0, if active { ACCENT } else { MUTED }, ui.FACE_MONO)
+        word(mut v, "level", digit, 15.0, if value.known && value.value == 0 { SOFT } else { ink_for(value) }, ui.FACE_MONO)
+    }
+    v.on_click(.Pick("Row", i))
+    v.describe_click_label("Set inputs to minterm $i, ${t.headers[j]} equals $digit")
+}
+
+priv fn kmap_grid(mut v: ui.View<Msg>, t: Table, j: u64, a: KmapAxes, plane: u64, here: u64, group: u64) {
+    let cols: u64 = 1 << a.cols
+    let rows: u64 = 1 << a.rows
+    let w = (LAB - 72.0) / cols.to_f32() - 3.0
+    let gutter = fixed(25.0)
+    v.col("plane$plane", ui.Box { gap: 3.0, pad: ui.Insets.all(5.0), style: card(mut v, CANVAS, 9.0, HAIR) }) { mut v =>
+        if a.planes > 0 {
+            let names = kmap_labels(t, 0, a.planes)
+            let prefix = kmap_header(plane, a.planes)
+            word(mut v, "plane", short(mut v, "$names = $prefix", 227.0, 12.0), 12.0, LILAC, ui.FACE_MEDIUM)
+        }
+        v.row("columns", ui.Box { gap: 3.0, h: fixed(22.0), align: .Center }) { mut v =>
+            v.spacer("gutter", gutter, fixed(1.0))
+            for col in 0..cols {
+                v.row("col$col", ui.Box { w: fixed(w), align: .Center, justify: .Center }) { mut v =>
+                    word(mut v, "bits", kmap_header(col, a.cols), 12.0, MUTED, ui.FACE_MONO)
+                }
+            }
+        }
+        for row in 0..rows {
+            v.row("maprow$row", ui.Box { gap: 3.0, align: .Center }) { mut v =>
+                v.row("axis", ui.Box { w: gutter, align: .Center, justify: .Center }) { mut v =>
+                    word(mut v, "bits", kmap_header(row, a.rows), 12.0, MUTED, ui.FACE_MONO)
+                }
+                for col in 0..cols {
+                    let i = kmap_index(a, plane, row, col)
+                    kmap_cell(mut v, t, j, i, here, group, w)
+                }
+            }
+        }
+    }
+}
+
+priv fn kmap_output(mut v: ui.View<Msg>, t: Table, j: u64, a: KmapAxes, here: u64) {
+    let ones = kmap_ones(t, j)
+    let group = kmap_group(t.rows.len(), ones, here)
+    v.col("map$j", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("label", ui.Box { align: .Center, h: fixed(22.0) }) { mut v =>
+            word(mut v, "name", short(mut v, t.headers[j], 145.0, 14.0), 14.0, CYAN, ui.FACE_SEMIBOLD)
+            spring(mut v)
+            sub(mut v, "high", "${ones.popcount()} of ${t.rows.len()} high")
+        }
+        for plane in 0..(1u64 << a.planes) {
+            kmap_grid(mut v, t, j, a, plane, here, group.rows)
+        }
+        if group.rows != 0 {
+            let term = lab_term(t, group).replace(" & ", " · ")
+            let summary = if group.rows.popcount() == 1 { "Single cell" } else { "Group of ${group.rows.popcount()}" }
+            word(mut v, "group", short(mut v, "$summary   $term", 242.0, 12.0), 12.0, HIGH, ui.FACE_MEDIUM)
+        } else {
+            let note = if here < t.rows.len() { "m$here is ${lab_cell(t.rows[here][j])}" } else { "No active minterm" }
+            word(mut v, "group", note, 12.0, MUTED, ui.FACE_MEDIUM)
+        }
+        let reduced = minimized(t, j)
+        let pretty = if reduced.is_empty() { "Unresolved output" } else { reduced.replace(" & ", " · ").replace(" | ", " + ") }
+        v.row("formula", ui.Box { align: .Center, h: fixed(32.0), pad: ui.Insets.xy(5.0, 0.0), style: hot(mut v, false) }) { mut v =>
+            word(mut v, "equals", "=", 14.0, MUTED, ui.FACE_MONO)
+            v.spacer("pad", fixed(6.0), fixed(1.0))
+            word(mut v, "value", short(mut v, pretty, 183.0, 13.0), 13.0, SOFT, ui.FACE_MEDIUM)
+            spring(mut v)
+            symbol(mut v, "chevron.right", 10.0, MUTED)
+        }
+        v.on_click(.Pick("Expression", j))
+        v.describe_click_label("Show expression for ${t.headers[j]}")
+    }
+}
+
+priv fn kmap_view(a: Studio, mut v: ui.View<Msg>) {
+    let t = a.table
+    let issue = kmap_problem(t)
+    let here = if issue.is_empty() { a.current_row() } else { NONE }
+    v.row("kmapTitle", ui.Box { h: fixed(28.0), align: .Center }) { mut v =>
+        heading(mut v, "title", "Karnaugh map")
+        spring(mut v)
+        if here != NONE { word(mut v, "active", "m$here", 13.0, ACCENT, ui.FACE_MONO) }
+    }
+    if !issue.is_empty() {
+        sub(mut v, "problem", short(mut v, issue, 244.0, 12.0))
+        if t.rows.is_empty() { action(mut v, "trace", "View timing trace", false, .Pick("Pane", 1)) }
+        else { action(mut v, "table", "View truth table", false, .Pick("Pane", 0)) }
+        return
+    }
+    let axes = kmap_axes(t.nin)
+    let rows = kmap_labels(t, axes.planes, axes.rows)
+    let cols = kmap_labels(t, axes.planes + axes.rows, axes.cols)
+    v.row("mapAxes", ui.Box { align: .Center }) { mut v =>
+        word(mut v, "rows", short(mut v, "↓  $rows", 116.0, 13.0), 13.0, SOFT, ui.FACE_MEDIUM)
+        spring(mut v)
+        word(mut v, "columns", short(mut v, "→  $cols", 116.0, 13.0), 13.0, SOFT, ui.FACE_MEDIUM)
+    }
+    let shown: u64 = 0
+    // Reserve scene nodes for the schematic and controls in large projects.
+    let limit = std.num.min(16u64, 192u64 / t.rows.len())
+    for j in t.nin..t.headers.len() {
+        if t.widths[j] != 1 { continue }
+        if shown == limit { sub(mut v, "more", "Showing the first $shown one-bit outputs."); break }
+        if shown > 0 { rule(mut v, "divider$j", false) }
+        kmap_output(mut v, t, j, axes, here)
+        shown += 1
+    }
+    sub(mut v, "hint", "Select a 1 to highlight its largest group.")
+}

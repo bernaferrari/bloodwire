@@ -1,0 +1,458 @@
+namespace loom
+
+priv fn caption(mut v: ui.View<Msg>,id: str,x: f32,y: f32,s: str,size: f32,ink: u32,face: u8) {
+    let f=ui.Font.sized(size,face)
+    let l=x-v.measure_text(s,f)*0.5
+    let t=y-size*0.65
+    if l<0.0 || t<0.0 { return }
+    v.row(id,ui.Box { w:.Hug,h:.Hug,pad:ui.Insets { left:l,top:t,right:0.0,bottom:0.0,specified:true } }) { mut v =>
+        word(mut v,"caption",s,size,ink,face)
+    }
+}
+priv fn grid_dots(a: Studio, mut v: ui.View<Msg>, size: ui.Size) {
+    let d = GRID*a.scale
+    while d<13.0 { d*=2.0 }
+    let org=a.screen(Pt {})
+    let left=org.x-std.f64.floor(org.x/d)*d
+    let top=org.y-std.f64.floor(org.y/d)*d
+    let nx=(size.w.to_f64()/d).to_u64()+2
+    let count=nx*((size.h.to_f64()/d).to_u64()+2)
+    let from: u64 = 0
+    while from<count {
+        v.canvas("dots$from",size) { mut c,_ =>
+            for i in from..std.num.min(count,from+245) {
+                let x=left+(i%nx).to_f64()*d
+                let y=top+(i/nx).to_f64()*d
+                dot(mut c,ui.canvas.Pt.new(x.to_f32(),y.to_f32()),0.92,color(0x323844))
+            }
+        }
+        from+=245
+    }
+}
+// The path is in world coordinates. The same vertices drive picking, previews
+// and paint so a detour never leaves an invisible clickable line behind.
+pub struct WireRoute {
+    pub points: [Pt; 6] = [Pt {}; 6]
+    pub count: u64 = 0
+}
+
+priv fn route_point(mut r: WireRoute, pt: Pt) {
+    if r.count > 0 && r.points[r.count - 1] == pt { return }
+    if r.count >= 2 {
+        let a = r.points[r.count - 2]
+        let b = r.points[r.count - 1]
+        if (a.x == b.x && pt.x == b.x) || (a.y == b.y && pt.y == b.y) {
+            r.count -= 1
+        }
+    }
+    r.points[r.count] = pt
+    r.count += 1
+}
+
+priv fn route_axis(p: Pt, vertical: bool) -> Pt {
+    if vertical { Pt { x:p.y, y:p.x } } else { p }
+}
+
+// A return wire can run between vertically separated parts. When there
+// isn't space, take the shorter outside route, leaving room for labels.
+priv fn return_lane(a: f64, b: f64, h: f64, k: f64, vertical: bool) -> f64 {
+    let extra = if vertical { 0.0 } else { 24.0 }
+    let lo = std.num.min(a+h,b+k)+extra+GRID
+    let hi = std.num.max(a-h,b-k)-GRID
+    if lo <= hi { return (lo+hi)*0.5 }
+    let top = std.num.min(a-h,b-k)-GRID*1.5
+    let bottom = std.num.max(a+h,b+k)+extra+GRID*1.5
+    if (a-top)+(b-top) <= (bottom-a)+(bottom-b) { top } else { bottom }
+}
+
+pub fn wire_route(p: Project, c: Circuit, w: Wire) -> WireRoute {
+    let src = c.parts[w.src]
+    let dst = c.parts[w.dst]
+    // Transpose into the source's local axis for north/south-facing parts.
+    let vertical = src.turn%2 == 1
+    let start = route_axis(port_pos(p,src,true,w.pin),vertical)
+    let end = route_axis(port_pos(p,dst,false,w.slot),vertical)
+    let dir = if src.turn < 2 { 1.0 } else { -1.0 }
+    let back = if dst.turn < 2 { -1.0 } else { 1.0 }
+    let r = WireRoute {}
+    route_point(mut r,start)
+    if (dst.turn%2 == 1) != vertical {
+        if (end.x-start.x)*dir > 0.0 && (start.y-end.y)*back > 0.0 && w.bend == 0.0 {
+            route_point(mut r,Pt { x:end.x,y:start.y })
+        } else {
+            let x = if !vertical && (w.bend-start.x)*dir > 0.0 && w.bend!=0.0 { w.bend } else { start.x+dir*GRID }
+            let y = if vertical && (w.bend-end.y)*back > 0.0 && w.bend!=0.0 { w.bend } else { end.y+back*GRID }
+            // When turning a corner behind a device, its own input stub
+            // may be clear while the perpendicular run clips the other one.
+            let src_center=if vertical { src.x } else { src.y }
+            let dst_center=if vertical { dst.y } else { dst.x }
+            let sh=body_height(p,src)*0.5+GRID
+            let dh=body_height(p,dst)*0.5+GRID
+            if (end.x-start.x)*dir<=0.0 && (y-src_center).abs()<sh {
+                y=src_center+back*(sh+if !vertical && back>0.0 { 20.0 } else { 0.0 })
+            }
+            if (start.y-end.y)*back<=0.0 && (x-dst_center).abs()<dh {
+                x=dst_center+dir*(dh+if vertical && dir>0.0 { 20.0 } else { 0.0 })
+            }
+            route_point(mut r,Pt { x,y:start.y })
+            route_point(mut r,Pt { x,y })
+            route_point(mut r,Pt { x:end.x,y })
+        }
+    } else {
+        let x = if !vertical && w.bend!=0.0 { w.bend }
+            else if dir==back { if dir>0.0 { std.num.max(start.x,end.x)+GRID } else { std.num.min(start.x,end.x)-GRID } }
+            else { (start.x+end.x)*0.5 }
+        let outward = (x-start.x)*dir >= 0.0 && (x-end.x)*back >= 0.0
+        let clear=dir!=back || (start.y-end.y).abs()>=std.num.max(body_height(p,src),body_height(p,dst))*0.5
+        if outward && clear && !(vertical && w.bend!=0.0) {
+            route_point(mut r,Pt { x,y:start.y })
+            route_point(mut r,Pt { x,y:end.y })
+        } else {
+            let a = if !vertical && w.bend!=0.0 && (w.bend-start.x)*dir>=GRID { w.bend } else { start.x+dir*GRID }
+            let b = if !vertical && w.bend!=0.0 && (w.bend-end.x)*back>=GRID { w.bend } else { end.x+back*GRID }
+            let lane = if vertical && w.bend!=0.0 { w.bend } else {
+                return_lane(if vertical { src.x } else { src.y },if vertical { dst.x } else { dst.y },
+                    body_height(p,src)*0.5,body_height(p,dst)*0.5,vertical)
+            }
+            route_point(mut r,Pt { x:a,y:start.y })
+            route_point(mut r,Pt { x:a,y:lane })
+            route_point(mut r,Pt { x:b,y:lane })
+            route_point(mut r,Pt { x:b,y:end.y })
+        }
+    }
+    route_point(mut r,end)
+    if vertical {
+        for i in 0..r.count { r.points[i] = route_axis(r.points[i],true) }
+    }
+    r
+}
+
+priv fn wire_hit(a: Studio,w: Wire,pt: Pt,tol: f64) -> bool {
+    let r = wire_route(a.p,a.p.sheets[a.sheet],w)
+    for j in 1..r.count {
+        let u=r.points[j-1]
+        let v=r.points[j]
+        if between(pt.x,u.x,v.x,tol) && between(pt.y,u.y,v.y,tol) { return true }
+    }
+    false
+}
+
+priv fn to_screen(a: Studio, move r: WireRoute) -> WireRoute {
+    for i in 0..r.count { r.points[i]=a.screen(r.points[i]) }
+    move r
+}
+
+priv fn wire_corner(center: Pt, toward: Pt, radius: f64) -> ui.canvas.Pt {
+    ui.canvas.Pt.new((center.x+std.num.clamp(toward.x-center.x,-radius,radius)).to_f32(),
+                     (center.y+std.num.clamp(toward.y-center.y,-radius,radius)).to_f32())
+}
+
+priv fn wire_length(p: Pt, q: Pt) -> f64 { (p.x-q.x).abs()+(p.y-q.y).abs() }
+
+priv fn paint_route(mut c: ui.canvas.Ctx,r: WireRoute,st: ui.canvas.StrokeStyle) {
+    if r.count<2 { return }
+    let head=ui.canvas.Pt.new(r.points[0].x.to_f32(),r.points[0].y.to_f32())
+    for j in 1..r.count-1 {
+        let p = r.points[j]
+        let radius = std.num.min(6.0,0.45*std.num.min(wire_length(p,r.points[j-1]),wire_length(p,r.points[j+1])))
+        let before = wire_corner(p,r.points[j-1],radius)
+        let after = wire_corner(p,r.points[j+1],radius)
+        c.line(head,before,st)
+        c.quad_bezier(before,ui.canvas.Pt.new(p.x.to_f32(),p.y.to_f32()),after,st)
+        head=after
+    }
+    let last=r.points[r.count-1]
+    c.line(head,ui.canvas.Pt.new(last.x.to_f32(),last.y.to_f32()),st)
+}
+
+priv fn route_arrow(mut c: ui.canvas.Ctx, r: WireRoute, ink: u32) {
+    let j=r.count
+    while j>1 {
+        j-=1
+        let a=r.points[j-1]
+        let b=r.points[j]
+        let d=wire_length(a,b)
+        if d<34.0 { continue }
+        let z=std.num.min(22.0,d*0.45)
+        let x=(b.x-a.x)/d
+        let y=(b.y-a.y)/d
+        let tx=(b.x-x*z).to_f32()
+        let ty=(b.y-y*z).to_f32()
+        for sign in [-1.0f32,1.0f32] {
+            line(mut c,tx,ty,tx-x.to_f32()*6.0+y.to_f32()*sign*5.0,ty-y.to_f32()*6.0+x.to_f32()*sign*5.0,stroke(ink,2.5))
+        }
+        return
+    }
+}
+
+@derive(Copy,Eq,Hash)
+priv struct DriverPin { src: u64, pin: u64 }
+
+// The first differing segment tells us where the shared trunk splits.
+priv fn branch_at(a: WireRoute,b: WireRoute) -> Option<Pt> {
+    for j in 1..std.num.min(a.count,b.count) {
+        let u=a.points[j]
+        let v=b.points[j]
+        if u==v { continue }
+        let prev=a.points[j-1]
+        let aligned=(u.x-prev.x)*(v.x-prev.x)+(u.y-prev.y)*(v.y-prev.y)>0.0
+        if !aligned { return if j==1 { .None } else { .Some(prev) } }
+        return if wire_length(u,prev)<wire_length(v,prev) { .Some(u) } else { .Some(v) }
+    }
+    .None
+}
+
+priv struct DrawNet {
+    path: WireRoute
+    junction: Option<Pt>
+    first: bool
+    bits: u64
+    ink: u32
+    live: bool
+    active: bool
+    floating: bool
+}
+
+priv fn board_nets(a: Studio) -> Vec<DrawNet> {
+    let circ=a.p.sheets[a.sheet]
+    let nets: Vec<DrawNet>=Vec.with_capacity(circ.wires.len())
+    let seen: Map<DriverPin,u64>=Map.new()
+    for i in 0..circ.wires.len() {
+        let w=circ.wires[i]
+        let path=to_screen(a,wire_route(a.p,circ,w))
+        let key=DriverPin { src:w.src,pin:w.pin }
+        let prev=seen.lookup(key)
+        let junction: Option<Pt>=.None
+        if prev is .Some(j) {
+            junction=branch_at(nets[j].path,path)
+        }
+        seen.insert(key,i)
+        let val=signal(a.sim,w.src,w.pin)
+        let bits=width(a.p,circ.parts[w.src],true,w.pin)
+        let mismatch=bits!=width(a.p,circ.parts[w.dst],false,w.slot)
+        let active=a.wire==i || (a.hover.id==w.src && a.hover.out && a.hover.pin==w.pin) || (a.hover.id==w.dst && !a.hover.out && a.hover.pin==w.slot)
+        let ink=if mismatch || val.fault { BAD } else if active { ACCENT } else { ink_for(val) }
+        nets.push(DrawNet { path:move path, junction, first:prev.is_none(), bits, ink, live:val.value!=0, active, floating:val.floating })
+    }
+    move nets
+}
+
+priv fn draw_nets(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
+    let nets=board_nets(a)
+    let z=std.num.clamp(a.scale.to_f32(),0.55,2.0)
+    // A six-point return route can take 9 strokes per pass. Leave room
+    // for hover arrows and junctions under the native 256-stroke cap.
+    let from: u64=0
+    while from<nets.len() {
+        v.canvas("net$from",size) { mut c,_ =>
+            for i in from..std.num.min(nets.len(),from+11) {
+                let net=nets[i]
+                let thick=if net.bits>1 { 4.6f32 } else { 2.5f32 }
+                if net.live || net.active {
+                    paint_route(mut c,net.path,ui.canvas.StrokeStyle { ink:tint(net.ink,0.09),width:(thick+5.0)*z,caps:1 })
+                }
+                let st=stroke(net.ink,thick*z)
+                if net.floating { st.dash_period=9.0; st.dash_duty=0.42 }
+                paint_route(mut c,net.path,st)
+                if net.junction is .Some(pt) {
+                    dot(mut c,ui.canvas.Pt.new(pt.x.to_f32(),pt.y.to_f32()),(if net.bits>1 { 4.9f32 } else { 3.85f32 })*z,color(net.ink))
+                }
+                if net.active { route_arrow(mut c,net.path,net.ink) }
+                if show_bus_mark(net,z) {
+                    let pt=bus_location(net)
+                    line(mut c,pt.x-3.0,pt.y+6.0,pt.x+3.0,pt.y-6.0,stroke(net.ink,1.6))
+                }
+            }
+        }
+        from+=11
+    }
+    for i in 0..nets.len() {
+        let net=nets[i]
+        if show_bus_mark(net,z) {
+            let pt=bus_location(net)
+            caption(mut v,"bits$i",pt.x+5.0,pt.y-15.0,"${net.bits}",10.5,net.ink,ui.FACE_MONO)
+        }
+    }
+}
+
+priv fn show_bus_mark(n: DrawNet,z: f32) -> bool {
+    n.bits>1 && n.first && z>=0.72 && n.path.count>1 && (n.path.points[1].x-n.path.points[0].x).abs()>=56.0
+}
+priv fn bus_location(n: DrawNet) -> ui.canvas.Pt {
+    let p=n.path.points[0]
+    let dx=if n.path.points[1].x>p.x { 25.0 } else { -25.0 }
+    ui.canvas.Pt.new((p.x+dx).to_f32(),p.y.to_f32())
+}
+priv fn pin_group(a: Studio, mut c: ui.canvas.Ctx, n: Part, i: u64, pen: Pen, out: bool, count: u64, from: u64) {
+    let h=body_height(a.p,n).to_f32()
+    for j in from..std.num.min(count,from+64) {
+        let port=Port { id:i,out,pin:j }
+        let val=if out { signal(a.sim,i,j) } else { incoming(a.sim,i,j) }
+        let bits=width(a.p,n,out,j)
+        let dy=(2.0*j.to_f32()+1.0-count.to_f32())*16.0
+        let hit=a.hover==port || a.link==port
+        let bad=hit && a.link!=port && port_exists(a,a.link) && a.link.out!=out && port_width(a,a.link)!=bits
+        let ink=if bad { BAD } else if hit { ACCENT } else { ink_for(val) }
+        let wide_end=n.bits>1 && (n.kind=="input" || n.kind=="output")
+        let r=if wide_end { 35.0f32 } else { reach(n.kind,out,dy,h) }
+        board_pin(mut c,pen,dy,r,out,bits>1,ink,hit)
+    }
+}
+
+priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
+    let pos=a.screen(Pt { x:n.x,y:n.y })
+    let z=a.scale.to_f32()
+    let h=body_height(a.p,n).to_f32()
+    let extra=(h+100.0)*z
+    let x=pos.x.to_f32()
+    let y=pos.y.to_f32()
+    if x < -extra || y < -extra || x>size.w+extra || y>size.h+extra { return }
+    let pen=Pen { x,y,z,turn:n.turn }
+    let s=signal(a.sim,i,0)
+    let on=a.selected.contains(i)
+    let wide_end=n.bits>1 && (n.kind=="input" || n.kind=="output")
+    v.canvas("part$i",size) { mut c,_ =>
+        if on { frame(mut c,pen,111.0,h+16.0,9.0,stroke(ACCENT,1.6)) }
+        if wide_end { bus_terminal(mut c,pen,s,n.kind=="output") }
+        else { paint_body(mut c,pen,n.kind,h,s) }
+        if n.kind!="chip" || inputs(a.p,n)+outputs(a.p,n)<=64 {
+            pin_group(a,mut c,n,i,pen,false,inputs(a.p,n),0)
+            pin_group(a,mut c,n,i,pen,true,outputs(a.p,n),0)
+        }
+    }
+    if n.kind=="chip" && inputs(a.p,n)+outputs(a.p,n)>64 {
+        for out in [false,true] {
+            let count=if out { outputs(a.p,n) } else { inputs(a.p,n) }
+            let first: u64=0
+            while first<count {
+                v.canvas("bank$i-$out-$first",size) { mut c,_ =>
+                    pin_group(a,mut c,n,i,pen,out,count,first)
+                }
+                first+=64
+            }
+        }
+    }
+    if z<0.30 { return }
+    let k=n.kind
+    let value=formatted(s,a.radix)
+    let label=if n.label!="" { n.label.clone() } else if k=="chip" { a.p.sheets[n.chip].name.clone() } else { kind_title(k) }
+    let ty=if n.turn%2==0 { h*0.5 } else { 46.0f32 }
+    if wide_end {
+        let size_pt=if value.len()<=3 { 16.0f32 } else { 12.0f32 }
+        let width_pt=if n.turn%2==0 { 55.0f32 } else { 34.0f32 }
+        let ink=if k=="output" && s.known && s.value!=0 { CANVAS } else if s.known && s.value==0 { SOFT } else { ink_for(s) }
+        caption(mut v,"value$i",x,y,short(mut v,value,width_pt*z,size_pt*z),size_pt*z,ink,ui.FACE_MONO)
+    } else if k=="input" || k=="button" {
+        let off=rotated(if s.value!=0 { -13.0 } else { 13.0 },0.0,n.turn)
+        caption(mut v,"value$i",x+off.x.to_f32()*z,y+off.y.to_f32()*z,if n.bits==1 { value } else { if s.value!=0 { "I" } else { "O" } },16.0*z,if s.value!=0 { HIGH } else { SOFT },ui.FACE_BOLD)
+    } else if k=="output" {
+        caption(mut v,"value$i",x,y,short(mut v,value,36.0*z,16.0*z),17.0*z,if s.value!=0 { CANVAS } else { SOFT },ui.FACE_BOLD)
+    } else if k=="text" {
+        caption(mut v,"note$i",x,y,label,16.0*z,ACCENT,ui.FACE_SEMIBOLD)
+        return
+    } else if !logic_gate(k) && k!="led" && k!="rgb" && k!="matrix" && k!="hex" && k!="seven" && k!="clock" {
+        let code=match k { "chip" => "IC", "splitter" => "SPLIT", "priority" => "PRI", "decoder" => "DEC", "encoder" => "ENC", "popcount" => "COUNT", "shiftreg" => "SREG", "pulldown" => "PULL 0", "pullup" => "PULL 1", "tristate" => "3-STATE", "reverse" => "REV", "compare" => "CMP", "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel" => value.clone(), _ => std.text.ascii_upper_str(k) }
+        caption(mut v,"code$i",x,y,short(mut v,code,61.0*z,13.0*z),13.0*z,if k=="chip" { LILAC } else { INK },ui.FACE_SEMIBOLD)
+    }
+    let name=if wide_end { "$label  ·  ${n.bits}b" } else { label.clone() }
+    let size_pt=if logic_gate(k) { 12.0*z } else { 14.0*z }
+    caption(mut v,"name$i",x,y+(ty+17.0)*z,short(mut v,name,148.0*z,size_pt),size_pt,if on { ACCENT } else if logic_gate(k) { MUTED } else { INK },ui.FACE_SEMIBOLD)
+}
+priv fn port_exists(a: Studio, port: Port) -> bool {
+    if port.id>=a.p.sheets[a.sheet].parts.len() { return false }
+    let n=a.p.sheets[a.sheet].parts[port.id]
+    port.pin < (if port.out { outputs(a.p,n) } else { inputs(a.p,n) })
+}
+
+priv fn port_width(a: Studio, port: Port) -> u64 {
+    width(a.p,a.p.sheets[a.sheet].parts[port.id],port.out,port.pin)
+}
+
+priv fn port_tip(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
+    let port=a.hover
+    if !port_exists(a,port) || a.tool!="" || a.drag==.Pan { return }
+    let n=a.p.sheets[a.sheet].parts[port.id]
+    let pt=a.screen(a.point(port))
+    let bits=port_width(a,port)
+    let name=pin_name(a.p,n,port.out,port.pin)
+    let s=if port.out { signal(a.sim,port.id,port.pin) } else { incoming(a.sim,port.id,port.pin) }
+    let dir=if port.out { "Out" } else { "In" }
+    let suffix=if bits==1 { "bit" } else { "bits" }
+    let info="$dir  $name    ·    $bits $suffix    ·    ${formatted(s,a.radix)}"
+    let ink=if s.floating { SOFT } else { ink_for(s) }
+    if a.link!=port && port_exists(a,a.link) {
+        let other=port_width(a,a.link)
+        if a.link.out==port.out {
+            info=if port.out { "Choose an input" } else { "Choose an output" }
+            ink=ACCENT
+        } else if other!=bits {
+            info="Width mismatch    ·    $other to $bits bits"
+            ink=BAD
+        }
+    }
+    let text=short(mut v,info,std.num.max(1.0f32,size.w-48.0),12.0)
+    let w=v.measure_text(text,ui.Font.sized(12.0,ui.FACE_SEMIBOLD))+24.0
+    let x=std.num.clamp(pt.x.to_f32()-w*0.5,6.0,std.num.max(6.0f32,size.w-w-6.0))
+    let y=if pt.y>58.0 { pt.y.to_f32()-52.0 } else { pt.y.to_f32()+20.0 }
+    v.row("tipOffset",ui.Box { w:.Hug,h:.Hug,pad:ui.Insets { left:x,top:y,right:0.0,bottom:0.0,specified:true } }) { mut v =>
+        v.row("pinTip",ui.Box { w:.Hug,h:fixed(29.0),align:.Center,pad:ui.Insets.xy(11.0,0.0),style:card(mut v,RAISED,7.0,EDGE) }) { mut v =>
+            word(mut v,"data",text,12.0,ink,ui.FACE_SEMIBOLD)
+        }
+    }
+}
+
+priv fn wire_preview(a: Studio,mut c: ui.canvas.Ctx,cursor: Pt) {
+    if a.link.out!=a.hover.out && port_exists(a,a.hover) {
+        let src=if a.link.out { a.link } else { a.hover }
+        let dst=if a.link.out { a.hover } else { a.link }
+        let w=Wire { src:src.id,pin:src.pin,dst:dst.id,slot:dst.pin }
+        let path=to_screen(a,wire_route(a.p,a.p.sheets[a.sheet],w))
+        let bits=port_width(a,src)
+        let ink=if bits==port_width(a,dst) { ACCENT } else { BAD }
+        paint_route(mut c,path,stroke(ink,if bits>1 { 4.5 } else { 2.5 }))
+        route_arrow(mut c,path,ink)
+    } else {
+        let p=a.screen(a.point(a.link))
+        let r=WireRoute {}
+        let mid=(p.x+cursor.x)*0.5
+        let start=if a.link.out { p } else { cursor }
+        let end=if a.link.out { cursor } else { p }
+        route_point(mut r,start)
+        route_point(mut r,Pt { x:mid,y:start.y })
+        route_point(mut r,Pt { x:mid,y:end.y })
+        route_point(mut r,end)
+        paint_route(mut c,r,stroke(ACCENT,2.5))
+        route_arrow(mut c,r,ACCENT)
+    }
+}
+
+priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
+    v.stack("board",ui.Box { w:fixed(size.w),h:fixed(size.h),style:bg(mut v,CANVAS) }) { mut v =>
+        if a.grid { grid_dots(a,mut v,size) }
+        draw_nets(a,mut v,size)
+        let parts=a.p.sheets[a.sheet].parts
+        for i in 0..parts.len() { draw_part(a,mut v,size,i,parts[i]) }
+        if parts.is_empty() && a.tool=="" {
+            caption(mut v,"start",size.w*0.5,size.h*0.5-17.0,"Place your first component",20.0,INK,ui.FACE_SEMIBOLD)
+            caption(mut v,"tip",size.w*0.5,size.h*0.5+16.0,"Pick a part on the left, then click the grid.",14.0,MUTED,ui.FACE_REGULAR)
+        }
+        if port_exists(a,a.link) || a.tool!="" || a.drag==.Box {
+            v.canvas("preview",size) { mut c,_ =>
+                let cursor=a.screen(a.mouse)
+                if port_exists(a,a.link) {
+                    wire_preview(a,mut c,cursor)
+                } else if a.drag==.Box {
+                    let start=a.screen(a.anchor)
+                    frame(mut c,Pen { x:((start.x+cursor.x)*0.5).to_f32(),y:((start.y+cursor.y)*0.5).to_f32() },(start.x-cursor.x).abs().to_f32(),(start.y-cursor.y).abs().to_f32(),0.0,stroke(ACCENT,1.0))
+                } else {
+                    let n=default_part(a.tool,a.mouse)
+                    let at=a.screen(Pt { x:n.x,y:n.y })
+                    c.set_alpha(0.64)
+                    paint_body(mut c,Pen { x:at.x.to_f32(),y:at.y.to_f32(),z:a.scale.to_f32() },a.tool,body_height(a.p,n).to_f32(),Signal {})
+                }
+            }
+        }
+        port_tip(a,mut v,size)
+    }
+    v.on_input_masked(ui.InputMask.pointer().with(.Wheel)) { move ev => .Send(Msg.Pointer(move ev)) }
+}

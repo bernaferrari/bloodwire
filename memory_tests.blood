@@ -1,0 +1,49 @@
+namespace loom
+
+test "sparse memory image supports hex offsets, words and comments" {
+    let part=Part { kind:"ram",x:0.0,y:0.0,bits:4,ports:4 }
+    let words=decode_memory(part,"a b # skip\n@0F 0xC // final") ?? []
+    assert words.len()==16
+    assert words[0]==10 && words[1]==11 && words[2]==0 && words[15]==12
+    assert decode_memory(part,"10").is_none()
+    assert decode_memory(part,"@10 0").is_none()
+    assert decode_memory(part,"@0f 1 2").is_none()
+}
+test "live RAM can be inspected independently, changed at startup and recovered" {
+    let a=fresh(example(7))
+    a.selected=[4]
+    assert memory_at(a,4,0).value==10
+    a.p.sheets[0].parts[2].value=1
+    a.live()
+    a.advance()
+    assert memory_at(a,4,0).value==7 && a.p.sheets[0].parts[4].data[0]==10
+    a.act("Memory viewer")
+    a.choose("Edit word",8)
+    a.draft="0xE"
+    a.act("Apply")
+    assert a.modal=="Memory viewer"
+    assert memory_at(a,4,0).value==10 && memory_at(a,4,8).value==14
+    a.act("Escape")
+    a.act("Undo")
+    assert memory_at(a,4,8).value==0
+}
+test "hex load is transactional and live save is readable" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(7))
+        a.selected=[4]
+        a.act("Memory viewer")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/saved.hex"))
+        a.act("Save hex")
+        a.file_request("")
+        let words=decode_memory(a.p.sheets[0].parts[4],std.sys.Fs.read_text("/saved.hex")?) ?? []
+        assert words.len()==16 && words[2]==12
+        for value in ["E 0", "not-hex"] {
+            std.sys.write_text("/new.hex",value)?
+            ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/new.hex"]))
+            a.act("Load hex")
+            a.file_request("")
+            assert memory_at(a,4,0).value==14
+        }
+        assert a.modal=="Report"
+    }
+}

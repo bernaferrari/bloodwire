@@ -1,0 +1,274 @@
+namespace loom
+
+// Standalone vector drawings use the editor's actual pin geometry and current
+// simulated levels. No linked fonts, external images, scripts or stylesheets.
+priv fn svg_number(n: f64) -> str {
+    if n == n.round() { return "${n.to_i64()}" }
+    std.text.fmt_f64_fixed(n, 3)
+}
+
+priv fn svg_escape(text: str) -> str {
+    let safe = std.bytes.Bytes.new()
+    let start: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) < 32 {
+            xml.escape_text(mut safe, text[start..i])
+            safe.push_byte(' ')
+            start = i + 1
+        }
+    }
+    xml.escape_text(mut safe, text[start..text.len()])
+    safe.to_str() ?? ""
+}
+
+priv fn svg_short(text: str, limit: u64) -> str {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        if text.is_char_boundary(i) {
+            if n == limit { return "${svg_escape(text[0..i])}…" }
+            n += 1
+        }
+    }
+    svg_escape(text)
+}
+
+priv fn svg_ink(s: Signal) -> str {
+    if s.fault { return "#ba263c" }
+    if s.floating { return "#7653a8" }
+    if !s.known { return "#a4570a" }
+    if s.value == 0 { "#536578" } else { "#00765c" }
+}
+
+priv fn svg_level(s: Signal, bits: u64) -> str {
+    if !s.known || s.fault || s.floating { return lab_cell(s) }
+    if bits <= 1 { return "${s.value}" }
+    "0x${std.text.fmt_hex_u64_upper(s.value, 1)}"
+}
+
+priv fn svg_name(p: Project, a: Part) -> str {
+    if !a.label.is_empty() { return a.label.clone() }
+    if a.kind == "chip" && a.chip < p.sheets.len() { return p.sheets[a.chip].name.clone() }
+    kind_title(a.kind)
+}
+
+priv fn svg_net(mut doc: str, p: Project, c: Circuit, s: Sim, index: u64, mut seen: Map<DriverPin, u64>) {
+    let w = c.wires[index]
+    if w.src >= c.parts.len() || w.dst >= c.parts.len() { return }
+    let src = c.parts[w.src]
+    let dst = c.parts[w.dst]
+    if w.pin >= outputs(p, src) || w.slot >= inputs(p, dst) { return }
+    let route=wire_route(p,c,w)
+    let l=route.points[0]
+    let y=svg_number(l.y)
+    let v = signal(s, w.src, w.pin)
+    let bits = width(p, src, true, w.pin)
+    let ink = if bits==width(p,dst,false,w.slot) { svg_ink(v) } else { "#ba263c" }
+    let thick: str = if bits > 1 { "4.5" } else if v.known && v.value != 0 { "3" } else { "2.25" }
+    let dash: str = if v.floating { " stroke-dasharray='2 5'" } else if !v.known { " stroke-dasharray='7 4'" } else { "" }
+    let path=""
+    for j in 1..route.count {
+        let pt=route.points[j]
+        if pt.y==route.points[j-1].y { path.push(" H${svg_number(pt.x)}") }
+        else { path.push(" V${svg_number(pt.y)}") }
+    }
+    doc.push("<g id='wire-$index' data-bits='$bits'><title>$bits bit · ${svg_level(v, bits)}</title>")
+    doc.push("<path d='M${svg_number(l.x)} $y$path' fill='none' stroke='$ink' stroke-width='$thick'$dash/>")
+    let key=DriverPin { src:w.src,pin:w.pin }
+    if seen.lookup(key) is .Some(prev) {
+        let earlier=wire_route(p,c,c.wires[prev])
+        if branch_at(earlier,route) is .Some(pt) {
+            doc.push("<circle cx='${svg_number(pt.x)}' cy='${svg_number(pt.y)}' r='4' fill='$ink'/>")
+        }
+    } else if bits>1 && route.count>1 {
+        let span=route.points[1].x-l.x
+        if span.abs()>=54.0 {
+            let tx=svg_number(l.x+if span>0.0 { 26.0 } else { -26.0 })
+            let ty=svg_number(l.y-7.0)
+            doc.push("<text x='$tx' y='$ty' font-size='10' fill='$ink'>$bits b</text>")
+        }
+    }
+    seen.insert(key,index)
+    doc.push("</g>\n")
+}
+
+priv fn svg_gate(mut doc: str, kind: str, half: f64) {
+    let invert = kind is "nand" | "nor" | "xnor" | "not"
+    let x: str = if invert { "22" } else { "32" }
+    let b = svg_number(half - 4.0)
+    doc.push("<g stroke='#15263b' stroke-width='2.5' fill='#fff'>")
+    if kind is "not" | "buffer" {
+        doc.push("<path d='M-27 -$b L$x 0 L-27 $b Z'/>")
+    } else if kind is "and" | "nand" {
+        doc.push("<path d='M-30 -$b H-4 Q$x -$b $x 0 Q$x $b -4 $b H-30 Z'/>")
+    } else {
+        doc.push("<path d='M-31 -$b Q9 -$b $x 0 Q9 $b -31 $b Q-5 0 -31 -$b Z'/>")
+        if kind is "xor" | "xnor" { doc.push("<path fill='none' d='M-38 -$b Q-12 0 -38 $b'/>") }
+    }
+    if invert { doc.push("<circle cx='27' r='5'/>") }
+    doc.push("</g>")
+}
+
+priv fn svg_digit(mut doc: str, s: Signal, hex: bool) {
+    let digits: Vec<u64> = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 119, 124, 57, 94, 121, 113]
+    let code = if hex { digits[s.value % 16] } else { s.value }
+    let segments = ["M-8 -20 H8", "M11 -17 V-3", "M11 3 V17", "M-8 20 H8", "M-11 3 V17", "M-11 -17 V-3", "M-8 0 H8"]
+    for j in 0..7 {
+        let ink = if (code & (1 << j)) == 0 { "#dce4ec" } else { "#00765c" }
+        doc.push("<path d='${segments[j]}' stroke='$ink' stroke-width='4'/>")
+    }
+    if (code & 128) != 0 { doc.push("<circle cx='20' cy='19' r='2.5' fill='#00765c'/>") }
+}
+
+priv fn svg_symbol(mut doc: str, a: Part, s: Signal, half: f64) {
+    let k = a.kind
+    let ink = svg_ink(s)
+    if logic_gate(k) { svg_gate(mut doc, k, half); return }
+    if k is "input" | "button" {
+        let x: str = if s.value == 0 { "-14" } else { "14" }
+        let face: str = if s.value == 0 { "#f1f4f7" } else { "#d8f5e9" }
+        doc.push("<rect x='-35' y='-21' width='70' height='42' rx='21' stroke='$ink' fill='$face' stroke-width='2'/>")
+        doc.push("<circle cx='$x' r='15' fill='$ink'/>")
+    } else if k is "output" | "led" | "rgb" {
+        let palette = ["#eef2f7", "#ce203b", "#158447", "#f9c440", "#2956d6", "#c735a0", "#0a939d", "#fff"]
+        let light = if k == "rgb" && s.known { palette[s.value % 8].clone() } else if s.value == 0 { "#eef2f7" } else { ink.clone() }
+        doc.push("<circle r='25' stroke='$ink' fill='#fff' stroke-width='2.5'/><circle r='20' fill='$light'/>")
+    } else if k == "matrix" && s.known {
+        doc.push("<g><rect x='-32' y='-32' width='64' height='64' fill='white'/>")
+        for j in 0..64u64 {
+            let lit: str = if (s.value & (1 << j)) == 0 { "#dce4ec" } else { "#ae3c12" }
+            let x = (j % 8).to_i64() * 8 - 28
+            let y = (j / 8).to_i64() * 8 - 28
+            doc.push("<circle cx='$x' cy='$y' r='3.3' fill='$lit'/>")
+        }
+        doc.push("</g>")
+    } else if k == "clock" {
+        doc.push("<rect x='-30' y='-25' width='60' height='50' rx='9' stroke='#15263b' stroke-width='2' fill='white'/>")
+        doc.push("<path d='M-19 10 H-9 V-10 H9 V10 H19' stroke='$ink' stroke-width='3.2' fill='none'/>")
+    } else if k != "text" {
+        let hi = svg_number(half - 2.0)
+        let h = svg_number(half * 2.0 - 4.0)
+        let edge: str = if k == "chip" { "#7756a3" } else { "#36495f" }
+        doc.push("<rect x='-36' y='-$hi' width='72' height='$h' rx='7' stroke='$edge' fill='#f8fafd' stroke-width='2'/>")
+        if (k is "hex" | "seven") && s.known { svg_digit(mut doc, s, k == "hex") }
+    }
+}
+
+priv fn svg_caption(mut doc: str, p: Project, a: Part, s: Signal, half: f64) {
+    let k = a.kind
+    let value = svg_level(s, a.bits)
+    let label = svg_name(p, a)
+    if k == "text" {
+        doc.push("<text y='5' font-size='16'>${svg_short(label, 48)}</text>")
+        return
+    }
+    let h = if a.turn % 2 == 1 { 48.0 } else { half }
+    let y = svg_number(h + 21.0)
+    let caption = if a.bits > 1 && (k is "input" | "output" | "button" | "constant" | "probe") { "$label · $value" } else { label.clone() }
+    let limit: u64 = if a.bits > 1 { 28 } else { 20 }
+    doc.push("<text y='$y' fill='#15263b' font-size='14'>${svg_short(caption, limit)}</text>")
+    if logic_gate(k) || k is "led" | "rgb" | "clock" { return }
+    if (k is "seven" | "hex" | "matrix") && s.known { return }
+    let at = Pt {}
+    let ink: str = "#15263b"
+    let code = value.clone()
+    if k is "input" | "button" {
+        at = rotated(if s.value == 0 { -14.0 } else { 14.0 }, 0.0, a.turn)
+        ink = "#fff"
+        if a.bits > 1 { code = if s.value == 0 { "O" } else { "I" } }
+    } else if k == "output" {
+        if s.value != 0 { ink = "#fff" }
+        if a.bits > 1 && s.known { code = if s.value == 0 { "O" } else { "I" } }
+    } else if k == "chip" {
+        code = "IC"
+        ink = "#7756a3"
+    } else if !(k is "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel") && s.known {
+        code = std.text.ascii_upper_str(k)
+    }
+    if code.len() > 8 && (k is "rom" | "ram" | "register" | "counter" | "random") {
+        code = std.text.ascii_upper_str(k)
+    }
+    let text = svg_short(code, 8)
+    let size: u64 = if code.len() > 6 { 10 } else { 14 }
+    doc.push("<text x='${svg_number(at.x)}' y='${svg_number(at.y + 5.0)}' fill='$ink' font-size='$size'>$text</text>")
+}
+
+priv fn svg_component(mut doc: str, p: Project, a: Part, s: Sim, index: u64) {
+    let v = signal(s, index, 0)
+    let half = body_height(p, a) * 0.5
+    let angle = 90 * (a.turn % 4)
+    let title = svg_escape(svg_name(p, a))
+    doc.push("<g id='part-$index' transform='translate(${svg_number(a.x)} ${svg_number(a.y)})'>")
+    doc.push("<title>$title · ${svg_escape(kind_title(a.kind))} · ${a.bits} bit</title><g transform='rotate($angle)'>")
+    for out in [false, true] {
+        let count = if out { outputs(p, a) } else { inputs(p, a) }
+        let x: str = if out { "48" } else { "-48" }
+        let end: str = if out { "10" } else { "-10" }
+        for j in 0..count {
+            let y = svg_number((2.0 * j.to_f64() + 1.0 - count.to_f64()) * 16.0)
+            let state = if out { signal(s, index, j) } else { incoming(s, index, j) }
+            let ink = svg_ink(state)
+            let bits = width(p, a, out, j)
+            let thick: str = if bits > 1 { "4.5" } else { "2.25" }
+            let name = svg_escape(pin_name(p, a, out, j))
+            doc.push("<g stroke='$ink'><title>$name · $bits bit · ${svg_level(state, bits)}</title>")
+            doc.push("<path d='M$x $y H$end' stroke-width='$thick'/><circle cx='$x' cy='$y' r='3.6' stroke-width='2' fill='white'/></g>")
+        }
+    }
+    svg_symbol(mut doc, a, v, half)
+    doc.push("</g>")
+    svg_caption(mut doc, p, a, v, half)
+    doc.push("</g>\n")
+}
+
+/// A printable snapshot of the active sheet, independent of the viewport.
+pub fn schematic_svg(p: Project, sheet: u64, s: Sim) -> str {
+    if sheet >= p.sheets.len() { return "" }
+    let c = p.sheets[sheet]
+    let left = if c.parts.is_empty() { 0.0 } else { c.parts[0].x }
+    let right = left
+    let top = if c.parts.is_empty() { 0.0 } else { c.parts[0].y }
+    let bottom = top
+    for a in c.parts {
+        let half = body_height(p, a) * 0.5
+        let extra = if a.kind == "text" { 320.0 } else if a.bits > 1 { 150.0 } else { 102.0 }
+        let dx = std.num.max(extra, if a.turn % 2 == 0 { 48.0 } else { half })
+        let dy = if a.turn % 2 == 0 { half } else { 48.0 }
+        left = std.num.min(left, a.x - dx)
+        right = std.num.max(right, a.x + dx)
+        top = std.num.min(top, a.y - dy)
+        bottom = std.num.max(bottom, a.y + dy + 27.0)
+    }
+    for w in c.wires {
+        if w.bend == 0.0 { continue }
+        left = std.num.min(left, w.bend)
+        right = std.num.max(right, w.bend)
+    }
+    let dx = std.num.max(480.0, right - left + 64.0)
+    let dy = bottom - top + 192.0
+    let x = svg_number((dx - left - right) * 0.5)
+    let y = svg_number(100.0 - top)
+    let w = svg_number(dx)
+    let h = svg_number(dy)
+    let edge = svg_number(dx - 28.0)
+    let title = svg_short(c.name, 24)
+    // Preserve vector coordinates while limiting the default raster size for
+    // viewers that eagerly allocate a bitmap for the full intrinsic bounds.
+    let scale = std.num.min(1.0, 4096.0 / std.num.max(dx, dy))
+    let sw = svg_number(std.num.max(1.0, dx * scale))
+    let sh = svg_number(std.num.max(1.0, dy * scale))
+    let doc = "<svg xmlns='http://www.w3.org/2000/svg' width='$sw' height='$sh' viewBox='0 0 $w $h' role='img'>\n"
+    doc.push("<title>${svg_escape(c.name)}</title><desc>${c.parts.len()} parts, ${c.wires.len()} wires at tick ${s.ticks}.</desc>\n")
+    doc.push("<rect width='$w' height='$h' fill='white'/><g font-family='Helvetica Neue, Arial, sans-serif' fill='#15263b' font-weight='600' stroke-linecap='round' stroke-linejoin='round'>")
+    doc.push("<text x='28' y='36' font-size='20'>$title</text><text x='$edge' y='35' text-anchor='end' font-size='15'>Bitloom</text>")
+    doc.push("<path d='M28 56 H$edge M28 ${svg_number(dy - 50.0)} H$edge' stroke='#d2dbe5'/>")
+    doc.push("<g transform='translate($x $y)' text-anchor='middle'>\n")
+    let seen = Map.new<DriverPin, u64>()
+    for i in 0..c.wires.len() { svg_net(mut doc, p, c, s, i, mut seen) }
+    for i in 0..c.parts.len() { svg_component(mut doc, p, c.parts[i], s, i) }
+    let footer = svg_number(dy - 20.0)
+    doc.push("</g><g font-size='12' transform='translate(0 $footer)'>")
+    doc.push("<text x='28' fill='#00765c'>1 High</text><text x='89' fill='#536578'>0 Low</text><text x='146' fill='#a4570a'>X Unknown</text>")
+    doc.push("<text x='234' fill='#7653a8'>Z Floating</text><text x='312' fill='#ba263c'>E Fault</text>")
+    doc.push("<text x='$edge' text-anchor='end'>Tick ${s.ticks}</text></g></g></svg>\n")
+    move doc
+}

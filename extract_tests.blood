@@ -1,0 +1,50 @@
+namespace loom
+
+test "extract keeps the parent interface and deduplicates both sides of a bus" {
+    let p = Project { sheets: [Circuit {
+        name: "Top",
+        parts: [
+            Part { kind: "input", label: "Bus", bits: 8, value: 123, x: 0.0, y: 0.0 },
+            Part { kind: "and", bits: 8, x: 192.0, y: 0.0 },
+            Part { kind: "output", label: "Result", bits: 8, x: 384.0, y: 0.0 },
+            Part { kind: "probe", bits: 8, x: 384.0, y: 128.0 },
+        ],
+        wires: [
+            Wire { src: 0, dst: 1 }, Wire { src: 0, dst: 1, slot: 1 },
+            Wire { src: 1, dst: 2 }, Wire { src: 1, dst: 3 },
+        ],
+    }] }
+    assert extract(mut p, 0, [0, 1, 2, 3], "Identity") == ""
+    assert p.sheets.len() == 2
+    assert p.sheets[0].parts.len() == 4
+    assert p.sheets[0].parts[3].kind == "chip"
+    assert p.sheets[0].wires.len() == 3
+    assert p.sheets[1].parts.len() == 3
+    assert pin_name(p, p.sheets[0].parts[3], false, 0) == "Bus"
+    assert pin_name(p, p.sheets[0].parts[3], true, 0) == "Result"
+    let s = Sim {}
+    settle(p, 0, mut s)
+    assert s.error == ""
+    assert signal(s, 1, 0) == Signal { value: 123 }
+    assert signal(s, 2, 0) == Signal { value: 123 }
+    p.sheets[0].parts[0].value = 77
+    settle(p, 0, mut s)
+    assert signal(s, 2, 0) == Signal { value: 77 }
+}
+
+test "unsafe extraction leaves project unchanged" {
+    let p = Project { sheets: [Circuit {
+        name: "Top",
+        parts: [
+            Part { kind: "tunnel", label: "A", x: 0.0, y: 0.0 },
+            Part { kind: "tunnel", label: "A", x: 16.0, y: 16.0 },
+            Part { kind: "output", x: 32.0, y: 0.0 },
+        ],
+        wires: [Wire { src: 0, dst: 2 }],
+    }] }
+    let before = std.json.encode(p)
+    assert !extract(mut p, 0, [0], "Hidden").is_empty()
+    assert !extract(mut p, 0, [2], "Ports only").is_empty()
+    assert !extract(mut p, 0, [0, 1], "Top").is_empty()
+    assert std.json.encode(p) == before
+}

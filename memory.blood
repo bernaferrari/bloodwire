@@ -1,0 +1,124 @@
+namespace loom
+
+// The startup image is part of the project. RAM writes belong to one
+// simulation instance and are discarded when simulation is reset.
+priv fn memory_at(a: Studio, id: u64, address: u64) -> Signal {
+    let part=a.p.sheets[a.sheet].parts[id]
+    let initial=Signal { value:(part.data.get(address) ?? 0) & mask_bits(part.bits) }
+    if id>=a.sim.nodes.len() { return initial }
+    a.sim.nodes[id].memory.lookup(address) ?? initial
+}
+priv fn memory_browser(a: Studio,mut v: ui.View<Msg>) {
+    if a.selected.len()!=1 { return }
+    let id=a.selected[0]
+    let part=a.p.sheets[a.sheet].parts[id]
+    let current=incoming(a.sim,id,0)
+    let length: u64=1<<part.ports
+    let first=(a.address/8)*8
+    let last=std.num.min(length,first+8)
+    v.row("pages",ui.Box { h:fixed(35.0),align:.Center,gap:6.0 }) { mut v =>
+        icon(mut v,"previous","chevron.left","Previous addresses",false,.Act("Memory previous"))
+        action(mut v,"jump","Go to address",false,.Act("Go to address"))
+        icon(mut v,"next","chevron.right","Next addresses",false,.Act("Memory next"))
+        spring(mut v)
+        sub(mut v,"stats","$first–${last-1} of $length")
+    }
+    v.col("grid",ui.Box { pad:ui.Insets.all(6.0),style:card(mut v,CANVAS,8.0,HAIR),gap:1.0 }) { mut v =>
+        v.row("header",ui.Box { h:fixed(27.0),align:.Center,pad:ui.Insets.xy(8.0,0.0) }) { mut v =>
+            for title in ["Address","Startup","Live"] {
+                v.row(title,ui.Box { w:fixed(if title=="Address" { 97.0 } else { 155.0 }) }) { mut v => sub(mut v,"title",title) }
+            }
+        }
+        for j in first..last {
+            let startup=(part.data.get(j) ?? 0) & mask_bits(part.bits)
+            let live=memory_at(a,id,j)
+            let reading=current.known && current.value==j
+            let digits=(part.bits+3)/4
+            v.row("addr$j",ui.Box { h:fixed(30.0),align:.Center,pad:ui.Insets.xy(8.0,0.0),style:hot(mut v,reading) }) { mut v =>
+                v.row("loc",ui.Box { w:fixed(97.0) }) { mut v =>
+                    word(mut v,"offset",std.text.fmt_hex_u64_upper(j,4),13.0,if reading { ACCENT } else { MUTED },ui.FACE_MONO)
+                }
+                v.row("initial",ui.Box { w:fixed(155.0) }) { mut v =>
+                    word(mut v,"word",std.text.fmt_hex_u64_upper(startup,digits),13.0,SOFT,ui.FACE_MONO)
+                }
+                word(mut v,"value",if live.known { std.text.fmt_hex_u64_upper(live.value,digits) } else { formatted(live,16) },13.0,if live.known && live.value==startup { SOFT } else { ink_for(live) },ui.FACE_MONO)
+            }
+            v.on_click(.Pick("Edit word",j))
+            v.describe_click_label("Edit startup word at address $j")
+        }
+    }
+    sub(mut v,"tip","Hexadecimal values. Click a row to edit its startup word.")
+    v.row("actions",ui.Box { gap:7.0,h:fixed(36.0),align:.Center }) { mut v =>
+        action(mut v,"image","Edit image",false,.Act("Memory"))
+        action(mut v,"load","Load hex",false,.Act("Load hex"))
+        action(mut v,"dump","Save live hex",false,.Act("Save hex"))
+    }
+}
+priv fn memory_hex(a: Studio,id: u64) -> str {
+    let part=a.p.sheets[a.sheet].parts[id]
+    let text=""
+    for addr in 0..(1u64<<part.ports) {
+        let word=memory_at(a,id,addr)
+        if !word.known { return "" }
+        std.text.push_hex_u64_upper(mut text,word.value,(part.bits+3)/4)
+        text.push(if addr%8==7 { "\n" } else { " " })
+    }
+    move text
+}
+priv fn decode_memory(part: Part, raw: str) -> Option<Vec<u64>> {
+    let size: u64=1<<part.ports
+    let words: Vec<u64>=[]
+    let cursor: u64=0
+    for line in raw.lines() {
+        let text=line.split("//")[0].split("#")[0].trim()
+        for item in text.replace("\t"," ").replace(","," ").split(" ") {
+            if item=="" { continue }
+            let at=item.starts_with("@")
+            let start: u64=if at { 1 } else if item.starts_with("0x") || item.starts_with("0X") { 2 } else { 0 }
+            let val=std.num.parse_u64_radix(item[start..item.len()],16) ?? return .None
+            if at {
+                if val>=size { return .None }
+                cursor=val
+            } else {
+                if cursor>=size || val>mask_bits(part.bits) { return .None }
+                if words.len()<=cursor {
+                    words.reserve(cursor+1-words.len())
+                    while words.len()<=cursor { words.push(0) }
+                }
+                words[cursor]=val
+                cursor+=1
+            }
+        }
+    }
+    if words.is_empty() { return .None }
+    .Some(move words)
+}
+priv fn memory_io(mut a: Studio, load: bool) needs { ui.desktop.Host, std.sys.Fs } {
+    if a.selected.len()!=1 { return }
+    let id=a.selected[0]
+    if !(a.p.sheets[a.sheet].parts[id].kind is "ram" | "rom") { return }
+    if load {
+        let opts=ui.desktop.OpenFileOptions { title:.Some("Load a hexadecimal memory image") }
+        let .Ok(choice)=try ui.desktop.open_files(opts) else { a.report(["The open dialog is unavailable."]); return }
+        let paths=choice ?? return
+        if paths.is_empty() { return }
+        let .Ok(info)=try std.sys.Fs.stat(paths[0]) else { a.report(["Memory image unavailable."]); return }
+        if info.len>MAX_DOCUMENT { a.report(["Memory image exceeds 16 MiB."]); return }
+        let raw=std.sys.Fs.read_text(paths[0]) ?? { a.report(["Select a UTF-8 text file of hexadecimal words."]); return }
+        let .Some(words)=decode_memory(a.p.sheets[a.sheet].parts[id],raw) else {
+            a.report(["Invalid memory image.","Check the hexadecimal values, address range and word size."])
+            return
+        }
+        a.checkpoint()
+        a.p.sheets[a.sheet].parts[id].data=move words
+        a.refresh()
+        a.address=0
+    } else {
+        let text=memory_hex(a,id)
+        if text=="" { a.report(["This memory contains unknown values."]); return }
+        let opts=ui.desktop.SaveFileOptions { title:.Some("Save current memory contents"),default_name:.Some("Memory.hex"),allowed_extensions:["hex"] }
+        let .Ok(choice)=try ui.desktop.save_file(opts) else { a.report(["The save dialog is unavailable."]); return }
+        let path=choice ?? return
+        if (try std.sys.Fs.write_atomic(path,text)).is_err() { a.report(["Could not save the memory image."]) }
+    }
+}
