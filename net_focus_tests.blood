@@ -1,0 +1,40 @@
+namespace loom
+
+test "net focus crosses named tunnels and stops at a gate or another source pin" {
+    let c=Circuit { name:"Bus",parts:[
+        lab_part("input","D",0.0,0.0,2,1),lab_part("splitter","Bits",192.0,0.0,2,0),
+        lab_part("tunnel","Low",384.0,0.0,1,0),lab_part("tunnel","Low",0.0,192.0,1,0),
+        lab_part("not","Flip",192.0,192.0,1,0),lab_part("led","Z",384.0,192.0,1,0),
+        lab_part("tunnel","High",384.0,-128.0,1,0),lab_part("led","Y",576.0,0.0,1,0)
+    ],wires:[lab_wire(0,1,0),lab_wire(1,2,0),lab_wire(3,4,0),lab_wire(4,5,0),
+        Wire { src:1,pin:1,dst:6 },lab_wire(1,7,0)] }
+    let a=fresh(Project { sheets:[move c] })
+    select_wire(mut a,2)
+    assert a.net.mask==[false,true,true,false,false,true]
+    assert a.net.pins.len()==5 && a.net.pins[0]==Port { id:3,out:true }
+    select_wire(mut a,4)
+    a.act("Watch wire")
+    assert a.watch.items==[Port {id:1,pin:1,out:true}] && a.wire==NONE
+    select_wire(mut a,4)
+    a.act("Watch wire")
+    assert a.watch.items.len()==1 && a.net.mask.is_empty() && a.pane==1
+}
+
+
+test "net focus pages by pin and supports tracing multiple inputs on the same gate" {
+    let c=Circuit { name:"Loads",parts:[lab_part("input","A",0.0,0.0,1,1)] }
+    for i in 1..10u64 {
+        c.parts.push(lab_part("and","",256.0,i.to_f64()*128.0,1,0))
+        c.wires.push(lab_wire(0,i,0))
+        c.wires.push(lab_wire(0,i,1))
+    }
+    let a=fresh(Project { sheets:[move c] })
+    select_wire(mut a,16)
+    assert a.net.pins.len()==19 && a.net.pins[1].id==9
+    for _ in 0..6 { a.act("Net next") }
+    assert a.net.page==3
+    a.act("Net prev")
+    assert a.net.page==2
+    a.act("Delete")
+    assert a.net.pins.is_empty() && a.p.sheets[0].wires.len()==17
+}

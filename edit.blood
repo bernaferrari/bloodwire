@@ -15,15 +15,21 @@ priv fn default_part(kind: str, pt: Pt) -> Part {
     Part { kind: kind.clone(), x: snap(pt.x), y: snap(pt.y), bits, ports:if kind is "signext" | "zeroext" | "slice" { 4 } else { 2 }, label: move label }
 }
 
+priv fn label_new(c:Circuit,mut n:Part) {
+    if n.kind!="input" && n.kind!="output" { return }
+    let used=Set.new<str>()
+    for m in c.parts { if m.kind==n.kind { let _=used.insert(m.label.clone()) } }
+    let num:u64=1
+    let prefix=if n.kind=="input" { "In" } else { "Out" }
+    while used.contains("$prefix $num") { num+=1 }
+    n.label="$prefix $num"
+}
+
 pub fn Studio.place(mut a: Studio, at: Pt, again: bool) {
     let n = default_part(a.tool,at)
     if n.kind == "chip" { n.chip = a.ic }
     let id = a.p.sheets[a.sheet].parts.len()
-    if n.kind=="input" || n.kind=="output" {
-        let num: u64 = 1
-        for m in a.p.sheets[a.sheet].parts { if n.kind==m.kind { num+=1 } }
-        n.label = if n.kind=="input" { "In $num" } else { "Out $num" }
-    }
+    label_new(a.p.sheets[a.sheet],mut n)
     a.checkpoint()
     a.p.sheets[a.sheet].parts.push(move n)
     a.selected = [id]
@@ -63,13 +69,24 @@ pub fn Studio.connect(mut a: Studio, end: Port) {
     a.refresh()
 }
 
+priv fn marked_ids(count:u64,ids:Vec<u64>) -> Vec<bool> {
+    let mask=Vec.filled<bool>(count,false)
+    for i in ids { if i<count { mask[i]=true } }
+    move mask
+}
+
 pub fn Studio.nudge(mut a: Studio, dx: f64, dy: f64) {
+    if dx==0.0 && dy==0.0 { return }
     for i in a.selected {
         a.p.sheets[a.sheet].parts[i].x += dx
         a.p.sheets[a.sheet].parts[i].y += dy
     }
+    if dx==0.0 { return }
+    let marked=if a.selected.len()>8 { marked_ids(a.p.sheets[a.sheet].parts.len(),a.selected) } else { [] }
     for w in mut a.p.sheets[a.sheet].wires {
-        if w.bend != 0.0 && a.selected.contains(w.src) && a.selected.contains(w.dst) { w.bend += dx }
+        if w.bend==0.0 { continue }
+        let both=if marked.is_empty() { a.selected.contains(w.src) && a.selected.contains(w.dst) } else { marked[w.src] && marked[w.dst] }
+        if both { w.bend += dx }
     }
 }
 
@@ -87,6 +104,7 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
     match e.kind {
         .Down { button, clicks } => {
             a.moved = false
+            a.drag_edit = false
             a.anchor = pt
             a.origin = loc
             if button != .Left || a.hand || e.mods.opt {
@@ -132,9 +150,18 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
                     a.drag=.Route
                     return
                 }
+                if a.find_wire(pt)!=NONE { a.toast="Choose a segment away from the crossing"; return }
+                a.drag=.Box
+                return
             }
-            if !e.mods.shift { a.deselect() }
-            a.wire = a.find_wire(pt)
+            a.deselect()
+            let line=a.find_wire(pt)
+            if clicks>1 && line!=NONE && !unique_branch(a,pt,line) {
+                a.toast="Double-click a single branch away from the crossing"
+                return
+            }
+            select_wire(mut a,line)
+            if clicks>1 { quick_open(mut a,pt,Port {},a.wire); return }
             if a.wire != NONE { a.drag = .Bend; return }
             a.drag = .Box
         }
@@ -143,17 +170,23 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
             let dx = loc.x-a.origin.x
             let dy = loc.y-a.origin.y
             if !a.moved && dx*dx+dy*dy < 12.0 { return }
-            if !a.moved && (a.drag == .Move || a.drag == .Bend) { a.checkpoint() }
             a.moved = true
             match a.drag {
                 .Move => {
                     let sx = snap(pt.x-a.anchor.x)
                     let sy = snap(pt.y-a.anchor.y)
+                    if sx==0.0 && sy==0.0 { return }
+                    if !a.drag_edit { a.checkpoint(); a.drag_edit=true }
                     a.nudge(sx,sy)
                     a.anchor.x += sx
                     a.anchor.y += sy
                 }
-                .Bend => if a.wire != NONE { a.p.sheets[a.sheet].wires[a.wire].bend = snap(pt.x) }
+                .Bend => if a.wire != NONE {
+                    let bend=snap(pt.x)
+                    if a.p.sheets[a.sheet].wires[a.wire].bend==bend { return }
+                    if !a.drag_edit { a.checkpoint(); a.drag_edit=true }
+                    a.p.sheets[a.sheet].wires[a.wire].bend=bend
+                }
                 .Pan => {
                     a.center.x -= dx/a.scale
                     a.center.y -= dy/a.scale
@@ -164,18 +197,25 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
         }
         .Up { .. } => {
             if a.drag == .Route && a.hover.id!=NONE && a.link!=a.hover { a.connect(a.hover) }
+            else if a.drag==.Route && a.moved && a.hover.id==NONE && a.link.id!=NONE &&
+                loc.x>0.0 && loc.x<a.w && loc.y>0.0 && loc.y<a.h && a.find_part(pt)==NONE && a.find_wire(pt)==NONE {
+                let end=a.link
+                quick_open(mut a,pt,end,NONE)
+            }
             if a.drag == .Box && a.moved {
                 let parts = a.p.sheets[a.sheet].parts
+                let already=marked_ids(parts.len(),a.selected)
                 for i in 0..parts.len() {
                     let n = parts[i]
-                    if between(n.x,pt.x,a.anchor.x,0.0) && between(n.y,pt.y,a.anchor.y,0.0) && !a.selected.contains(i) { a.selected.push(i) }
+                    if between(n.x,pt.x,a.anchor.x,0.0) && between(n.y,pt.y,a.anchor.y,0.0) && !already[i] { a.selected.push(i) }
                 }
             }
             if a.drag == .Button { a.release_buttons() }
             if a.drag == .Move && !a.moved && a.selected.len()==1 && !e.mods.shift {
                 let i = a.selected[0]
                 let n = a.p.sheets[a.sheet].parts[i]
-                if n.kind == "input" {
+                if n.kind=="input" && n.bits>1 { a.inspector=true; a.cycling=false }
+                else if n.kind == "input" {
                     let value = if n.value >= mask_bits(n.bits) { 0u64 } else { n.value+1 }
                     a.cycling = false
                     a.p.sheets[a.sheet].parts[i].value = value
@@ -205,8 +245,9 @@ pub fn Studio.release_buttons(mut a: Studio) {
 priv fn subset(c: Circuit, keep: Vec<u64>, invert: bool) -> (Circuit, Vec<u64>) {
     let out = Circuit { name: c.name.clone(), chip_title:c.chip_title.clone(), chip_color:c.chip_color, marks:c.marks.clone() }
     let ids: Vec<u64> = []
+    let marked=marked_ids(c.parts.len(),keep)
     for i in 0..c.parts.len() {
-        if keep.contains(i) != invert {
+        if marked[i] != invert {
             ids.push(out.parts.len())
             out.parts.push(c.parts[i].clone())
         } else { ids.push(NONE) }
@@ -232,21 +273,33 @@ pub fn Studio.copy_parts(mut a: Studio) {
     let (copy,_) = subset(a.p.sheets[a.sheet],a.selected,false)
     a.clipboard = move copy
 }
-priv fn can_add(p: Project, parent: u64, target: u64) -> bool {
-    let stack: Vec<u64> = [target]
-    let seen: Set<u64> = Set.new()
-    while !stack.is_empty() {
-        let i = stack.pop() ?? break
-        if i == parent || i >= p.sheets.len() { return false }
-        if !seen.insert(i) { continue }
-        for n in p.sheets[i].parts { if n.kind == "chip" { stack.push(n.chip) } }
+// Visit the ancestors once after a structural edit. Neither drawing the
+// library nor typing into Quick add needs to traverse chip definitions.
+priv fn available_chips(p:Project,parent:u64) -> Vec<bool> {
+    let count=p.sheets.len()
+    let allowed=Vec.filled<bool>(count,true)
+    allowed[parent]=false
+    if count==1 { return move allowed }
+    let users:Vec<Vec<u64>>=[]
+    for _ in 0..count { users.push([]) }
+    for i in 0..count {
+        for n in p.sheets[i].parts {
+            if n.kind=="chip" && n.chip<count { users[n.chip].push(i) }
+        }
     }
-    true
+    let stack:Vec<u64>=[parent]
+    while !stack.is_empty() {
+        let child=stack.pop() ?? break
+        for i in users[child] {
+            if allowed[i] { allowed[i]=false; stack.push(i) }
+        }
+    }
+    move allowed
 }
 pub fn Studio.paste_parts(mut a: Studio) {
     if a.clipboard.parts.is_empty() { return }
     for n in a.clipboard.parts {
-        if n.kind == "chip" && !can_add(a.p,a.sheet,n.chip) { a.toast = "That would create a recursive chip"; return }
+        if n.kind == "chip" && (n.chip>=a.available.len() || !a.available[n.chip]) { a.toast = "That would create a recursive chip"; return }
     }
     a.checkpoint()
     a.clear_tool()
@@ -307,8 +360,9 @@ pub fn Studio.tap_wire(mut a:Studio,pt:Pt) -> Port {
     let bend=0.0
     let tol=std.num.clamp(6.0/a.scale,3.0,16.0)
     let c=a.p.sheets[a.sheet]
+    let index=route_index(a.p,c)
     for w in c.wires {
-        let r=wire_route(a.p,c,w)
+        let r=wire_route_in(a.p,c,w,index)
         for j in 1..r.count {
             let u=r.points[j-1]
             let v=r.points[j]
@@ -316,7 +370,9 @@ pub fn Studio.tap_wire(mut a:Studio,pt:Pt) -> Port {
             let driver=Port { id:w.src,out:true,pin:w.pin }
             if tap.id!=NONE && tap!=driver { return Port {} }
             tap=driver
-            bend=if u.x==v.x { u.x } else if j==1 { snap(pt.x) } else { u.x }
+            // A single bend cannot describe the far side of a detour.
+            // Let the router find a clear path from the original driver.
+            bend=if j>1 && r.count>4 { 0.0 } else if u.x==v.x { u.x } else if j==1 { snap(pt.x) } else { u.x }
             break
         }
     }

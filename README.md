@@ -35,11 +35,14 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 | Gesture | Result |
 | --- | --- |
 | Drag a component from the library, or click it and then click the grid | Place it on a 16-point grid. Hold Shift on placement for another copy. |
+| A, double-click the grid or click + beside Components | Search with **Quick add**. Use ↑ and ↓ to pick a match, Return to place it or Esc to cancel. |
+| Drag a pin onto empty space | Choose a compatible part or chip. Bitloom places it, matches the bus width and connects it in one undoable edit. |
+| Double-click a wire | Insert a component on that branch. Pick a segment away from a crossing. |
 | ⌘K / ⌘F | Search the parts library or find labels, chips and parts across every sheet. Press Return to jump to a match. |
 | Hover over a pin | See its name, direction, width and value. |
 | Drag pin to pin, or click both ends | Connect in either direction. Connecting to an occupied input replaces its previous source. |
 | Drag a wire | Adjust its bend. Select it to reset the bend or delete the connection. |
-| Click an input | Flip one bit or advance a bus value. Shift-click to inspect or edit the input. |
+| Click an input | Toggle a single bit or open the bit editor for a bus. Shift-click to select without toggling. |
 | Drag on the background or Shift-click | Select several components. |
 | R, arrow keys, ⌘D, Delete | Rotate, nudge, duplicate or remove the selection. |
 | ⌘C / ⌘X / ⌘V | Copy, cut or paste a selection with its internal wires. |
@@ -54,6 +57,24 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 | Esc | Close a dialog, cancel wiring or return to analysis. |
 
 The checkmark beside the simulation controls runs **Check circuit**. Select an issue to center its component. Pin values use green for high, blue-gray for low, X for unknown, Z for high impedance and ! for faults. Signal colors are paired with numeric values at the terminals.
+
+## Follow a signal
+
+Click the wire from **A** to **XOR** in the half adder. The selected branch turns orange. The branch to **AND** turns blue. The inspector lists the pins on both routes. Click any row to jump to that component, or **Watch signal** to follow the selected output in Trace. Matching named tunnels connect across the sheet. Separate pins of a splitter stay independent.
+
+| Insert a gate on one branch | Find every pin on the signal |
+| --- | --- |
+| ![Quick add lists compatible gates and the pins that will connect](docs/images/quick.png) | ![A drives both XOR and AND, with each branch highlighted](docs/images/network.png) |
+
+Automatic wires detour around parts and notes when the router finds a clear path. Dragging a wire sets a manual bend. Choose **Reset bend** to let the router take over again.
+
+## Edit a bus
+
+Open **Examples → Four-bit ALU** and click **A**. Flip bit 3 to change the initial `0101` to `1101`. The same word reads as unsigned 13 and signed −3. Click the hex value to type `-3`, `0xD` or `0b1101`. The − and + buttons wrap at the word boundary. **Fill** sets all bits. **Invert** flips them.
+
+![The four-bit ALU with an editable row of bits and signed and unsigned readouts for A](docs/images/bus.png)
+
+Input edits take effect live and preserve clock state and trace history. Constant edits change the design and support Undo. Select a wire, probe or display to inspect a bus without changing it. The readout distinguishes individual unknown bits (`X`), a floating bus (`Z`) and faults (`!`).
 
 ## Work with reusable chips
 
@@ -81,7 +102,9 @@ Choose **Formula**, enter `Vote = (A & B) | (B & C) | (A & C)` and press Return.
 | --- | --- |
 | ![Karnaugh map of the sum and carry functions of a full adder](docs/images/map.png) | ![Tiny CPU timing trace with program counter, operand and accumulator buses](docs/images/trace.png) |
 
-**Trace** records settled samples, with hexadecimal values on buses. VCD export uses synthetic sample spacing. Select a component, pick a pin and choose **Watch**. In Trace, set **Pause at value** for a breakpoint. To look for a glitch between two steady states, open **Project → Gate timing**. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
+Clocked circuits open in **Trace**. Hover over a waveform to read all lanes at the same sample. Click twice to mark A and B and see each signal’s transitions and value change. Clear the markers with **×** to follow new samples. Trace records settled values, with hexadecimal words on buses. VCD export uses synthetic sample spacing.
+
+Select a component, pick a pin and choose **Watch**. In Trace, set **Pause at value** for a breakpoint. To look for a glitch between two steady states, open **Project → Gate timing**. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
 
 ## Work with bytes and hardware
 
@@ -103,9 +126,9 @@ Fix a carry line, build XOR from four NAND gates, count votes, select a channel 
 
 The chevron next to **Bitloom** opens the project menu. Use **⌘S** to save a native `.bitloom` design. **⌘O** also opens individual Forge projects, supported `.circ` circuit XML, binary `.pla` covers and combinational Verilog and VHDL subsets as copies. A failed import leaves the current design intact. Save and recovery writes use atomic replacement.
 
-Switching projects prompts you to save design edits. **Save as** keeps the new destination across undo and redo. Closing the window leaves recovery to the local copy.
+**Recent files** lists the last ten designs opened, imported or saved. Closing the window or switching projects prompts you to save design edits. Unsaved HDL source has its own close prompt. **Save as** keeps the new destination across undo and redo.
 
-The editor keeps one local recovery copy after design edits. Choose **Recover last workspace** to open it as a copy. On macOS it lives in `~/Library/Application Support/Bitloom Blood/Recovery.bitloom`. A later editing session can replace it. Save named projects for permanent storage. Simulation history and live RAM writes are transient.
+**Recover last workspace** opens a copy of the latest usable snapshot. Bitloom keeps two snapshots shared across projects. They cover circuit designs only. Save named projects and HDL files for permanent storage. Simulation history and live RAM writes are transient. See [Files and recovery](docs/Files.md) for storage paths and fallback behavior.
 
 ## Headless tools
 

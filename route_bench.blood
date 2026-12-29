@@ -1,0 +1,27 @@
+namespace loom
+
+// One full routing pass, including the spatial index. A quarter of the
+// wires cross an unrelated buffer and the remaining three quarters run
+// directly between their terminals. Setup stays outside the timed loop.
+pub fn bench_route_sheet512(mut b: std.perf.Bencher) -> u64 {
+    let c = Circuit { name:"Routing" }
+    for i in 0..512 {
+        let x = (i % 16).to_f64() * 576.0
+        let y = (i / 16).to_f64() * 192.0
+        let src = c.parts.len()
+        c.parts.push(Part {kind:"input", x, y})
+        c.parts.push(Part {kind:"output", x:x+384.0, y})
+        if i % 4 == 0 { c.parts.push(Part {kind:"buffer", x:x+192.0, y}) }
+        c.wires.push(Wire {src, dst:src+1})
+    }
+    let p = Project { sheets: [move c] }
+    let total: u64 = 0
+    while b.step() {
+        let index = route_index(p,p.sheets[0])
+        for w in p.sheets[0].wires {
+            let path = wire_route_in(p,p.sheets[0],w,index)
+            total += path.count
+        }
+    }
+    total
+}

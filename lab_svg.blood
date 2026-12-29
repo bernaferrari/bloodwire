@@ -51,13 +51,13 @@ priv fn svg_name(p: Project, a: Part) -> str {
     kind_title(a.kind)
 }
 
-priv fn svg_net(mut doc: str, p: Project, c: Circuit, s: Sim, index: u64, mut seen: Map<DriverPin, u64>) {
+priv fn svg_net(mut doc: str, p: Project, c: Circuit, s: Sim, index: u64, paths: Vec<WireRoute>, mut seen: Map<DriverPin, u64>) {
     let w = c.wires[index]
     if w.src >= c.parts.len() || w.dst >= c.parts.len() { return }
     let src = c.parts[w.src]
     let dst = c.parts[w.dst]
     if w.pin >= outputs(p, src) || w.slot >= inputs(p, dst) { return }
-    let route=wire_route(p,c,w)
+    let route=paths[index]
     let l=route.points[0]
     let y=svg_number(l.y)
     let v = signal(s, w.src, w.pin)
@@ -75,7 +75,7 @@ priv fn svg_net(mut doc: str, p: Project, c: Circuit, s: Sim, index: u64, mut se
     doc.push("<path d='M${svg_number(l.x)} $y$path' fill='none' stroke='$ink' stroke-width='$thick'$dash/>")
     let key=DriverPin { src:w.src,pin:w.pin }
     if seen.lookup(key) is .Some(prev) {
-        let earlier=wire_route(p,c,c.wires[prev])
+        let earlier=paths[prev]
         if branch_at(earlier,route) is .Some(pt) {
             doc.push("<circle cx='${svg_number(pt.x)}' cy='${svg_number(pt.y)}' r='4' fill='$ink'/>")
         }
@@ -246,10 +246,25 @@ pub fn schematic_svg(p: Project, sheet: u64, s: Sim) -> str {
         top = std.num.min(top, a.y - dy)
         bottom = std.num.max(bottom, a.y + dy + 27.0)
     }
-    for w in c.wires {
-        if w.bend == 0.0 { continue }
-        left = std.num.min(left, w.bend)
-        right = std.num.max(right, w.bend)
+    // Keep the complete detour inside the printable area. The same
+    // route also supplies the path and every fan-out junction below.
+    let obstacle_index = route_index(p,c)
+    let paths = Vec.with_capacity<WireRoute>(c.wires.len())
+    for wire in c.wires {
+        if wire.src >= c.parts.len() || wire.dst >= c.parts.len() ||
+           wire.pin >= outputs(p,c.parts[wire.src]) || wire.slot >= inputs(p,c.parts[wire.dst]) {
+            paths.push(WireRoute {})
+            continue
+        }
+        let path = wire_route_in(p,c,wire,obstacle_index)
+        for j in 0..path.count {
+            let pt = path.points[j]
+            left = std.num.min(left, pt.x)
+            right = std.num.max(right, pt.x)
+            top = std.num.min(top, pt.y)
+            bottom = std.num.max(bottom, pt.y)
+        }
+        paths.push(move path)
     }
     let dx = std.num.max(480.0, right - left + 64.0)
     let dy = bottom - top + 192.0
@@ -271,7 +286,7 @@ pub fn schematic_svg(p: Project, sheet: u64, s: Sim) -> str {
     doc.push("<path d='M28 56 H$edge M28 ${svg_number(dy - 50.0)} H$edge' stroke='#d2dbe5'/>")
     doc.push("<g transform='translate($x $y)' text-anchor='middle'>\n")
     let seen = Map.new<DriverPin, u64>()
-    for i in 0..c.wires.len() { svg_net(mut doc, p, c, s, i, mut seen) }
+    for i in 0..c.wires.len() { svg_net(mut doc, p, c, s, i, paths, mut seen) }
     for i in 0..c.parts.len() { svg_component(mut doc, p, c.parts[i], s, i) }
     let footer = svg_number(dy - 20.0)
     doc.push("</g><g font-size='12' transform='translate(0 $footer)'>")

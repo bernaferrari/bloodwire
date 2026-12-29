@@ -50,3 +50,18 @@ test "deleting a chip interface invalidates copied pin references and keeps pare
     a.restore(false)
     assert write_project(a.p)==write_project(example(1))
 }
+
+test "branch and insert gestures at a crossing leave both signals alone" {
+    let a=fresh(example(0))
+    let at=a.screen(Pt { x:192.0,y:176.0 })
+    let to=a.screen(Pt { x:224.0,y:240.0 })
+    let before=write_project(a.p)
+    let event=mouse_event(.Down { button:.Left,clicks:1 },at)
+    event.mods.shift=true
+    a.pointer(event)
+    a.pointer(mouse_event(.Move,to))
+    a.pointer(mouse_event(.Up { button:.Left },to))
+    assert !a.dirty && a.wire==NONE && write_project(a.p)==before
+    a.pointer(mouse_event(.Down { button:.Left,clicks:2 },at))
+    assert a.wire==NONE && a.modal=="" && a.toast.contains("crossing")
+}

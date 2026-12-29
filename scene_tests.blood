@@ -489,3 +489,81 @@ test "a delayed host frame stops on the watched row without skipping over it" {
     let _=play_frame(mut a,d,0,4*d)
     assert a.current_row()==0 && !a.cycling && a.watch.hit
 }
+
+test "dragging from a bus into space searches and connects the new part under one undo" {
+    let t=scene_session(example(2),1024.0,660.0)
+    let r=t.rect("body/center/board")
+    let pin=t.app.screen(t.app.point(Port { id:0,out:true }))
+    let x=r.x+pin.x.to_f32()
+    let y=r.y+pin.y.to_f32()
+    let u=x+90.0
+    let v=y-80.0
+    t.send(.Move { x,y })
+    t.send(.Down { x,y })
+    t.send(.Move { x:u,y:v })
+    t.send(.Up { x:u,y:v })
+    assert t.app.modal=="Quick add" && t.app.quick.bits==4
+    t.send(.Commit { text:"probe" })
+    assert t.app.quick.rows[0].part.kind=="probe"
+    t.send(.Key { key:.Enter })
+    assert t.app.modal=="" && t.app.p.sheets[0].parts.len()==10
+    assert incoming(t.app.sim,9,0)==Signal { value:5 }
+    t.press("bar/edit/undo")
+    assert t.app.p.sheets[0].parts.len()==9
+}
+
+test "quick add from keyboard filters aliases, cycles and cancels without editing" {
+    let t=scene_session(example(1),1024.0,660.0)
+    t.send(.Key { key:.Char { ch:'a' } })
+    assert t.app.modal=="Quick add"
+    t.send(.Key { key:.Down })
+    assert t.app.quick.cursor==1
+    t.send(.Commit { text:"inverter" })
+    assert t.app.quick.cursor==0
+    assert t.app.quick.rows[0].part.kind=="not"
+    t.send(.Key { key:.Escape })
+    assert t.app.modal=="" && !t.app.dirty
+}
+
+test "clicking a multi-bit input opens the switch bank and its bits update the live four-bit ALU" {
+    let t=scene_session(example(2),1024.0,660.0)
+    t.world_click(0.0,-32.0)
+    assert t.app.selected==[0u64]
+    assert signal(t.app.sim,0,0).value==5
+    t.press("body/rightpanel/scroll/body/bitsPanel/byte0/b3")
+    assert signal(t.app.sim,0,0).value==13
+    assert incoming(t.app.sim,6,0).value==0 && incoming(t.app.sim,7,0).value==1
+    t.press("body/rightpanel/scroll/body/bitsPanel/change/op0")
+    assert signal(t.app.sim,0,0).value==0 && t.app.current_row()==6
+    t.press("body/rightpanel/scroll/body/bitsPanel/change/op2")
+    assert signal(t.app.sim,0,0).value==15
+    t.press("body/rightpanel/scroll/body/bitsPanel/word")
+    assert t.app.modal=="Value"
+}
+
+test "compact net focus exposes the driver and loads, with a direct jump into trace" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.world_click(112.0,80.0)
+    assert t.app.net.pins.len()==3 && t.app.net.mask==[true,false,true,false,false,false]
+    let routes=board_nets(t.app)
+    assert routes[2].active && routes[2].ink==ACCENT && routes[0].ink==CYAN && !routes[1].active
+    t.press("body/rightpanel/scroll/body/end2")
+    assert t.app.selected==[2u64] && t.app.center.x==304.0
+    t.app.fit()
+    t.world_click(112.0,80.0)
+    t.press("body/rightpanel/scroll/body/watchWire")
+    assert t.app.watch.items==[Port {id:0,out:true}] && t.app.wire==NONE && t.app.pane==1
+    assert t.app.undo.is_empty() && !t.app.dirty
+}
+
+test "sub-grid drag leaves redo and unsaved status untouched" {
+    let t=scene_session(example(0),1440.0,870.0)
+    t.app.tool="buffer"
+    t.app.place(Pt { x:448.0,y:304.0 },false)
+    t.app.act("Undo")
+    t.app.dirty=false
+    t.drag_grid(Pt {x:304.0},Pt {x:308.0})
+    assert !t.app.dirty && t.app.redo.len()==1 && t.app.undo.is_empty()
+    t.app.act("Redo")
+    assert t.app.p.sheets[0].parts.len()==7
+}

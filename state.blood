@@ -5,7 +5,7 @@ priv const GRID: f64 = 16.0
 
 @derive(Copy, Eq)
 pub struct Pt { x: f64 = 0.0, y: f64 = 0.0 }
-@derive(Copy, Eq)
+@derive(Copy, Eq, Hash)
 pub struct Port { id: u64 = NONE, out: bool = false, pin: u64 = 0 }
 @derive(Copy, Eq)
 priv enum Drag { Idle, Move, Pan, Box, Route, Bend, Button }
@@ -27,11 +27,13 @@ pub struct Studio {
     clipboard: Circuit = Circuit { name: "" }
     selected: Vec<u64> = []
     wire: u64 = NONE
+    net: NetFocus = NetFocus {}
     drag: Drag = .Idle
     anchor: Pt = Pt {}
     origin: Pt = Pt {}
     mouse: Pt = Pt {}
     moved: bool = false
+    drag_edit: bool = false
     branch: f64 = 0.0
     link: Port = Port {}
     hover: Port = Port {}
@@ -49,8 +51,11 @@ pub struct Studio {
     scale: f64 = 1.0
     w: f64 = 920.0
     h: f64 = 700.0
+    quick: Placement = Placement {}
+    recent: Vec<str> = []
     finder: Finder = Finder {}
     query: str = ""
+    available: Vec<bool> = []
     folded: Vec<u64> = [3,4,5,6,7]
     pane: u64 = 0
     page: u64 = 0
@@ -91,6 +96,7 @@ priv enum Msg {
 priv fn fresh(move p: Project) -> Studio {
     let a = Studio { p: move p }
     a.refresh()
+    a.default_pane()
     a.fit()
     move a
 }
@@ -98,6 +104,7 @@ priv fn fresh(move p: Project) -> Studio {
 pub fn Studio.record(mut a: Studio) { trace_record(mut a) }
 
 pub fn Studio.refresh(mut a: Studio) {
+    a.available = available_chips(a.p,a.sheet)
     a.console=Terminal {}
     a.sim = Sim {}
     settle(a.p,a.sheet,mut a.sim)
@@ -132,6 +139,11 @@ pub fn Studio.clear_tool(mut a: Studio) {
 pub fn Studio.deselect(mut a: Studio) {
     a.selected.clear()
     a.wire = NONE
+    a.net = NetFocus {}
+}
+
+priv fn Studio.default_pane(mut a:Studio) {
+    a.pane=if a.table.rows.is_empty() && !a.p.sheets[a.sheet].parts.is_empty() && a.table.error!="Add an output or probe" { 1 } else { 0 }
 }
 
 pub fn Studio.show_sheet(mut a: Studio, i: u64) {
@@ -140,8 +152,8 @@ pub fn Studio.show_sheet(mut a: Studio, i: u64) {
     a.deselect()
     a.sheet = i
     a.watch=WatchState {}
-    a.pane = 0
     a.refresh()
+    a.default_pane()
     a.fit()
 }
 
@@ -277,11 +289,13 @@ pub fn Studio.find_part(a: Studio, pt: Pt) -> u64 {
     }
     NONE
 }
-pub fn Studio.ends(a: Studio, wire: Wire) -> (Pt, Pt, f64) {
-    let parts = a.p.sheets[a.sheet].parts
-    let x = port_pos(a.p,parts[wire.src],true,wire.pin)
-    let y = port_pos(a.p,parts[wire.dst],false,wire.slot)
-    (x,y,if wire.bend == 0.0 { (x.x+y.x)*0.5 } else { wire.bend })
+priv fn unique_branch(a:Studio,pt:Pt,first:u64) -> bool {
+    let c=a.p.sheets[a.sheet]
+    let index=route_index(a.p,c)
+    for i in first+1..c.wires.len() {
+        if wire_hit(a,c.wires[i],pt,6.0/a.scale,index) { return false }
+    }
+    true
 }
 priv fn between(x: f64, l: f64, r: f64, d: f64) -> bool {
     std.num.min(l,r)-d <= x && x <= std.num.max(l,r)+d
@@ -289,8 +303,9 @@ priv fn between(x: f64, l: f64, r: f64, d: f64) -> bool {
 pub fn Studio.find_wire(a: Studio, pt: Pt) -> u64 {
     let wires = a.p.sheets[a.sheet].wires
     let tol = 6.0/a.scale
+    let index=route_index(a.p,a.p.sheets[a.sheet])
     for i in 0..wires.len() {
-        if wire_hit(a,wires[i],pt,tol) { return i }
+        if wire_hit(a,wires[i],pt,tol,index) { return i }
     }
     NONE
 }

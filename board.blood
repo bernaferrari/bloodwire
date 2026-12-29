@@ -32,7 +32,7 @@ priv fn grid_dots(a: Studio, mut v: ui.View<Msg>, size: ui.Size) {
 // The path is in world coordinates. The same vertices drive picking, previews
 // and paint so a detour never leaves an invisible clickable line behind.
 pub struct WireRoute {
-    pub points: [Pt; 6] = [Pt {}; 6]
+    pub points: [Pt; 12] = [Pt {}; 12]
     pub count: u64 = 0
 }
 
@@ -65,9 +65,7 @@ priv fn return_lane(a: f64, b: f64, h: f64, k: f64, vertical: bool) -> f64 {
     if (a-top)+(b-top) <= (bottom-a)+(bottom-b) { top } else { bottom }
 }
 
-pub fn wire_route(p: Project, c: Circuit, w: Wire) -> WireRoute {
-    let src = c.parts[w.src]
-    let dst = c.parts[w.dst]
+priv fn route_base(p: Project, src: Part, dst: Part, w: Wire) -> WireRoute {
     // Transpose into the source's local axis for north/south-facing parts.
     let vertical = src.turn%2 == 1
     let start = route_axis(port_pos(p,src,true,w.pin),vertical)
@@ -127,8 +125,8 @@ pub fn wire_route(p: Project, c: Circuit, w: Wire) -> WireRoute {
     r
 }
 
-priv fn wire_hit(a: Studio,w: Wire,pt: Pt,tol: f64) -> bool {
-    let r = wire_route(a.p,a.p.sheets[a.sheet],w)
+priv fn wire_hit(a: Studio,w: Wire,pt: Pt,tol: f64,index: RouteIndex) -> bool {
+    let r = wire_route_in(a.p,a.p.sheets[a.sheet],w,index)
     for j in 1..r.count {
         let u=r.points[j-1]
         let v=r.points[j]
@@ -226,11 +224,12 @@ priv fn route_visible(r:WireRoute,w:f64,h:f64) -> bool {
 }
 priv fn board_nets(a: Studio) -> Vec<DrawNet> {
     let circ=a.p.sheets[a.sheet]
+    let index=route_index(a.p,circ)
     let nets: Vec<DrawNet>=Vec.with_capacity(circ.wires.len())
     let seen: Map<DriverPin,u64>=Map.new()
     for i in 0..circ.wires.len() {
         let w=circ.wires[i]
-        let path=to_screen(a,wire_route(a.p,circ,w))
+        let path=to_screen(a,wire_route_in(a.p,circ,w,index))
         if !route_visible(path,a.w,a.h) { continue }
         let key=DriverPin { src:w.src,pin:w.pin }
         let prev=seen.lookup(key)
@@ -243,8 +242,10 @@ priv fn board_nets(a: Studio) -> Vec<DrawNet> {
         let bits=width(a.p,circ.parts[w.src],true,w.pin)
         let mismatch=bits!=width(a.p,circ.parts[w.dst],false,w.slot)
         let active=a.wire==i || (a.hover.id==w.src && a.hover.out && a.hover.pin==w.pin) || (a.hover.id==w.dst && !a.hover.out && a.hover.pin==w.slot)
-        let ink=if mismatch || val.fault { BAD } else if active { ACCENT } else { ink_for(val) }
-        nets.push(DrawNet { path:move path, junction, first:prev.is_none(), bits, ink, live:val.value!=0, active, floating:val.floating })
+        let linked=a.wire!=NONE && i<a.net.mask.len() && a.net.mask[i]
+        let ink=if mismatch || val.fault { BAD } else if active { ACCENT } else if linked { CYAN }
+            else if a.wire!=NONE { 0x53617bu32 } else { ink_for(val) }
+        nets.push(DrawNet { path:move path, junction, first:prev.is_none(), bits, ink, live:val.value!=0 && (a.wire==NONE || linked), active:active || linked, floating:val.floating })
     }
     move nets
 }
@@ -252,12 +253,22 @@ priv fn board_nets(a: Studio) -> Vec<DrawNet> {
 priv fn draw_nets(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
     let nets=board_nets(a)
     let z=std.num.clamp(a.scale.to_f32(),0.55,2.0)
-    // A six-point return route can take 9 strokes per pass. Leave room
-    // for hover arrows and junctions under the native 256-stroke cap.
+    // Batch by stroke cost. A long detour can use two passes of 21
+    // strokes each, while most short runs use one straight segment.
     let from: u64=0
     while from<nets.len() {
+        let end=from
+        let budget:u64=0
+        while end<nets.len() {
+            let route=nets[end]
+            let runs=2*std.num.max(2u64,route.path.count)-3
+            let strokes=if route.live || route.active { runs*2+4 } else { runs+2 }
+            if budget+strokes>248 { break }
+            budget+=strokes
+            end+=1
+        }
         v.canvas("net$from",size) { mut c,_ =>
-            for i in from..std.num.min(nets.len(),from+11) {
+            for i in from..end {
                 let net=nets[i]
                 let thick=if net.bits>1 { 4.6f32 } else { 2.5f32 }
                 if net.live || net.active {
@@ -276,7 +287,7 @@ priv fn draw_nets(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
                 }
             }
         }
-        from+=11
+        from=end
     }
     for i in 0..nets.len() {
         let net=nets[i]
@@ -432,15 +443,7 @@ priv fn wire_preview(a: Studio,mut c: ui.canvas.Ctx,cursor: Pt) {
         paint_route(mut c,path,stroke(ink,if bits>1 { 4.5 } else { 2.5 }))
         route_arrow(mut c,path,ink)
     } else {
-        let p=a.screen(a.point(a.link))
-        let r=WireRoute {}
-        let mid=if a.branch!=0.0 { a.screen(Pt { x:a.branch }).x } else { (p.x+cursor.x)*0.5 }
-        let start=if a.link.out { p } else { cursor }
-        let end=if a.link.out { cursor } else { p }
-        route_point(mut r,start)
-        route_point(mut r,Pt { x:mid,y:start.y })
-        route_point(mut r,Pt { x:mid,y:end.y })
-        route_point(mut r,end)
+        let r=route_cursor(a,cursor)
         paint_route(mut c,r,stroke(ACCENT,2.5))
         route_arrow(mut c,r,ACCENT)
     }
@@ -452,8 +455,7 @@ priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
         draw_nets(a,mut v,size)
         let parts=a.p.sheets[a.sheet].parts
         if a.selected.len()>8 {
-            let marked=Vec.filled<bool>(parts.len(),false)
-            for id in a.selected { if id<marked.len() { marked[id]=true } }
+            let marked=marked_ids(parts.len(),a.selected)
             for i in 0..parts.len() { draw_part(a,mut v,size,i,parts[i],marked[i]) }
         } else {
             for i in 0..parts.len() { draw_part(a,mut v,size,i,parts[i],a.selected.contains(i)) }

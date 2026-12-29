@@ -130,13 +130,20 @@ The map takes two to six single-bit inputs. With five or six inputs, the leading
 
 ## Inspect a trace
 
-Open **Tiny CPU**, select **Trace**, and step the clock. Read each single-bit signal as a square wave. A bus shows the hexadecimal word between transitions. Orange marks changes, and the value at the right of each name is the last value in the visible window. Click the signal to inspect the component. Use the arrows to move through earlier and later samples. Browsing pauses playback. New events return the view to the latest sample.
+Open **Tiny CPU**, select **Trace** and step the clock several times. Read single-bit signals as square waves and bus words in hexadecimal. Hover over any waveform to inspect the same sample in every lane. The signal name still opens the component inspector. Page arrows show earlier or later samples and pause playback.
 
-Each sample records a settled circuit state. Manual changes and clock steps each add samples, regardless of how long you wait between them. Editing the circuit or switching sheets starts a new history. The trace retains the last 128 samples of the first 128 parts. Each component contributes its first output, or its observed input for displays and output pins.
+### Compare two samples
 
-For a custom list, select any component, choose a pin in the inspector and click **Watch**. Pick up to 128 signals from anywhere on the sheet. Move an important signal to the top of Trace and use **Pause at value** to stop playback on a specific known word. Run again to continue. The trigger rearms after the value changes. Reset keeps these settings. Switching sheets or deleting parts clears the list.
+1. Click a waveform to pin **A** in orange. Playback pauses. The pin button also marks the last visible sample.
+2. Hover over another column to preview **B** in blue. Click to hold it. The same two markers appear in every visible lane, including watched chip outputs. Move across a waveform to preview a different B, then move away to restore the pinned pair.
+3. The signed sample difference is B minus A. A negative difference means B came earlier. The changed count compares the two endpoints. Each lane shows the two values and counts transitions between them, so a pulse can register two transitions even when the endpoints agree. Bus differences use unsigned endpoint values and a signed decimal difference when space permits.
+4. Use the arrows beside A and B to move B one sample at a time. Pin A on one page and B on another to measure across pages. Click B again to remove it or A to clear the pair. The **×** button clears both markers and returns to the newest page.
 
-**Save VCD** writes the retained history, including samples outside the visible window. Sample numbers start at zero in the exported window. One synthetic nanosecond separates successive samples so a waveform viewer can display them. Those intervals carry no physical timing information. Faults export as `x`, floating signals as `z`, and partly unknown words preserve the unknown bit positions.
+Each sample records one settled circuit state. Manual changes and clock steps each add samples regardless of how long you wait between them. Editing the circuit or switching sheets starts a new history. The trace retains the latest 128 samples. Sample numbers stay attached to their original events as the history rolls. A pin expires when its event leaves the history. If A expires first, B becomes the new A.
+
+Automatic recording follows the first 128 parts. Each contributes its first output, or its observed input for displays and output pins. For a custom list, select a component, choose a pin and click **Watch**. Pick up to 128 signals anywhere on the sheet. Move an important signal to the top and use **Pause at value** to stop playback on a known word. The trigger rearms after the value changes. Reset keeps these settings. Switching sheets or deleting parts clears the list.
+
+**Save VCD** writes the complete retained history, including samples outside the visible window. Cursor positions do not trim the export. VCD numbers restart at zero at the first retained sample. One synthetic nanosecond separates successive samples for waveform viewers. The spacing carries no physical timing information. Faults export as `x`, floating signals as `z`, and partly unknown words preserve the unknown bit positions.
 
 ## Connect a keyboard and terminal
 

@@ -22,18 +22,21 @@ pub fn main() -> u8 {
         }
         let a=fresh(example(sample))
         if path!="" {
-            let raw=std.sys.Fs.read_text(path) ?? return 2
-            let opened=read_design(raw,path)
-            if opened.error!="" || opened.project.sheets.is_empty() { std.sys.Stdio.eprintln(opened.error); return 2 }
-            a=fresh(move opened.project)
-            if opened.native && path.ends_with(".bitloom") { a.file=path.clone() }
+            let ok=a.open_initial(path)
+            if !ok && image_path!="" { std.sys.Stdio.eprintln(a.info[0]); return 2 }
         }
         let size=viewport(a,ui.Size { w:width,h:height })
         a.w=size.w.to_f64()
         a.h=size.h.to_f64()
         a.fit()
-        if mode=="Trace" { a.pane=1; for _ in 0..16u64 { a.advance() } }
+        if mode=="Trace" || mode=="Cursors" {
+            a.pane=1
+            for _ in 0..16u64 { a.advance() }
+            if mode=="Cursors" { a.choose("Trace mark",10); a.choose("Trace mark",15) }
+        }
+        else if mode=="Signal" { select_wire(mut a,0) }
         else if mode=="Gate timing" || mode=="HDL editor" || mode=="Build from table" || mode=="FPGA export" { a.act(mode) }
+        else if mode=="Quick add" { quick_open(mut a,a.center,Port {},if a.p.sheets[0].wires.is_empty() { NONE } else { 0 }) }
         else if mode=="Find in project" { a.act(mode); a.draft="adder"; find_collect(mut a) }
         else if mode=="VHDL" { a.act("HDL editor"); a.choose("HDL",11) }
         else if mode=="Terminal" { a.act(mode); a.choose("Terminal",7); a.choose("Terminal",4); while a.playing { a.advance() } }
@@ -74,19 +77,25 @@ pub fn main() -> u8 {
         let message=""
         let shown=last
         let folder=recovery_folder()
+        a.load_recents(folder,path)
         let backed=last
         let title=""
         loop {
             let into:[ui.engine.HostEvent]=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,48)
             let interval=play_interval(a)
             let wait: u64=if scene.wants_frame() { 1 } else { play_wait(interval,std.perf.now_ns()-last) }
-            if !win.poll_inputs_with(wait,mut into,mut scene,mut a,ui.OutlineText {},draw,update) { break }
+            if !win.poll_inputs_with(wait,mut into,mut scene,mut a,ui.OutlineText {},draw,update) {
+                if !a.confirm_close() { break }
+                scene.invalidate()
+            }
             let now=std.perf.now_ns()
             if a.request=="HDL paste" || a.request=="HDL copy" { hdl_clipboard(mut a,win); scene.invalidate() }
+            if a.request=="Close" { break }
             if a.request!="" {
                 a.file_request(folder)
                 scene.invalidate()
             }
+            if a.request=="Close" { break }
             hdl_resume(mut a,mut scene,mut win)
             if a.recovery && now-backed>1_000_000_000 && a.drag==.Idle {
                 a.backup(folder)
@@ -112,7 +121,6 @@ pub fn main() -> u8 {
             if !(kind is .Idle) { let _=win.present(mut scene,kind,scene.wants_frame()) }
         }
         a.release_buttons()
-        a.backup(folder)
-        0
+        a.finish_files(folder)
     }
 }

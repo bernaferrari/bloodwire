@@ -1,0 +1,103 @@
+namespace loom
+
+// Interpret the same physical bits in both signed and unsigned notation.
+// Compute a negative magnitude without casting a full-width word to i64.
+priv fn signed_word(value:u64,bits:u64) -> str {
+    if (value & (1u64<<(bits-1)))==0 { return "$value" }
+    let magnitude=(mask_bits(bits)^value)+1
+    "-$magnitude"
+}
+
+priv fn bit_change(mut a:Studio,op:u64) {
+    if a.selected.len()!=1 { return }
+    let id=a.selected[0]
+    if id>=a.p.sheets[a.sheet].parts.len() { return }
+    let n=a.p.sheets[a.sheet].parts[id]
+    if n.kind!="input" && n.kind!="constant" { return }
+    let mask=mask_bits(n.bits)
+    let old=n.value & mask
+    let next=match op {
+        64 => 0u64
+        65 => mask
+        66 => old ^ mask
+        67 => if old==0 { mask } else { old-1 }
+        68 => if old==mask { 0u64 } else { old+1 }
+        _ => if op<n.bits { old ^ (1u64<<op) } else { old }
+    }
+    set_word(mut a,id,next)
+}
+
+priv fn set_word(mut a:Studio,id:u64,next:u64) {
+    let n=a.p.sheets[a.sheet].parts[id]
+    if n.value==next { return }
+    let constant=n.kind=="constant"
+    if constant { a.checkpoint() }
+    a.p.sheets[a.sheet].parts[id].value=next
+    a.cycling=false
+    if constant { a.refresh() } else { a.live() }
+    let row=a.current_row()
+    if row!=NONE { a.page=row/8 }
+}
+
+priv fn bit_glyph(s:Signal,bit:u64) -> str {
+    let m:u64=1<<bit
+    if s.fault { "!" } else if s.floating { "Z" } else if !s.known && (s.unknown & m)!=0 { "X" }
+    else if (s.value & m)!=0 { "1" } else { "0" }
+}
+
+priv fn bit_panel(mut v:ui.View<Msg>,s:Signal,bits:u64,can_edit:bool) {
+    if bits<2 || bits>64 { return }
+    v.col("bitsPanel",ui.Box { gap:7.0,pad:ui.Insets.all(10.0),style:card(mut v,CANVAS,10.0,HAIR) }) { mut v =>
+        v.row("word",ui.Box { h:fixed(26.0),align:.Center,gap:4.0 }) { mut v =>
+            let hex=if s.known { "0x${std.text.fmt_hex_u64_upper(s.value,(bits+3)/4)}" } else { formatted(s,16) }
+            word(mut v,"hex",hex,14.0,if s.known { CYAN } else { ink_for(s) },ui.FACE_MONO)
+            spring(mut v)
+            if can_edit { symbol(mut v,"pencil",13.0,ACCENT) }
+            else { sub(mut v,"width","$bits bits") }
+        }
+        if can_edit { v.on_click(.Act("Value")); v.describe_click_label("Enter a value") }
+        let rows=(bits+7)/8
+        for r in 0..rows {
+            let lo=(rows-r-1)*8
+            let count=std.num.min(bits-lo,8u64)
+            v.row("byte$r",ui.Box { h:fixed(34.0),gap:3.0,align:.Center }) { mut v =>
+                if count<8 && rows>1 { v.spacer("pad",fixed(28.7*(8-count).to_f32()-3.0),fixed(1.0)) }
+                for j in 0..count {
+                    let bit=lo+count-j-1
+                    let digit=bit_glyph(s,bit)
+                    let high=digit=="1"
+                    let base=if high { 0x20483eu32 } else { BAR }
+                    let ink=if high { HIGH } else if digit=="0" { SOFT } else { ink_for(s) }
+                    let style=v.style(ui.Style { bg:.Some(color(base)),hover_bg:.Some(color(if !can_edit { base } else if high { 0x305d50u32 } else { EDGE })),radius:5.0 })
+                    v.col("b$bit",ui.Box { w:.Fill,h:.Fill,align:.Center,justify:.Center,gap:2.0,style }) { mut v =>
+                        word(mut v,"index","$bit",9.5,if high { 0xa1d6c2u32 } else { MUTED },ui.FACE_MONO)
+                        word(mut v,"value",digit,13.5,ink,ui.FACE_MONO)
+                    }
+                    if can_edit { v.on_click(.Pick("Edit bit",bit)); v.describe_click_label("Toggle bit $bit, currently $digit") }
+                }
+            }
+        }
+        if can_edit {
+            v.row("change",ui.Box { h:fixed(31.0),align:.Center,gap:3.0 }) { mut v =>
+                for j in 0..5u64 {
+                    let title=["Zero","Fill","Invert","−","+"][j]
+                    v.row("op$j",ui.Box { w:if j<3 { .Fill } else { fixed(29.0) },h:.Fill,align:.Center,justify:.Center,style:hot(mut v,false) }) { mut v =>
+                        word(mut v,"op",title,if j<3 { 12.0 } else { 16.0 },ACCENT,ui.FACE_SEMIBOLD)
+                    }
+                    v.on_click(.Pick("Edit bit",64+j))
+                    v.describe_click_label(["Clear all bits","Set all bits","Invert every bit","Decrement","Increment"][j])
+                }
+            }
+        }
+        if s.known {
+            rule(mut v,"line",false)
+            for j in 0..2u64 {
+                v.row("base$j",ui.Box {h:fixed(18.0),align:.Center}) { mut v =>
+                    sub(mut v,"key",if j==0 { "Unsigned" } else { "Signed" })
+                    spring(mut v)
+                    word(mut v,"decimal",if j==0 { "${s.value}" } else { signed_word(s.value,bits) },12.5,SOFT,ui.FACE_MONO)
+                }
+            }
+        }
+    }
+}

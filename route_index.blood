@@ -1,0 +1,144 @@
+namespace loom
+
+// A sparse grid keeps probing a short wire local, even on very large
+// boards. Build one immutable index per pass so dragging a component
+// cannot leave behind stale geometry or stale hit targets.
+@derive(Copy)
+priv struct RouteRect {
+    left: f64
+    right: f64
+    top: f64
+    bottom: f64
+}
+
+@derive(Copy)
+priv struct RouteObstacle {
+    bounds: RouteRect
+    core: RouteRect
+}
+
+@derive(Copy, Eq, Hash)
+priv struct RouteCell { x: i64, y: i64 }
+
+@derive(Copy)
+priv struct RouteLink { part: u64, next: u64 }
+
+priv struct RouteIndex {
+    parts: Vec<RouteObstacle> = []
+    cells: Map<RouteCell, u64> = Map.new()
+    links: Vec<RouteLink> = []
+    large: Vec<u64> = []
+}
+
+priv fn route_bounds(p: Project, a: Part) -> RouteObstacle {
+    if a.kind == "text" {
+        let w = 12.0 + 4.8 * std.num.clamp(std.text.char_count(a.label), 4u64, 64u64).to_f64()
+        let r = RouteRect { left: a.x - w, right: a.x + w, top: a.y - GRID, bottom: a.y + GRID }
+        return RouteObstacle { bounds: r, core: r }
+    }
+    let h = body_height(p, a) * 0.5
+    let vertical = a.turn % 2 == 1
+    let x = if vertical { h + GRID } else { 64.0 }
+    let y = if vertical { 64.0 } else { h + GRID }
+    // Retain a clear lane below the label. A path may touch the padded
+    // boundary. On its own terminals only the actual body is an obstacle.
+    let bx = if vertical { h } else { 40.0 }
+    let by = if vertical { 40.0 } else { h }
+    RouteObstacle {
+        bounds: RouteRect { left: a.x - x, right: a.x + x, top: a.y - y, bottom: a.y + y + GRID },
+        core: RouteRect { left: a.x - bx, right: a.x + bx, top: a.y - by, bottom: a.y + by },
+    }
+}
+
+priv fn route_cell(x: f64) -> i64 { std.f64.floor(x / 256.0).to_i64() }
+
+priv fn route_index(p: Project, c: Circuit) -> RouteIndex {
+    if c.parts.len() >= 3 {
+        for w in c.wires {
+            if w.bend == 0.0 { return route_build(p,c) }
+        }
+    }
+    RouteIndex {}
+}
+
+priv fn route_build(p: Project, c: Circuit) -> RouteIndex {
+    let index = RouteIndex { parts: Vec.with_capacity(c.parts.len()) }
+    for i in 0..c.parts.len() {
+        let obstacle = route_bounds(p, c.parts[i])
+        index.parts.push(obstacle)
+        if c.parts.len() <= 24 { continue }
+        let b = obstacle.bounds
+        let x0 = route_cell(b.left)
+        let y0 = route_cell(b.top)
+        let x1 = route_cell(b.right)
+        let y1 = route_cell(b.bottom)
+        // A tall chip can span thousands of cells. Keep only one copy.
+        if (x1 - x0 + 1) * (y1 - y0 + 1) > 32 { index.large.push(i); continue }
+        let y = y0
+        while y <= y1 {
+            let x = x0
+            while x <= x1 {
+                let key = RouteCell { x, y }
+                let next = index.cells.lookup(key) ?? NONE
+                index.cells.insert(key, index.links.len())
+                index.links.push(RouteLink { part: i, next })
+                x += 1
+            }
+            y += 1
+        }
+    }
+    move index
+}
+
+priv fn route_rect(index: RouteIndex, w: Wire, i: u64) -> RouteRect {
+    if i == w.src || i == w.dst { index.parts[i].core } else { index.parts[i].bounds }
+}
+
+priv fn route_intersects(box: RouteRect, u: Pt, v: Pt) -> bool {
+    std.num.min(u.x,v.x) < box.right && std.num.max(u.x,v.x) > box.left &&
+    std.num.min(u.y,v.y) < box.bottom && std.num.max(u.y,v.y) > box.top
+}
+
+priv fn route_scan(index: RouteIndex, w: Wire, u: Pt, v: Pt) -> u64 {
+    for i in 0..index.parts.len() {
+        if route_intersects(route_rect(index,w,i),u,v) { return i }
+    }
+    NONE
+}
+
+priv fn route_blocker(index: RouteIndex, w: Wire, u: Pt, v: Pt) -> u64 {
+    if index.parts.len() <= 24 { return route_scan(index,w,u,v) }
+    let left = route_cell(std.num.min(u.x,v.x))
+    let right = route_cell(std.num.max(u.x,v.x))
+    let top = route_cell(std.num.min(u.y,v.y))
+    let bottom = route_cell(std.num.max(u.y,v.y))
+    // Sparse coordinates can be millions of units apart. Never walk more
+    // empty space than the cost of inspecting the component list once.
+    if right-left + bottom-top > index.parts.len().to_i64() { return route_scan(index,w,u,v) }
+    for i in index.large {
+        if route_intersects(route_rect(index,w,i),u,v) { return i }
+    }
+    let y = top
+    while y <= bottom {
+        let x = left
+        while x <= right {
+            let j = index.cells.lookup(RouteCell { x, y }) ?? NONE
+            while j != NONE {
+                let link = index.links[j]
+                if route_intersects(route_rect(index,w,link.part),u,v) { return link.part }
+                j = link.next
+            }
+            x += 1
+        }
+        y += 1
+    }
+    NONE
+}
+
+priv fn route_collision(index: RouteIndex, w: Wire, path: WireRoute) -> u64 {
+    for i in 1..path.count {
+        let hit = route_blocker(index,w,path.points[i-1],path.points[i])
+        if hit != NONE { return hit }
+    }
+    NONE
+}

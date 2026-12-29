@@ -5,6 +5,7 @@ namespace loom
 // the size of the design or the index of the last selected pin.
 priv struct WatchState {
     items: Vec<Port> = []
+    cursor: TraceCursor = TraceCursor {}
     parts: u64 = 0
     focus: u64 = NONE
     pin: u64 = 0
@@ -45,6 +46,7 @@ priv fn watch_sample(s: Sim, pt: Port) -> Signal {
 priv fn trace_record(mut a: Studio) {
     let count = a.p.sheets[a.root_sheet()].parts.len()
     a.trace_offset = 0
+    if a.traces.is_empty() { a.watch.cursor=TraceCursor {} }
     if a.traces.is_empty() && !a.watch.items.is_empty() {
         // Removal renumbers IDs. Never silently attach the old trigger to
         // the part that took its place, even if their widths match.
@@ -76,7 +78,10 @@ priv fn trace_record(mut a: Studio) {
             }
         }
     }
-    if a.traces.len() >= 128 { let _ = a.traces.remove(0) ?? [] }
+    if a.traces.len() >= 128 {
+        let _ = a.traces.remove(0) ?? []
+        trace_evict(mut a.watch.cursor)
+    }
     a.traces.push(move row)
 }
 
@@ -129,7 +134,9 @@ priv fn watch_selected(a: Studio, id: u64) -> Port {
 }
 
 priv fn watch_choice(mut a: Studio, key: str, i: u64) {
-    if key == "Trace pin" && a.selected.is_empty() && i < a.watch.items.len() {
+    if key is "Trace hover" | "Trace mark" | "Trace live" | "Trace seek" {
+        trace_choice(mut a,key,i)
+    } else if key == "Trace pin" && a.selected.is_empty() && i < a.watch.items.len() {
         let pt = a.watch.items[i]
         a.clear_tool()
         a.watch.focus = pt.id

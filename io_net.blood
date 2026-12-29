@@ -10,36 +10,16 @@ priv struct IoContact {
 
 priv struct IoNets {
     ids: Map<IoPoint,u64> = Map.new()
-    parent: Vec<u64> = []
-    rank: Vec<u64> = []
+    groups: NetGroups = NetGroups {}
     labels: Map<str,u64> = Map.new()
     contacts: Vec<IoContact> = []
 }
 
 priv fn IoNets.node(mut nets: IoNets, point: IoPoint) -> u64 {
     if nets.ids.lookup(point) is .Some(id) { return id }
-    let id = nets.parent.len()
+    let id = group_new(mut nets.groups)
     nets.ids.insert(point,id)
-    nets.parent.push(id)
-    nets.rank.push(0)
     id
-}
-
-priv fn IoNets.root(nets: IoNets, id: u64) -> u64 {
-    let i = id
-    while nets.parent[i] != i { i = nets.parent[i] }
-    i
-}
-
-priv fn IoNets.join(mut nets: IoNets, a: u64, b: u64) {
-    let x = nets.root(a)
-    let y = nets.root(b)
-    if x == y { return }
-    if nets.rank[x] < nets.rank[y] { nets.parent[x] = y }
-    else {
-        nets.parent[y] = x
-        if nets.rank[x] == nets.rank[y] { nets.rank[x] += 1 }
-    }
 }
 
 @derive(Copy)
@@ -77,7 +57,7 @@ priv fn IoNets.sweep(mut nets: IoNets, lines: Vec<IoSegment>, horizontal: bool) 
     let prev = IoEvent { row: 0, pos: 0, end: std.i64.MIN, id: 0 }
     for e in events {
         if e.row == prev.row && e.pos <= prev.end {
-            nets.join(e.id,prev.id)
+            group_join(mut nets.groups,e.id,prev.id)
             if e.end > prev.end { prev = e }
         } else { prev = e }
     }
@@ -93,7 +73,7 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
             let label = io_get(n,"label")
             if label.is_empty() { return "Unnamed tunnel." }
             let node = nets.node(n.at)
-            if nets.labels.lookup(label) is .Some(prev) { nets.join(node,prev) }
+            if nets.labels.lookup(label) is .Some(prev) { group_join(mut nets.groups,node,prev) }
             else { nets.labels.insert(move label,node) }
             continue
         }
@@ -127,7 +107,7 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
     let sources = Map.new<u64,IoContact>()
     for end in nets.contacts {
         if end.output && p.sheets[sheet].parts[end.part].kind != "splitter" {
-            let key = nets.root(end.node)
+            let key = group_root(nets.groups,end.node)
             if sources.contains(key) { return "A net has more than one driver." }
             sources.insert(key,end)
         }
@@ -136,13 +116,13 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
     // even when a receiving splitter was listed first in the file.
     let driven = Set.new<u64>()
     for end in nets.contacts {
-        if end.output && p.sheets[sheet].parts[end.part].kind == "splitter" && sources.contains(nets.root(end.node)) {
+        if end.output && p.sheets[sheet].parts[end.part].kind == "splitter" && sources.contains(group_root(nets.groups,end.node)) {
             let _ = driven.insert(end.part)
         }
     }
     for end in nets.contacts {
         if !end.output && driven.contains(end.part) {
-            let key = nets.root(end.node)
+            let key = group_root(nets.groups,end.node)
             if sources.contains(key) { return "Both sides of a splitter are driven." }
             p.sheets[sheet].parts[end.part].kind = "join"
             sources.insert(key,end)
@@ -151,7 +131,7 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
     // A passive file splitter becomes a join when its bus is undriven.
     for end in nets.contacts {
         if !end.output && p.sheets[sheet].parts[end.part].kind == "splitter" {
-            let key = nets.root(end.node)
+            let key = group_root(nets.groups,end.node)
             if !sources.contains(key) {
                 p.sheets[sheet].parts[end.part].kind = "join"
                 sources.insert(key,end)
@@ -160,7 +140,7 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
     }
     for end in nets.contacts {
         if end.output && p.sheets[sheet].parts[end.part].kind == "splitter" {
-            let key = nets.root(end.node)
+            let key = group_root(nets.groups,end.node)
             if sources.contains(key) { return "Two drivers share a splitter branch." }
             sources.insert(key,end)
         }
@@ -168,7 +148,7 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
     let enables: Vec<Wire> = []
     for ctrl in controls {
         let .Some(id) = nets.ids.lookup(ctrl.point) else { continue }
-        if ctrl.idle <= 1 && sources.lookup(nets.root(id)) is .Some(driver) {
+        if ctrl.idle <= 1 && sources.lookup(group_root(nets.groups,id)) is .Some(driver) {
             let a = p.sheets[sheet].parts[driver.part]
             if width(p,a,true,driver.pin) != 1 { return "Expected a one-bit control signal." }
             if a.kind == "constant" && a.value == ctrl.idle || a.kind == "ground" && ctrl.idle == 0 || a.kind == "power" && ctrl.idle == 1 {
@@ -185,7 +165,7 @@ priv fn io_connect(mut p: Project, sheet: u64, book: IoBook, mut warnings: Vec<s
     for end in nets.contacts {
         let kind = p.sheets[sheet].parts[end.part].kind.clone()
         if end.output != (kind == "join") { continue }
-        let key = nets.root(end.node)
+        let key = group_root(nets.groups,end.node)
         let .Some(driver) = sources.lookup(key) else {
             if kind != "add" || end.pin != 2 { unconnected += 1 }
             continue

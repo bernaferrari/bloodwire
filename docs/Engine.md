@@ -153,3 +153,15 @@ for version in previous current current previous previous current; do
   (cd "$work/$version" && blood bench -k sim_ --samples 16 --warmup-ms 200 --min-ms 200)
 done
 ```
+
+## Routing benchmark
+
+The editor builds a spatial index of component bodies and notes for each routing pass. It keeps simple paths when they are clear. A blocked straight run first tries both sides of the obstruction. More complicated routes use a bounded search with a cost for turns. If the search cannot find a detour, the original path remains visible and editable. Manual bends take priority. The canvas, picking, connection preview and SVG exporter use the same obstacle rules.
+
+[The routing fixture](../route_bench.blood) has 512 wires and 1,152 parts. A buffer blocks the direct path of 128 wires. Each iteration builds the index and computes every route. It excludes fixture construction, drawing and simulation.
+
+```sh
+blood bench -k route_sheet --samples 18 --warmup-ms 300 --min-ms 300
+```
+
+Three consecutive runs on an Apple M2 Max with Blood 0.0.26 produced median times of 71.8, 70.9 and 71.3 microseconds per sheet. Machine load and the number of blocked paths affect the result. This fixture measures a regular arrangement of short wires. It does not predict frame rate on a crowded schematic.

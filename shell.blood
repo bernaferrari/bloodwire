@@ -100,7 +100,11 @@ priv fn palette_icon(mut v: ui.View<Msg>,k: str,ink: u32) {
 priv fn library(a: Studio,mut v: ui.View<Msg>) {
     v.col("library",ui.Box { w:fixed(LIB),h:.Fill,style:bg(mut v,PANEL) }) { mut v =>
         v.col("search",ui.Box { gap:11.0,pad:ui.Insets.xy(15.0,15.0) }) { mut v =>
-            word(mut v,"title","Components",16.0,INK,ui.FACE_SEMIBOLD)
+            v.row("label",ui.Box { h:fixed(26.0),align:.Center }) { mut v =>
+                word(mut v,"title","Components",16.0,INK,ui.FACE_SEMIBOLD)
+                spring(mut v)
+                icon(mut v,"quick","plus.circle","Quick add · A",false,.Act("Quick add"))
+            }
             field(mut v,"filter","Search parts",a.query,true)
         }
         v.scroll("list",ui.Box { h:.Fill }) { mut v =>
@@ -122,7 +126,7 @@ priv fn library(a: Studio,mut v: ui.View<Msg>) {
                     if collapsed { continue }
                     for k in groups(i) {
                         let label=kind_title(k)
-                        if needle!="" && !std.text.lower(label).contains(needle) && !k.contains(needle) { continue }
+                        if part_match(k,label,needle)==NONE { continue }
                         count+=1
                         v.row("add$k",ui.Box { h:fixed(30.0),gap:11.0,pad:ui.Insets.xy(12.0,0.0),align:.Center,style:hot(mut v,a.tool==k) }) { mut v =>
                             palette_icon(mut v,k,inks[i])
@@ -134,13 +138,14 @@ priv fn library(a: Studio,mut v: ui.View<Msg>) {
                         v.describe_click_label(label)
                     }
                 }
-                if count==0 { sub(mut v,"none","No matching parts") }
                 for i in 0..a.p.sheets.len() {
-                    if can_add(a.p,a.sheet,i) {
+                    if a.available[i] && part_match("chip",a.p.sheets[i].name,needle)!=NONE {
+                        count+=1
                         item(mut v,"ic$i",MenuEntry { glyph:"cpu", label:short(mut v,a.p.sheets[i].name,125.0,13.0), hint:"IC" },.Pick("IC",i))
                         v.on_drag { ev => .Some(Msg.Palette("IC",i,ev)) }
                     }
                 }
+                if count==0 { sub(mut v,"none","No matching parts") }
             }
         }
         rule(mut v,"chipline",false)
@@ -189,8 +194,14 @@ priv fn hint(a: Studio) -> str {
     if a.sim.error!="" { return a.sim.error.clone() }
     if a.hand { return "Drag to pan    ·    Esc to select" }
     if a.wire!=NONE { return "Drag to bend    ·    Shift-click to branch    ·    Delete to disconnect" }
+    if a.selected.len()==1 {
+        let n=a.p.sheets[a.sheet].parts[a.selected[0]]
+        if (n.kind=="input" || n.kind=="constant") && n.bits>1 {
+            return "Click a bit to flip it    ·    Click the hex value to type a signed or unsigned word"
+        }
+    }
     if !a.selected.is_empty() { return "${a.selected.len()} selected    ·    R to rotate    ·    Shift-click to extend selection" }
-    "Click an input to toggle    ·    Drag between pins to wire"
+    "A to add a part    ·    Drag between pins or into space to connect"
 }
 priv fn draw(a: Studio,mut v: ui.View<Msg>) {
     let size=viewport(a,v.vp())

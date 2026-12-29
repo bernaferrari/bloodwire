@@ -1,0 +1,216 @@
+namespace loom
+
+// Try a compact bypass first. A clear straight wire keeps its long leads,
+// with just the obstructed span lifted to one edge of the blocking part.
+priv fn route_bypass(index: RouteIndex, w: Wire, path: WireRoute, hit: u64) -> Option<WireRoute> {
+    let vertical = path.points[0].x == path.points[1].x
+    let a = route_axis(path.points[0],vertical)
+    let b = route_axis(path.points[1],vertical)
+    let box = route_rect(index,w,hit)
+    let lo = if vertical { box.top } else { box.left }
+    let hi = if vertical { box.bottom } else { box.right }
+    let up = if vertical { box.left } else { box.top }
+    let down = if vertical { box.right } else { box.bottom }
+    if std.num.min(a.x,b.x)+GRID > lo || std.num.max(a.x,b.x)-GRID < hi { return .None }
+    let x = if a.x < b.x { lo } else { hi }
+    let y = if a.x < b.x { hi } else { lo }
+    let near = a.y-up <= down-a.y
+    for side in [near,!near] {
+        let lane = if side { up } else { down }
+        let r = WireRoute {}
+        for pt in [a,Pt { x, y:a.y },Pt { x, y:lane },Pt { x:y, y:lane },Pt { x:y, y:b.y },b] {
+            route_point(mut r,route_axis(pt,vertical))
+        }
+        if route_collision(index,w,r) == NONE { return .Some(move r) }
+    }
+    .None
+}
+
+@derive(Copy)
+priv struct RouteVisit {
+    cost: f64 = 1.0e30
+    prev: u64 = NONE
+    steps: u64 = 0
+    closed: bool = false
+}
+
+@derive(Copy, Eq, Ord)
+priv struct RouteChoice {
+    priority: u64
+    id: u64
+}
+
+priv fn route_add(mut coords: Vec<f64>, n: f64) -> u64 {
+    for i in 0..coords.len() { if coords[i] == n { return i } }
+    coords.push(n)
+    coords.len()-1
+}
+
+priv fn route_unpack(id: u64, xs: Vec<f64>, ys: Vec<f64>) -> Pt {
+    Pt { x: xs[(id / 2) % xs.len()], y: ys[(id / 2) / xs.len()] }
+}
+
+priv fn route_retreat(pin: Pt, lead: Pt, next: Pt) -> bool {
+    (next.x - lead.x) * (lead.x - pin.x) + (next.y - lead.y) * (lead.y - pin.y) < 0.0
+}
+
+// Each vertex has two states, one per outgoing direction. A straight
+// segment can reach any visible coordinate on its lane. Favor fewer
+// corners by charging one and a half grid steps for each segment.
+priv fn route_search(index: RouteIndex, w: Wire, pins: [Pt;4], mut hits: Vec<u64>) -> Option<WireRoute> {
+    let a = pins[1]
+    let b = pins[2]
+    let xs: Vec<f64> = [a.x]
+    let ys: Vec<f64> = [a.y]
+    let gx = route_add(mut xs,b.x)
+    let gy = route_add(mut ys,b.y)
+    for id in hits {
+        let box = route_rect(index,w,id)
+        let _ = route_add(mut xs,box.left)
+        let _ = route_add(mut xs,box.right)
+        let _ = route_add(mut ys,box.top)
+        let _ = route_add(mut ys,box.bottom)
+    }
+    let goal = gy * xs.len() + gx
+    let visits = Vec.filled<RouteVisit>(2 * xs.len() * ys.len(), RouteVisit {})
+    let queue = std.BinaryHeap.new<RouteChoice>()
+    for id in 0..2 {
+        visits[id].cost = 0.0
+        queue.push(RouteChoice { priority: std.u64.MAX, id })
+    }
+    let work: u64 = 0
+    while queue.pop() is .Some(item) {
+        let id = item.id
+        let state = visits[id]
+        if state.closed { continue }
+        if id / 2 == goal {
+            let tail = id
+            let reverse = WireRoute {}
+            while tail != NONE {
+                route_point(mut reverse,route_unpack(tail,xs,ys))
+                tail = visits[tail].prev
+            }
+            let path = WireRoute {}
+            route_point(mut path,pins[0])
+            for i in 0..reverse.count { route_point(mut path,reverse.points[reverse.count-1-i]) }
+            route_point(mut path,pins[3])
+            return .Some(move path)
+        }
+        visits[id].closed = true
+        if state.steps >= 9 { continue }
+        work += 1
+        if work > 100 { break }
+        let u = route_unpack(id,xs,ys)
+        let row = (id / 2) / xs.len()
+        let col = (id / 2) % xs.len()
+        let horizontal = id % 2 == 0
+        let count = if horizontal { xs.len() } else { ys.len() }
+        for j in 0..count {
+            let next = if horizontal { 2 * (row * xs.len() + j) + 1 } else { 2 * (j * xs.len() + col) }
+            if visits[next].closed || next / 2 == id / 2 { continue }
+            let v = route_unpack(next,xs,ys)
+            if u == a && route_retreat(pins[0],a,v) { continue }
+            if v == b && route_retreat(pins[3],b,u) { continue }
+            let cost = state.cost + wire_length(u,v) + 1.5 * GRID
+            if cost >= visits[next].cost { continue }
+            let obstacle = route_blocker(index,w,u,v)
+            if obstacle != NONE {
+                if hits.len() < 10 && !hits.contains(obstacle) { hits.push(obstacle) }
+                continue
+            }
+            visits[next] = RouteVisit { cost, prev:id, steps:state.steps+1 }
+            let rank = ((cost + wire_length(v,b))*16.0).to_u64()
+            queue.push(RouteChoice { priority: std.u64.MAX-rank, id:next })
+        }
+    }
+    .None
+}
+
+priv fn route_advance(pt: Pt, turn: u64, out: bool) -> Pt {
+    let by = rotated(if out { GRID } else { -GRID },0.0,turn)
+    Pt { x:pt.x+by.x, y:pt.y+by.y }
+}
+
+priv fn route_avoid(index: RouteIndex, w: Wire, move path: WireRoute, src: u64, dst: u64) -> WireRoute {
+    if w.bend != 0.0 || path.count < 2 { return move path }
+    let hit = route_collision(index,w,path)
+    if hit == NONE { return move path }
+    if path.count == 2 {
+        if route_bypass(index,w,path,hit) is .Some(detour) { return move detour }
+    }
+    let start = path.points[0]
+    let end = path.points[path.count-1]
+    let a = if w.src == NONE { start } else { route_advance(start,src,true) }
+    let b = if w.dst == NONE { end } else { route_advance(end,dst,false) }
+    // If another component covers a pin, a legal lead cannot leave it.
+    if route_blocker(index,w,start,a) != NONE || route_blocker(index,w,b,end) != NONE { return move path }
+    let hits: Vec<u64> = [hit]
+    for _ in 0..4 {
+        let count = hits.len()
+        if route_search(index,w,[start,a,b,end],mut hits) is .Some(r) { return move r }
+        if count == hits.len() { break }
+    }
+    move path
+}
+
+priv fn wire_route_in(p: Project, c: Circuit, w: Wire, index: RouteIndex) -> WireRoute {
+    let src = c.parts[w.src]
+    let dst = c.parts[w.dst]
+    let path = route_base(p,src,dst,w)
+    if c.parts.len() < 3 || w.bend != 0.0 { return move path }
+    if index.parts.is_empty() { return route_avoid(route_build(p,c),w,move path,src.turn,dst.turn) }
+    route_avoid(index,w,move path,src.turn,dst.turn)
+}
+
+pub fn wire_route(p: Project, c: Circuit, w: Wire) -> WireRoute {
+    if w.bend != 0.0 || c.parts.len() < 3 { return route_base(p,c.parts[w.src],c.parts[w.dst],w) }
+    let index = route_build(p,c)
+    wire_route_in(p,c,w,index)
+}
+
+// One end follows the pointer until a real terminal takes over. Preserve
+// the original branch line when drawing a new tap on an existing net.
+priv fn route_cursor(a: Studio, cursor: Pt) -> WireRoute {
+    let c = a.p.sheets[a.sheet]
+    let t = a.link
+    let p = a.point(t)
+    let here = a.world(cursor)
+    let start = if t.out { p } else { here }
+    let end = if t.out { here } else { p }
+    let mid = if a.branch != 0.0 { a.branch } else { (p.x+here.x)*0.5 }
+    let path = WireRoute {}
+    route_point(mut path,start)
+    route_point(mut path,Pt { x:mid,y:start.y })
+    route_point(mut path,Pt { x:mid,y:end.y })
+    route_point(mut path,end)
+    if a.branch != 0.0 { return to_screen(a,move path) }
+    let w = Wire { src: if t.out { t.id } else { NONE }, dst: if t.out { NONE } else { t.id } }
+    let index = route_build(a.p,c)
+    // A loose end may be approaching a pin within its clearance margin.
+    // Tighten that margin only for the hovered body so earlier detours
+    // remain visible until the real target takes over.
+    for obstacle in mut index.parts {
+        if route_intersects(obstacle.bounds,here,here) {
+            obstacle.bounds = if route_intersects(obstacle.core,here,here) {
+                RouteRect { left:here.x, right:here.x, top:here.y, bottom:here.y }
+            } else { obstacle.core }
+        }
+    }
+    let turn = c.parts[t.id].turn
+    to_screen(a,route_avoid(index,w,move path,turn,turn))
+}
+
+priv fn route_middle(r:WireRoute) -> Pt {
+    let distance=0.0
+    for j in 1..r.count { distance+=wire_length(r.points[j-1],r.points[j])*0.5 }
+    for j in 1..r.count {
+        let a=r.points[j-1]
+        let b=r.points[j]
+        let span=wire_length(a,b)
+        if distance<=span && span>0.0 {
+            return Pt { x:a.x+(b.x-a.x)*distance/span, y:a.y+(b.y-a.y)*distance/span }
+        }
+        distance-=span
+    }
+    r.points[0]
+}

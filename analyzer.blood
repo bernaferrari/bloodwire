@@ -21,6 +21,9 @@ priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
     let memory=k=="ram" || k=="rom"
     heading(mut v,"title",kind_title(k))
     property(mut v,"label","Label",if n.label=="" { "Add label" } else { n.label },ACCENT,.Act("Label"))
+    if n.bits>1 && k is "input" | "constant" | "output" | "probe" | "hex" | "matrix" | "seven" | "rgb" {
+        bit_panel(mut v,signal(a.sim,id,0),n.bits,k=="input" || k=="constant")
+    }
     watch_inspector(a,mut v,id)
     if k=="chip" {
         let chip=a.p.sheets[n.chip]
@@ -41,7 +44,7 @@ priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
     if memory {
         property(mut v,"memory","Memory","${1u64<<n.ports} × ${n.bits} bits",ACCENT,.Act("Memory viewer"))
     } else if inputs(a.p,n)==0 || k=="counter" || k=="register" || k=="dlatch" || k.ends_with("ff") || k=="shiftreg" {
-        if k!="text" && k!="ground" && k!="power" { property(mut v,"initial","Value","${n.value}",ACCENT,.Act("Value")) }
+        if k!="text" && k!="ground" && k!="power" && !(n.bits>1 && (k=="input" || k=="constant")) { property(mut v,"initial","Value","${n.value}",ACCENT,.Act("Value")) }
     }
     property(mut v,"turn","Rotation","${n.turn*90}°",ACCENT,.Act("Rotate"))
     for out in [false,true] {
@@ -73,11 +76,12 @@ priv fn properties(a: Studio,mut v: ui.View<Msg>) {
         let w=a.p.sheets[a.sheet].wires[a.wire]
         let s=signal(a.sim,w.src,w.pin)
         heading(mut v,"title","Wire")
-        property(mut v,"signal","Signal",formatted(s,a.radix),ink_for(s),.Act("Radix"))
-        let parts=a.p.sheets[a.sheet].parts
-        property(mut v,"src","From",kind_title(parts[w.src].kind),ACCENT,.Pick("Part",w.src))
-        property(mut v,"dst","To",kind_title(parts[w.dst].kind),ACCENT,.Pick("Part",w.dst))
-        action(mut v,"straight","Reset bend",false,.Act("Unbend"))
+        let bits=width(a.p,a.p.sheets[a.sheet].parts[w.src],true,w.pin)
+        if bits>1 { bit_panel(mut v,s,bits,false) }
+        else { property(mut v,"signal","Signal",formatted(s,a.radix),ink_for(s),.Act("Radix")) }
+        net_view(a,mut v)
+        action(mut v,"insert","Insert component",true,.Act("Insert part"))
+        if w.bend!=0.0 { action(mut v,"straight","Reset bend",false,.Act("Unbend")) }
     } else if a.selected.len()==1 { inspector_part(a,mut v,a.selected[0]) }
     else {
         heading(mut v,"title","${a.selected.len()} components")

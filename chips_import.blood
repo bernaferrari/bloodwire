@@ -82,6 +82,7 @@ priv fn chip_merge(mut a: Studio, source: Project, selected: u64) -> str {
     a.halt()
     a.checkpoint()
     a.p = move next
+    a.available = available_chips(a.p,a.sheet)
     a.clear_tool()
     a.deselect()
     a.ic = first

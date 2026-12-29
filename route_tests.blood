@@ -1,0 +1,127 @@
+namespace loom
+
+priv fn route_fixture() -> Project {
+    Project { sheets:[Circuit { name:"Blocked", parts:[
+        Part { kind:"input", x:0.0, y:0.0 },
+        Part { kind:"output", x:512.0, y:0.0 },
+        Part { kind:"buffer", x:256.0, y:0.0 },
+    ], wires:[Wire { src:0, dst:1 }] }] }
+}
+
+priv fn route_assert_clear(p: Project, c: Circuit, r: WireRoute) {
+    let w = c.wires[0]
+    assert r.count >= 2 && r.count <= 12
+    assert r.points[0] == port_pos(p,c.parts[w.src],true,w.pin)
+    assert r.points[r.count-1] == port_pos(p,c.parts[w.dst],false,w.slot)
+    for j in 1..r.count {
+        let u = r.points[j-1]
+        let v = r.points[j]
+        assert (u.x == v.x || u.y == v.y) && u != v
+        for i in 0..c.parts.len() {
+            let obstacle = route_bounds(p,c.parts[i])
+            let b = if i == w.src || i == w.dst { obstacle.core } else { obstacle.bounds }
+            assert !route_intersects(b,u,v)
+        }
+    }
+}
+
+test "automatic routing shares the detour across drawing picking SVG and previews" {
+    let a = fresh(route_fixture())
+    let c = a.p.sheets[0]
+    let r = wire_route(a.p,c,c.wires[0])
+    route_assert_clear(a.p,c,r)
+    assert r.count == 6 && r.points[2].y == -48.0
+    assert a.find_wire(Pt { x:256.0, y:-48.0 }) == 0
+    assert a.find_wire(Pt { x:256.0 }) == NONE
+    assert schematic_svg(a.p,0,a.sim).contains("M48 0 H192 V-48 H320 V0 H464")
+    let net = board_nets(a)
+    assert net.len() == 1 && net[0].path.count == r.count
+    a.link = Port { id:0, out:true }
+    let preview = route_cursor(a,a.screen(Pt { x:416.0 }))
+    assert preview.count == 6
+    let approaching = route_cursor(a,a.screen(Pt { x:456.0 }))
+    assert approaching.count == 6
+    for j in 0..5 {
+        assert net[0].path.points[j] == a.screen(r.points[j])
+        assert preview.points[j] == net[0].path.points[j]
+    }
+    a.branch = 112.0
+    let tapped = route_cursor(a,a.screen(Pt { x:480.0, y:160.0 }))
+    assert tapped.points[1].x == a.screen(Pt { x:112.0 }).x
+}
+
+test "automatic routing retains explicit bends and clears a moved obstruction" {
+    let p = route_fixture()
+    let c = p.sheets[0].clone()
+    c.parts[1].y = 128.0
+    let w = Wire { src:0, dst:1, bend:352.0 }
+    let original = wire_route(p,c,w)
+    assert original.count == 4 && original.points[1].x == 352.0
+    c.parts[1].y = 0.0
+    c.parts[2].y = 192.0
+    let clear = wire_route(p,c,c.wires[0])
+    assert clear.count == 2
+}
+
+test "automatic routing avoids multiple obstacles on every terminal orientation" {
+    let p = route_fixture()
+    let c = p.sheets[0].clone()
+    c.parts[2].x = 176.0
+    c.parts.push(Part { kind:"mux", x:336.0, y:-16.0, ports:4 })
+    for start in 0..4 {
+        for end in 0..4 {
+            c.parts[0].turn = start
+            c.parts[1].turn = end
+            let path = wire_route(p,c,c.wires[0])
+            route_assert_clear(p,c,path)
+        }
+    }
+}
+
+test "automatic routing indexes negative coordinates tall parts and distant empty space" {
+    let p = route_fixture()
+    let c = p.sheets[0].clone()
+    for a in mut c.parts { a.x -= 512.0; a.y -= 256.0 }
+    c.parts[2].kind = "splitter"
+    c.parts[2].bits = 64
+    for i in 0..256 {
+        c.parts.push(Part { kind:"buffer", x:i.to_f64()*256.0, y:3072.0 })
+    }
+    let path = wire_route(p,c,c.wires[0])
+    route_assert_clear(p,c,path)
+    assert path.points[2].y < -1279.0
+    c.parts[0].x = -9999999.0
+    c.parts[1].x = 9999999.0
+    route_assert_clear(p,c,wire_route(p,c,c.wires[0]))
+}
+
+test "automatic routing bypasses index construction for manual-only and empty drawings" {
+    let p = route_fixture()
+    let c = p.sheets[0].clone()
+    c.wires[0].bend = 112.0
+    assert route_index(p,c).parts.is_empty()
+    c.wires.clear()
+    let index = route_index(p,c)
+    assert index.parts.is_empty()
+    let preview = wire_route_in(p,c,Wire { src:0, dst:1 },index)
+    assert preview.count == 6
+}
+
+test "a branch tapped beyond a detour does not drive through the same obstacle" {
+    let a=fresh(route_fixture())
+    let pt=a.tap_wire(Pt { x:384.0 })
+    assert pt.id==0 && a.branch==0.0
+    quick_open(mut a,Pt { x:512.0,y:-176.0 },pt,NONE)
+    a.choose("Add suggestion",0)
+    let c=a.p.sheets[0]
+    let w=c.wires[1]
+    assert w.src==0 && w.dst==3 && w.bend==0.0
+    assert route_collision(route_build(a.p,c),w,wire_route(a.p,c,w))==NONE
+}
+
+test "inspector inserts at the midpoint of the visible return lane" {
+    let a=fresh(sim_board([lab_part("input","X",0.0,0.0,1,0),lab_part("output","Y",-256.0,0.0,1,0)],[lab_wire(0,1,0)]))
+    select_wire(mut a,0)
+    a.act("Insert part")
+    assert a.quick.point==Pt { x:-128.0,y:-56.0 }
+}

@@ -1,0 +1,32 @@
+namespace loom
+
+// Both imported line segments and editor branches form equivalence classes.
+// Allocate one node for each point (import) or each routed branch (editor).
+priv struct NetGroups {
+    parent: Vec<u64> = []
+    rank: Vec<u64> = []
+}
+
+priv fn group_new(mut nets:NetGroups) -> u64 {
+    let id = nets.parent.len()
+    nets.parent.push(id)
+    nets.rank.push(0)
+    id
+}
+
+priv fn group_root(nets: NetGroups, id: u64) -> u64 {
+    let i = id
+    while nets.parent[i] != i { i = nets.parent[i] }
+    i
+}
+
+priv fn group_join(mut nets: NetGroups, a: u64, b: u64) {
+    let x = group_root(nets,a)
+    let y = group_root(nets,b)
+    if x == y { return }
+    if nets.rank[x] < nets.rank[y] { nets.parent[x] = y }
+    else {
+        nets.parent[y] = x
+        if nets.rank[x] == nets.rank[y] { nets.rank[x] += 1 }
+    }
+}

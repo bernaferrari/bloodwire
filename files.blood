@@ -17,16 +17,73 @@ priv fn recovery_path(folder: str) -> str {
     if folder=="" { "" } else { std.path.join(folder,"Recovery.bitloom") }
 }
 
-// Only an explicit Save action writes to the user's chosen file.
-pub fn Studio.backup(mut a: Studio, folder: str) needs { std.sys.Fs } {
-    if !a.recovery || folder=="" { return }
-    a.recovery=false
-    let data=write_project(a.p)
-    if data.len()>MAX_DOCUMENT || io_validate(a.p)!="" ||
-       (try std.sys.Fs.make_dir_all(folder)).is_err() ||
-       (try std.sys.Fs.write_atomic(recovery_path(folder),data)).is_err() {
-        a.toast="Recovery copy unavailable. Use Save as to keep your work."
+priv fn previous_path(folder: str) -> str {
+    if folder=="" { "" } else { std.path.join(folder,"Recovery.previous.bitloom") }
+}
+
+priv fn snapshot_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path=="" { return .None }
+    let stat=std.sys.Fs.stat(path) ?? return .None
+    if stat.len>MAX_DOCUMENT { return .None }
+    let data=std.sys.Fs.read_text(path) ?? return .None
+    if data.len()>MAX_DOCUMENT { return .None }
+    .Some(move data)
+}
+
+// Recovery accepts only validated native designs. A damaged copy must never
+// be interpreted as a foreign format or replace the previous good snapshot.
+priv fn snapshot_decode(data: str) -> Option<Project> {
+    let p=std.json.decode<Project>(data) ?? return .None
+    if io_validate(p)!="" { return .None }
+    .Some(move p)
+}
+
+priv fn snapshot_write(p: Project,folder: str) -> bool needs { std.sys.Fs } {
+    if folder=="" || io_validate(p)!="" { return false }
+    let data=write_project(p)
+    if data.len()>MAX_DOCUMENT || (try std.sys.Fs.make_dir_all(folder)).is_err() { return false }
+    let path=recovery_path(folder)
+    if snapshot_text(path) is .Some(prior) {
+        if prior==data { return true }
+        if snapshot_decode(prior).is_some() && (try std.sys.Fs.write_atomic(previous_path(folder),prior)).is_err() { return false }
     }
+    (try std.sys.Fs.write_atomic(path,data)).is_ok()
+}
+
+// A failed backup stays pending. The desktop loop can retry without
+// requiring the user to edit the project again.
+pub fn Studio.backup(mut a: Studio, folder: str) needs { std.sys.Fs } {
+    if !a.recovery { return }
+    // Keep the selected snapshot stable while the save prompt is open.
+    if a.pending=="Restore" || a.pending=="Restore previous" { return }
+    if snapshot_write(a.p,folder) { a.recovery=false }
+    else { a.toast="Recovery copy unavailable. Use Save as to keep your work." }
+}
+
+priv fn restore_snapshot(mut a: Studio,folder: str,previous: bool) needs { std.sys.Fs } {
+    let paths=[recovery_path(folder),previous_path(folder)]
+    for i in 0..paths.len() {
+        if previous && i==0 { continue }
+        let .Some(data)=snapshot_text(paths[i]) else { continue }
+        let .Some(p)=snapshot_decode(data) else { continue }
+        a.replace_project(move p)
+        a.dirty=true
+        a.toast=if i==0 { "Recovered a copy. Save to choose a destination." } else { "Recovered the previous snapshot. Save to choose a destination." }
+        if i==1 && !previous { a.report(["The latest recovery copy was unavailable.","Opened the previous snapshot instead. Save to keep this copy."]) }
+        return
+    }
+    a.report([if previous { "No usable previous snapshot." } else { "No usable recovery copy. Your project is unchanged." }])
+}
+
+pub fn Studio.open_initial(mut a: Studio,path: str) -> bool needs { std.sys.Fs } {
+    let before=a.doc
+    a.read_file(path,"Open")
+    if a.doc==before {
+        a.info.push("To recover earlier work, choose Project → Recover last workspace.")
+        return false
+    }
+    a.undo.clear()
+    true
 }
 
 pub fn Studio.read_file(mut a: Studio, path: str, action: str) needs { std.sys.Fs } {
@@ -46,13 +103,13 @@ pub fn Studio.read_file(mut a: Studio, path: str, action: str) needs { std.sys.F
     let native=opened.native && action!="Restore" && path.ends_with(".bitloom")
     a.replace_project(move opened.project)
     a.dirty=!native
-    a.recovery=false
+    a.recovery=!native && action!="Restore"
     if native { a.file=path.clone() }
     else { a.toast=if action=="Restore" { "Recovered a copy. Save to choose a destination." } else { "Imported a copy. Save to choose a destination." } }
     if !opened.warnings.is_empty() { a.report(move opened.warnings) }
 }
 
-pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, std.sys.Fs } {
+pub fn Studio.export_file(mut a: Studio, action: str,folder: str) needs { ui.desktop.Host, std.sys.Fs } {
     let ext=match action {
         "VHDL" => "vhd", "Verilog" => "v", "Circuit XML" => "circ", "VCD" => "vcd", "SVG" => "svg", "CSV" => "csv", _ => "bitloom"
     }
@@ -83,6 +140,7 @@ pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, s
         let .Ok(choice)=try ui.desktop.save_file(options) else { a.report(["The save dialog is unavailable."]); return }
         path=choice ?? return
     }
+    if reserved_file(folder,path) { a.report(["Bitloom uses this file for recovery or history. Choose another name."]); return }
     if (try std.sys.Fs.write_atomic(path,content)).is_err() { a.report(["Could not write the file. Check the destination and available space."]); return }
     if native {
         // Save As follows this document through edits in both directions.
@@ -99,35 +157,104 @@ pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, s
     }
     let leaf=std.path.file_name(path) ?? "file"
     a.toast=if native { "Saved $leaf" } else { "Exported $leaf" }
+    if native { remember_file(mut a,folder,path) }
+}
+
+priv fn recent_open(mut a: Studio,folder: str,path: str) needs { std.sys.Fs } {
+    if path=="" { return }
+    if reserved_file(folder,path) {
+        if std.path.normalize(path)==recent_path(folder) { a.report(["Choose a project or circuit file."]); return }
+        restore_snapshot(mut a,folder,std.path.normalize(path)==previous_path(folder))
+        return
+    }
+    let doc=a.doc
+    a.read_file(path,"Open")
+    if a.doc!=doc { remember_file(mut a,folder,path) }
 }
 
 pub fn Studio.file_request(mut a: Studio, folder: str) needs { ui.desktop.Host, std.sys.Fs } {
     let action=std.mem.replace(mut a.request,"")
     if action=="" { return }
+    if action=="Write recent" { recent_persist(mut a,folder); return }
     if action=="HDL open" || action=="HDL save" { hdl_io(mut a,action=="HDL open"); return }
     if action=="Import chip" { import_chip(mut a); return }
     if action=="FPGA zip" { fpga_save(mut a); return }
     if action=="Save and continue" {
-        a.export_file("Save")
-        if !a.dirty { a.switch_project() }
-        else { a.pending="" }
+        if a.pending=="Close HDL" {
+            a.pending=""
+            hdl_open(mut a)
+            hdl_io(mut a,false)
+            if !a.hdl.dirty { a.request="Close" }
+            return
+        }
+        // Save as changes the order of the recent list. Capture the user's
+        // actual destination before promoting the file we just saved.
+        let target=if a.pending=="Recent" && a.pending_index<a.recent.len() { a.recent[a.pending_index].clone() } else { "" }
+        a.export_file("Save",folder)
+        if a.dirty { a.pending=""; return }
+        a.switch_project()
+        if a.request=="Recent" {
+            a.request=""
+            recent_open(mut a,folder,target)
+        }
         return
     }
     if action=="Load hex" || action=="Save hex" { memory_io(mut a,action=="Load hex"); return }
-    if action=="Restore" { a.read_file(recovery_path(folder),action); return }
+    if action=="Restore" || action=="Restore previous" { restore_snapshot(mut a,folder,action=="Restore previous"); return }
+    if action=="Recent" {
+        if a.pending_index<a.recent.len() { recent_open(mut a,folder,a.recent[a.pending_index].clone()) }
+        return
+    }
     if action=="Open" || action=="Vectors" {
         let opts=ui.desktop.OpenFileOptions { title:.Some(if action=="Vectors" { "Run test vectors" } else { "Open a project or import a circuit" }) }
         let .Ok(choice)=try ui.desktop.open_files(opts) else { a.report(["The file dialog is unavailable."]); return }
         let paths=choice ?? return
-        if !paths.is_empty() { a.read_file(paths[0],action) }
+        if paths.is_empty() { return }
+        if action=="Vectors" { a.read_file(paths[0],action) }
+        else { recent_open(mut a,folder,paths[0]) }
         return
     }
-    a.export_file(action)
+    if action is "Save" | "Save as" | "CSV" | "VCD" | "Verilog" | "VHDL" | "Circuit XML" | "SVG" { a.export_file(action,folder) }
+}
+
+priv fn close_prompt(a: Studio) -> str {
+    match a.pending {
+        "Close" => "Save this project before closing?"
+        "Close HDL" => "Save the HDL source before closing?"
+        _ => "Save this project before switching?"
+    }
+}
+
+priv fn close_subject(a: Studio) -> str {
+    if a.pending=="Close HDL" { a.hdl.label.clone() } else { a.p.sheets[0].name.clone() }
+}
+
+// A close request from the window manager is cancelable. Confirm project
+// and HDL changes separately, as saving one never saves the other.
+pub fn Studio.confirm_close(mut a: Studio) -> bool {
+    if !a.dirty && !a.hdl.dirty { return false }
+    while !a.path.is_empty() { a.leave_chip() }
+    a.halt()
+    a.request=""
+    a.pending=if a.dirty { "Close" } else { "Close HDL" }
+    a.dialog("Unsaved changes","")
+    true
+}
+
+pub fn Studio.finish_files(mut a: Studio,folder: str) -> u8 needs { std.sys.Fs,std.sys.Stdio } {
+    if a.request=="Close" { return 0 }
+    a.backup(folder)
+    if a.recovery {
+        std.sys.Stdio.eprintln("Bitloom could not write a recovery copy before exit.")
+        return 2
+    }
+    0
 }
 
 // Hold a destructive navigation request until an explicit choice. Canceling
 // a file picker or failing to save leaves the current project in place.
 pub fn Studio.navigate(mut a: Studio, key: str, index: u64) {
+    if key=="Recent" && index>=a.recent.len() { return }
     a.pending=key.clone()
     a.pending_index=index
     if a.dirty { a.dialog("Unsaved changes",""); return }
@@ -139,7 +266,12 @@ pub fn Studio.switch_project(mut a: Studio) {
     let i=a.pending_index
     a.modal=""
     match key {
-        "Open" | "Restore" => a.request=key.clone()
+        "Open" | "Restore" | "Restore previous" | "Recent" => a.request=key.clone()
+        "Close" => {
+            if a.hdl.dirty { a.pending="Close HDL"; a.dialog("Unsaved changes","") }
+            else { a.request="Close" }
+        }
+        "Close HDL" => a.request="Close"
         "New project" => a.replace_project(Project { sheets:[Circuit { name:"Main" }] })
         "Puzzle" => {
             a.replace_project(puzzle_start(i))

@@ -1,0 +1,62 @@
+namespace loom
+
+test "word readout distinguishes unknown and floating lanes and supports the full signed range" {
+    assert signed_word(0xF,4)=="-1"
+    assert signed_word(0x7F,8)=="127"
+    assert signed_word(0x80,8)=="-128"
+    assert signed_word(0x8000000000000000,64)=="-9223372036854775808"
+    assert signed_word(std.u64.MAX,64)=="-1"
+    let s=Signal { value:4,known:false,unknown:2 }
+    assert bit_glyph(s,2)=="1" && bit_glyph(s,1)=="X" && bit_glyph(s,0)=="0"
+    assert bit_glyph(Signal { known:false,floating:true },3)=="Z"
+    assert bit_glyph(Signal { known:false,fault:true },0)=="!"
+}
+
+test "changing a live input preserves time and traces while editing a constant is undoable" {
+    let a=fresh(Project { sheets:[Circuit { name:"Word",parts:[
+        lab_part("input","A",0.0,0.0,64,0),
+        lab_part("constant","K",0.0,128.0,64,0),
+        lab_part("output","Y",256.0,0.0,64,0)],wires:[lab_wire(0,2,0)] }] })
+    a.advance()
+    let prior=a.traces.len()
+    a.selected=[0]
+    a.choose("Edit bit",63)
+    assert signal(a.sim,2,0).value==0x8000000000000000
+    assert a.sim.ticks==1 && a.traces.len()==prior+1 && !a.dirty
+    a.choose("Edit bit",65)
+    assert signal(a.sim,2,0).value==std.u64.MAX
+    a.choose("Edit bit",68)
+    assert signal(a.sim,2,0).value==0
+    a.choose("Edit bit",67)
+    assert signal(a.sim,2,0).value==std.u64.MAX
+    a.selected=[1]
+    a.choose("Edit bit",66)
+    assert a.dirty && a.undo.len()==1
+    assert signal(a.sim,1,0).value==std.u64.MAX
+    a.act("Undo")
+    assert signal(a.sim,1,0).value==0
+    assert signal(a.sim,0,0).value==std.u64.MAX
+}
+
+test "typing a signed input has the same live trace and undo behavior as the bit editor" {
+    let a=fresh(example(2))
+    a.selected=[0]
+    a.act("Value")
+    a.draft="-9"
+    a.act("Apply")
+    assert a.problem!="" && a.modal=="Value" && a.traces.len()==1
+    a.draft="-8"
+    a.act("Apply")
+    assert a.modal=="" && signal(a.sim,0,0).value==8 && a.traces.len()==2
+    assert a.undo.is_empty() && !a.dirty
+    a.act("Value")
+    a.draft="0xA"
+    a.act("Apply")
+    assert signal(a.sim,0,0).value==10 && a.page==a.current_row()/8
+    a.p.sheets[0].parts[0].bits=64
+    a.refresh()
+    a.act("Value")
+    a.draft="-9223372036854775808"
+    a.act("Apply")
+    assert signal(a.sim,0,0).value==0x8000000000000000
+}

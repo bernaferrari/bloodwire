@@ -1,0 +1,92 @@
+namespace loom
+
+test "recent paths persist in newest-first order and never include exports or canceled operations" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/Sándwich 🧠.bitloom"))
+        a.act("Save")
+        a.file_request("/state")
+        assert a.recent.len()==1 && a.recent[0]=="/Sándwich 🧠.bitloom"
+        a.act("Save as")
+        a.file_request("/state")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/export.svg"))
+        a.act("SVG")
+        a.file_request("/state")
+        std.sys.write_text("/Imported.circ",to_circ(example(1)))?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Imported.circ"]))
+        a.act("Open")
+        a.file_request("/state")
+        assert a.dirty && a.recovery && a.file=="" && a.recent.len()==2 && a.recent[0]=="/Imported.circ"
+        let b=fresh(example(8))
+        b.load_recents("/state","")
+        assert b.recent==a.recent
+        b.choose("Recent",1)
+        b.file_request("/state")
+        assert b.file=="/Sándwich 🧠.bitloom" && b.recent[0]==b.file && b.recent.len()==2
+        b.choose("Forget recent",0)
+        b.file_request("/state")
+        assert b.recent.len()==1 && b.recent[0]=="/Imported.circ"
+        b.act("Clear recent")
+        b.file_request("/state")
+        assert recent_read("/state").is_empty() && std.sys.Fs.read_text("/Imported.circ")?==to_circ(example(1))
+    }
+}
+
+test "saving before reopening a recent document keeps the selected target across list changes" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        std.sys.write_text("/target.bitloom",write_project(example(1)))?
+        remember_file(mut a,"/state","/target.bitloom")
+        remember_file(mut a,"/state","/missing.bitloom")
+        a.choose("Recent",0)
+        a.file_request("/state")
+        assert a.modal=="Report" && a.doc==0 && a.recent.len()==2
+        a.act("Escape")
+        a.selected=[0]
+        a.act("Right")
+        let changed=write_project(a.p)
+        a.choose("Recent",1)
+        assert a.pending=="Recent" && a.modal=="Unsaved changes"
+        a.act("Save and continue")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/separate.bitloom"))
+        a.file_request("/state")
+        assert a.file=="/target.bitloom" && a.p.sheets.len()==2
+        assert a.recent[0]=="/target.bitloom" && a.recent[1]=="/separate.bitloom"
+        assert std.sys.Fs.read_text("/separate.bitloom")?==changed
+        a.act("Undo")
+        assert a.file=="/separate.bitloom" && write_project(a.p)==changed
+    }
+}
+
+test "malformed or repeated recent paths cannot replace or expand the project list" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state")?
+        std.sys.write_text(recent_path("/state"),"oops")?
+        assert recent_read("/state").is_empty()
+        let paths: Vec<str>=["/ok.bitloom","relative.bitloom","/ok.bitloom","/bad\npath","/state/Recovery.bitloom"]
+        std.sys.write_text(recent_path("/state"),std.json.encode(paths))?
+        let a=fresh(example(0))
+        a.load_recents("/state","")
+        assert a.recent.len()==1 && a.recent[0]=="/ok.bitloom"
+        for i in 0..15u64 { remember_file(mut a,"/state","/design$i.bitloom") }
+        assert a.recent.len()==RECENT_COUNT && recent_read("/state")==a.recent && a.recent[0]=="/design14.bitloom"
+    }
+}
+
+test "compact recent picker keeps forget and open targets separate and checks unsaved edits" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.app.recent=["/First/Count.bitloom","/Other/Count.bitloom"]
+    t.app.selected=[0]
+    t.app.act("Right")
+    t.app.act("Recent files")
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick { now_ns:1 })
+    hdl_press(mut t,"choices/content/recent0/forget")
+    assert t.app.recent.len()==1 && t.app.recent[0]=="/Other/Count.bitloom"
+    assert t.app.request=="Write recent" && t.app.modal=="Recent files"
+    t.app.request=""
+    hdl_press(mut t,"choices/content/recent0/open")
+    assert t.app.pending=="Recent" && t.app.modal=="Unsaved changes"
+    hdl_press(mut t,"actions/cancel")
+    assert t.app.modal=="" && t.app.dirty && t.app.request==""
+}

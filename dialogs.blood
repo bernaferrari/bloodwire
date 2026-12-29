@@ -1,11 +1,12 @@
 namespace loom
 
 priv fn file_menu(a: Studio,mut v: ui.View<Msg>) {
-    v.row("fileGrid",ui.Box { h:fixed(443.0),gap:14.0 }) { mut v =>
-        v.col("files",ui.Box { w:.Fill,gap:3.0 }) { mut v =>
+    v.row("fileGrid",ui.Box { h:fixed(454.0),gap:14.0 }) { mut v =>
+        v.col("files",ui.Box { w:.Fill,gap:1.0 }) { mut v =>
             sub(mut v,"FILES","FILES")
             item(mut v,"new",MenuEntry { glyph:"doc.badge.plus", label:"New project", hint:"⌘N" },.Act("New project"))
             item(mut v,"open",MenuEntry { glyph:"folder", label:"Open project or import", hint:"⌘O" },.Act("Open"))
+            item(mut v,"recent",MenuEntry { glyph:"clock", label:"Recent files",hint:if a.recent.is_empty() { "" } else { "${a.recent.len()}" } },.Act("Recent files"))
             item(mut v,"save",MenuEntry { glyph:"square.and.arrow.down", label:"Save", hint:"⌘S" },.Act("Save"))
             item(mut v,"as",MenuEntry { glyph:"doc.on.doc", label:"Save as…", hint:"⇧⌘S" },.Act("Save as"))
             item(mut v,"recover",MenuEntry { glyph:"clock.arrow.circlepath", label:"Recover last workspace" },.Act("Restore"))
@@ -43,7 +44,7 @@ priv fn explain(k: str) -> str {
         "High ticks" | "Low ticks" => "Duration of this clock level in ticks, from 1 to 65535."
         "Pause at value" => "Pause when this signal reaches a number. Use decimal, 0x or 0b."
         "Clock phase" => "Advance the clock by 0 to 65535 ticks at startup."
-        "Value" => "Decimal, hexadecimal (0xFF) or binary (0b1010)."
+        "Value" => "Decimal, hex (0xFF) or binary (0b1010)."
         "Edit word" => "Set the startup word. Applying resets the simulation."
         "Go to truth row" => "Drive the inputs by row number, starting at 0. Use decimal, 0x or 0b."
         "Go to address" => "Use decimal, hexadecimal (0x) or binary (0b)."
@@ -55,8 +56,8 @@ priv fn explain(k: str) -> str {
     }
 }
 priv fn help_rows(mut v: ui.View<Msg>) {
-    let left=["Select more","Select area","Pan canvas","Connect pins","Place repeatedly","Select input without toggling","Edit chip definition","Rename a circuit","Step / run","Find part / Search library","Rotate / fit circuit","Arrange circuit","Make a chip","Undo / redo","Cancel"]
-    let right=["Shift-click","Drag on grid","⌥ drag or scroll","Click twice or drag","Shift-click grid","Shift-click","Double-click","Click active tab","S  /  Space","⌘F  /  ⌘K","R  /  F","T","⌘G","⌘Z  /  ⇧⌘Z","Esc"]
+    let left=["Select more","Select area","Pan canvas","Connect pins","Quick add / Insert on wire","Place repeatedly","Select input without toggling","Edit chip definition","Rename a circuit","Step / run","Find part / Search library","Rotate / fit circuit","Arrange circuit","Make a chip","Undo / redo","Cancel"]
+    let right=["Shift-click","Drag on grid","⌥ drag or scroll","Click twice or drag","A  /  Double-click wire","Shift-click grid","Shift-click","Double-click","Click active tab","S  /  Space","⌘F  /  ⌘K","R  /  F","T","⌘G","⌘Z  /  ⇧⌘Z","Esc"]
     for j in 0..left.len() {
         v.row("help$j",ui.Box { h:fixed(27.0),align:.Center }) { mut v =>
             text(mut v,"what",left[j],SOFT)
@@ -82,14 +83,15 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
         if k=="Build from table" { v.key(.Enter,ui.Mods {},.Pick("Table edit",50)) }
         if k=="Unsaved changes" { v.key(.Enter,ui.Mods {},.Act("Save and continue")) }
         let card_style=v.style(ui.Style { bg:.Some(color(PANEL)),border:.Some(color(EDGE)),border_w:1.0,radius:16.0,shadow_blur:42.0,shadow_alpha:0.45,shadow_dy:12.0,clip_children:true })
-        let h=if k=="Build from table" { std.num.min(592.0f32,v.vp().h-48.0) } else if k=="Gate timing" { 520.0f32 } else if k=="File" { 532.0f32 } else if k=="HDL editor" { std.num.min(646.0f32,v.vp().h-52.0) } else if k=="Chip appearance" { 440.0f32 } else if k=="Draw symbol" { 522.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
+        let h=if k=="Quick add" { 490.0f32 } else if k=="Build from table" { std.num.min(592.0f32,v.vp().h-48.0) } else if k=="Gate timing" { 520.0f32 } else if k=="File" { 544.0f32 } else if k=="HDL editor" { std.num.min(646.0f32,v.vp().h-52.0) } else if k=="Chip appearance" { 440.0f32 } else if k=="Draw symbol" { 522.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
         v.col("dialog",ui.Box { w:fixed(w),h:fixed(h),pad:ui.Insets.all(18.0),gap:10.0,style:card_style }) { mut v =>
             v.row("title",ui.Box { h:fixed(34.0),align:.Center }) { mut v =>
                 word(mut v,"heading",if k=="Help" { "Controls" } else if k=="File" { "Project" } else { k },18.0,INK,ui.FACE_BOLD)
                 spring(mut v)
                 icon(mut v,"close","xmark","Close",false,.Act("Escape"))
             }
-            if k=="Find in project" { find_view(a,mut v) }
+            if k=="Quick add" { quick_view(a,mut v) }
+            else if k=="Find in project" { find_view(a,mut v) }
             else if k=="Terminal" { terminal_view(a,mut v) }
             else if k=="Gate timing" { delay_view(a,mut v) }
             else if k=="HDL editor" { hdl_editor(a,mut v) }
@@ -98,8 +100,8 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
             else if k=="Draw symbol" { face_editor(a,mut v) }
             else if k=="Chip appearance" { chip_style(a,mut v) }
             else if k=="Unsaved changes" {
-                text(mut v,"prompt","Save this project before switching?",SOFT)
-                sub(mut v,"name",short(mut v,a.p.sheets[0].name,405.0,12.0))
+                text(mut v,"prompt",close_prompt(a),SOFT)
+                sub(mut v,"name",short(mut v,close_subject(a),405.0,12.0))
                 v.row("actions",ui.Box { h:fixed(36.0),gap:8.0,align:.Center }) { mut v =>
                     action(mut v,"discard","Don’t save",false,.Act("Discard changes"))
                     spring(mut v)
@@ -118,6 +120,7 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
                 v.scroll("choices",ui.Box { h:.Fill }) { mut v =>
                     v.col("content",ui.Box { gap:4.0 }) { mut v =>
                         if k=="File" { file_menu(a,mut v) }
+                        else if k=="Recent files" { recent_menu(a,mut v) }
                         else if k=="Choose a chip" { chip_choices(a,mut v) }
                         else if k=="Memory viewer" { memory_browser(a,mut v) }
                         else if k=="Check circuit" { checks_view(a,mut v) }

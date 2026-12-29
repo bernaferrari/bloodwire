@@ -137,3 +137,174 @@ test "switching projects protects unsaved work if saving is canceled" {
         assert a.file=="/before.bitloom" && write_project(a.p)==design
     }
 }
+
+test "invalid startup and recovery files leave the active workspace alone" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(1))
+        let initial=write_project(a.p)
+        std.sys.write_text("/bad.bitloom","{")?
+        assert !a.open_initial("/bad.bitloom")
+        assert a.modal=="Report" && a.info.len()>=2 && a.info[a.info.len()-1].contains("Recover")
+        a.load_recents("/state","/bad.bitloom")
+        assert a.recent.is_empty()
+        a.act("Escape")
+        a.act("Restore")
+        a.file_request("/state")
+        assert a.modal=="Report" && a.undo.is_empty() && write_project(a.p)==initial
+        a.act("Escape")
+        std.sys.write_text("/ok.bitloom",write_project(example(0)))?
+        assert a.open_initial("/ok.bitloom")
+        assert a.file=="/ok.bitloom" && a.undo.is_empty() && !a.dirty
+    }
+}
+
+test "a missing or corrupt latest recovery falls back without losing the previous snapshot" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        a.selected=[0]
+        a.act("Right")
+        let one=write_project(a.p)
+        a.backup("")
+        assert a.recovery && a.toast.contains("unavailable")
+        a.backup("/state")
+        assert !a.recovery
+        a.act("Right")
+        let two=write_project(a.p)
+        a.backup("/state")
+        assert std.sys.Fs.read_text(previous_path("/state"))?==one
+        assert std.sys.Fs.read_text(recovery_path("/state"))?==two
+        let b=fresh(example(2))
+        b.act("Restore previous")
+        b.file_request("/state")
+        assert b.dirty && b.file=="" && write_project(b.p)==one
+        std.sys.write_text(recovery_path("/state"),"not native JSON")?
+        let c=fresh(example(2))
+        c.act("Restore")
+        c.file_request("/state")
+        assert c.dirty && c.file=="" && write_project(c.p)==one
+        assert c.modal=="Report" && c.info[1].contains("previous")
+        c.act("Escape")
+        c.selected=[0]
+        c.act("Left")
+        c.backup("/state")
+        assert !c.recovery && std.sys.Fs.read_text(previous_path("/state"))?==one
+        assert std.sys.Fs.read_text(recovery_path("/state"))?==write_project(c.p)
+    }
+}
+
+test "unsaved changes survive failed imports and backups can retry without another edit" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        a.selected=[0]
+        a.act("Right")
+        let initial=write_project(a.p)
+        std.sys.write_text("/bad.circ","<project>")?
+        a.act("Open")
+        a.act("Discard changes")
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/bad.circ"]))
+        a.file_request("/state")
+        assert a.dirty && a.recovery && a.recent.is_empty() && write_project(a.p)==initial
+        a.backup("/state")
+        assert std.sys.Fs.read_text(recovery_path("/state"))?==initial
+        a.p.sheets.clear()
+        a.recovery=true
+        a.backup("/state")
+        assert a.recovery && std.sys.Fs.read_text(recovery_path("/state"))?==initial
+    }
+}
+
+test "closing a live view protects both circuit and independent HDL changes" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(1))
+        assert !a.confirm_close()
+        a.act("HDL editor")
+        a.choose("HDL",4)
+        hdl_paste(mut a,HDL_SAMPLE)
+        a.act("Escape")
+        a.selected=[0]
+        a.act("Right")
+        a.inspect_chip(3)
+        assert !a.path.is_empty()
+        assert a.confirm_close() && a.path.is_empty() && a.pending=="Close"
+        a.act("Escape")
+        assert a.dirty && a.hdl.dirty && a.request==""
+        assert a.confirm_close()
+        a.act("Save and continue")
+        a.file_request("/state")
+        assert a.dirty && a.hdl.dirty && a.request==""
+        assert a.confirm_close()
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/main.bitloom"))
+        a.act("Save and continue")
+        a.file_request("/state")
+        assert std.sys.Fs.read_text("/main.bitloom")?==write_project(a.p)
+        assert !a.dirty && a.hdl.dirty && a.pending=="Close HDL"
+        a.act("Save and continue")
+        a.file_request("/state")
+        assert a.request=="" && a.hdl.dirty && a.modal=="HDL editor"
+        assert a.confirm_close() && a.pending=="Close HDL"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/draft.v"))
+        a.act("Save and continue")
+        a.file_request("/state")
+        assert a.request=="Close" && !a.hdl.dirty && std.sys.Fs.read_text("/draft.v")?==HDL_SAMPLE
+    }
+}
+
+test "explicitly discarding one draft never commits the decision if the next dialog is canceled" {
+    let a=fresh(example(0))
+    a.act("HDL editor")
+    a.choose("HDL",4)
+    hdl_paste(mut a,HDL_SAMPLE)
+    a.act("Escape")
+    a.selected=[0]
+    a.act("Right")
+    assert a.confirm_close()
+    a.act("Discard changes")
+    assert a.pending=="Close HDL" && a.request==""
+    a.act("Escape")
+    assert a.request=="" && a.dirty && a.hdl.dirty
+    assert a.confirm_close()
+    a.act("Discard changes")
+    a.act("Discard changes")
+    assert a.request=="Close"
+}
+
+test "a snapshot opened at startup and failed save to an internal path leave recovery intact" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let folder="/state"
+        let path=recovery_path(folder)
+        let data=write_project(example(0))
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text(path,data)?
+        let a=fresh(example(1))
+        assert a.open_initial(path)
+        a.load_recents(folder,path)
+        assert a.dirty && !a.recovery && a.file=="" && a.recent.is_empty()
+        a.selected=[0]
+        a.act("Right")
+        assert a.confirm_close()
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(path.clone()))
+        a.act("Save and continue")
+        a.file_request(folder)
+        assert a.modal=="Report" && a.request=="" && a.file=="" && a.dirty
+        assert std.sys.Fs.read_text(path)?==data
+    }
+}
+
+test "a delayed backup cannot change the pending recovery target during confirmation" {
+    provide { std.sys.MemFs,ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        a.selected=[0]
+        a.act("Right")
+        a.backup("/state")
+        let expected=write_project(a.p)
+        a.act("Right")
+        assert a.recovery
+        a.act("Restore")
+        assert a.modal=="Unsaved changes"
+        a.backup("/state")
+        assert a.recovery && std.sys.Fs.read_text(recovery_path("/state"))?==expected
+        a.act("Discard changes")
+        a.file_request("/state")
+        assert a.dirty && a.file=="" && write_project(a.p)==expected
+    }
+}

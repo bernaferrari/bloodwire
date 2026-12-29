@@ -6,6 +6,7 @@ priv fn bindings(mut v: ui.View<Msg>) {
     v.key(.Backspace,ui.Mods {},.Act("Delete"))
     v.key(.Delete,ui.Mods {},.Act("Delete"))
     v.key(.Space,ui.Mods {},.Act("Run"))
+    v.key(.Char { ch:'a' },ui.Mods {},.Act("Quick add"))
     v.key(.Char { ch:'r' },ui.Mods {},.Act("Rotate"))
     v.key(.Char { ch:'f' },ui.Mods {},.Act("Fit"))
     v.key(.Char { ch:'t' },ui.Mods {},.Act("Tidy"))
@@ -115,6 +116,21 @@ pub fn Studio.commit_dialog(mut a: Studio) {
         if a.selected.is_empty() { return }
         let id=a.selected[0]
         let n=a.p.sheets[a.sheet].parts[id].clone()
+        if k=="Value" && (n.kind=="input" || n.kind=="constant") {
+            let mask=mask_bits(n.bits)
+            let next=if s.starts_with("-") {
+                let .Some(mag)=(try std.num.parse_u64(s[1..s.len()])).ok() else { a.problem="Enter a signed decimal value."; return }
+                if mag>1u64<<(n.bits-1) { a.problem="Value is below the signed range of this word."; return }
+                if mag==0 { 0u64 } else { mask-(mag-1) }
+            } else {
+                let .Some(raw)=number(s) else { a.problem="Use decimal, 0x hex or 0b binary."; return }
+                if raw>mask { a.problem="This value needs more data bits."; return }
+                raw
+            }
+            set_word(mut a,id,next)
+            a.modal=""
+            return
+        }
         if k=="Go to address" || k=="Edit word" {
             let .Some(value)=number(s) else { a.problem="Use decimal, hexadecimal (0x) or binary (0b)."; return }
             if k=="Go to address" {
@@ -182,14 +198,17 @@ pub fn Studio.commit_dialog(mut a: Studio) {
         }
         a.p.sheets[a.sheet].parts[id]=move n
         a.p.sheets[a.sheet].wires=move wires
-        if k=="Value" && a.p.sheets[a.sheet].parts[id].kind=="input" { a.live() }
-        else { a.refresh() }
+        a.refresh()
         if k=="Edit word" || k=="Memory" { a.dialog("Memory viewer",""); return }
     }
     a.modal=""
 }
 pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
     match key {
+        "Recent" => a.navigate("Recent",i)
+        "Forget recent" => a.forget_recent(i)
+        "Edit bit" => bit_change(mut a,i)
+        "Add suggestion" => quick_place(mut a,i)
         "Find result" => find_pick(mut a,i)
         "Fold" => {
             for j in 0..a.folded.len() {
@@ -199,7 +218,7 @@ pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
         }
         "Row" => { a.halt(); a.apply_row(i) }
         "Pane" => a.pane=i
-        "Watch" | "Trace pin" | "Trace remove" | "Trace clear" | "Trace break" | "Trace disarm" | "Trace up" => watch_choice(mut a,key,i)
+        "Watch" | "Trace pin" | "Trace remove" | "Trace clear" | "Trace break" | "Trace disarm" | "Trace up" | "Trace hover" | "Trace mark" | "Trace live" | "Trace seek" => watch_choice(mut a,key,i)
         "Import choice" => choose_chip(mut a,i)
         "Terminal" => terminal_action(mut a,i)
         "Timing" => delay_action(mut a,i)
@@ -254,6 +273,7 @@ pub fn Studio.act(mut a: Studio,k: str) {
     match k {
         "Escape" => {
             if a.modal=="Terminal" { a.halt() }
+            if a.modal=="Quick add" { a.quick=Placement {} }
             if a.modal!="" { a.importing=.None; a.pending=""; a.modal=""; return }
             a.release_buttons()
             a.clear_tool()
@@ -282,7 +302,8 @@ pub fn Studio.act(mut a: Studio,k: str) {
                 a.dialog(k,a.p.sheets[n.chip].chip_title.clone())
             }
         }
-        "Open" | "Restore" | "New project" => a.navigate(k,0)
+        "Clear recent" => a.forget_recent(a.recent.len())
+        "Open" | "Restore" | "Restore previous" | "New project" => a.navigate(k,0)
         "Discard changes" => a.switch_project()
         "Import chip" | "Save" | "Save as" | "Save and continue" | "CSV" | "VCD" | "Vectors" | "Verilog" | "VHDL" | "Circuit XML" | "SVG" => { a.modal=""; a.request=k.clone() }
         "Memory viewer" => if a.selected.len()==1 {
@@ -297,6 +318,22 @@ pub fn Studio.act(mut a: Studio,k: str) {
         }
         "Go to address" => a.dialog(k,"0x${std.text.fmt_hex_u64_upper(a.address,1)}")
         "Load hex" | "Save hex" => a.request=k.clone()
+        "Quick add" => {
+            let p=a.screen(a.mouse)
+            let pos=if p.x<0.0 || p.y<0.0 || p.x>a.w || p.y>a.h { a.center } else { a.mouse }
+            let end=a.link
+            quick_open(mut a,pos,end,NONE)
+        }
+        "Watch wire" => watch_wire(mut a)
+        "Net next" => if (a.net.page+1)*6<a.net.pins.len() { a.net.page+=1 }
+        "Net prev" => if a.net.page>0 { a.net.page-=1 }
+        "Insert part" => if a.wire!=NONE {
+            let i=a.wire
+            let c=a.p.sheets[a.sheet]
+            let pt=route_middle(wire_route(a.p,c,c.wires[i]))
+            quick_open(mut a,pt,Port {},i)
+        }
+        "Quick next" | "Quick previous" | "Quick more" | "Quick back" => quick_move(mut a,k=="Quick next" || k=="Quick more",k=="Quick more" || k=="Quick back")
         "Find in project" => { a.dialog(k,""); find_collect(mut a) }
         "Find next" | "Find previous" | "Find more" | "Find back" => {
             let count=a.finder.hits.len()
@@ -389,7 +426,7 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if k=="Search" { cmds.focus(ui.key("root").child("workspace").child("body").child("library").child("search").child("filter")) }
         }
         .Pick(k,i) => a.choose(k,i)
-        .Edit(s) => { a.draft=move s; a.problem=""; if a.modal=="Find in project" { find_collect(mut a) } }
+        .Edit(s) => { a.draft=move s; a.problem=""; if a.modal=="Find in project" { find_collect(mut a) } else if a.modal=="Quick add" { quick_filter(mut a) } }
         .HdlChange(i,change) => hdl_change(mut a,i,move change)
         .Query(s) => a.query=move s
         .SketchPointer(e) => sketch_pointer(mut a.sketch,e)
@@ -403,7 +440,7 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if ev.kind==.Cancel || (ev.kind==.End && !inside && (ev.dx.abs()>5.0 || ev.dy.abs()>5.0)) { a.clear_tool() }
         }
     }
-    if prev!=a.modal && (editable(a.modal) || a.modal=="Find in project") { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
+    if prev!=a.modal && (editable(a.modal) || a.modal=="Find in project" || a.modal=="Quick add") { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
     if a.modal=="Terminal" && (prev!=a.modal || a.console.focus) {
         a.console.focus=false
         cmds.focus(ui.key("root").child("overlay").child("dialog").child("type").child("data"))

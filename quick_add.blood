@@ -1,0 +1,300 @@
+namespace loom
+
+// One chooser handles placing on the grid, extending a loose end and
+// inserting between two pins. Resolve both sides before touching the sheet.
+priv struct Suggestion {
+    part:Part
+    title:str
+    detail:str
+    rank:u64
+    sink:u64=NONE
+    source:u64=NONE
+}
+priv struct Placement {
+    point:Pt=Pt {}
+    from:Port=Port {}
+    to:Port=Port {}
+    bend:f64=0.0
+    original_bend:f64=0.0
+    bits:u64=0
+    rows:Vec<Suggestion>=[]
+    cursor:u64=0
+    replace:bool=false
+}
+
+priv fn part_aliases(k:str) -> str {
+    match k {
+        "input" => "switch toggle pin source"
+        "output" => "pin monitor light lamp"
+        "probe" => "monitor readout watch"
+        "clock" => "pulse oscillator"
+        "buffer" => "buf repeater"
+        "not" => "invert inverter"
+        "invtri" => "controlled inverter"
+        "nmos" | "pmos" | "cmos" => "mosfet transistor"
+        "led" | "rgb" => "light lamp indicator"
+        "add" => "sum plus carry"
+        "sub" => "minus borrow"
+        "join" => "combine bus merge"
+        "splitter" => "split bus"
+        "tunnel" => "net label"
+        "constant" => "const fixed"
+        "ground" => "gnd low zero"
+        "power" => "vcc high one"
+        "seven" => "segment display"
+        "hex" => "display hexadecimal"
+        "matrix" => "pixel display"
+        "ram" | "rom" => "memory"
+        "text" => "annotation note"
+        "tff" | "jkff" | "dff" | "srff" => "flipflop"
+        _ => ""
+    }
+}
+priv fn part_match(k:str,title:str,query:str) -> u64 {
+    if query.is_empty() { return 0 }
+    let lower=std.text.lower(title)
+    if query==lower || query==k { return 0 }
+    if lower.starts_with(query) || k.starts_with(query) { return 1 }
+    if lower.contains(query) || k.contains(query) { return 2 }
+    if part_aliases(k).contains(query) { 3 } else { NONE }
+}
+
+priv fn first_matching_pin(p:Project,n:Part,out:bool,bits:u64) -> u64 {
+    if n.kind=="chip" {
+        let k=if out { "output" } else { "input" }
+        let pin:u64=0
+        for node in p.sheets[n.chip].parts {
+            if node.kind!=k { continue }
+            if node.bits==bits { return pin }
+            pin+=1
+        }
+        return NONE
+    }
+    let count=if out { outputs(p,n) } else { inputs(p,n) }
+    for pin in 0..count { if width(p,n,out,pin)==bits { return pin } }
+    NONE
+}
+
+priv fn suggested(p:Project,q:Placement,k:str,ic:u64,query:str) -> Option<Suggestion> {
+    let title=if k=="chip" { p.sheets[ic].name.clone() } else { kind_title(k) }
+    let score=part_match(k,title,query)
+    if score==NONE { return .None }
+    let n=default_part(k,q.point)
+    if k=="chip" { n.chip=ic }
+    if q.bits!=0 && !(k is "chip" | "clock" | "led" | "rgb" | "hex" | "seven" | "matrix" | "text") {
+        n.bits=q.bits
+        if k=="slice" { n.ports=if q.to.id!=NONE { q.bits } else { std.num.max(q.bits/2,1u64) } }
+        if k=="rom" && q.from.id!=NONE && q.bits<=16 { n.ports=q.bits }
+        if (k=="decoder" && q.from.id!=NONE || (k=="encoder" || k=="priority") && q.to.id!=NONE) && q.bits<=5 {
+            n.ports=1u64<<q.bits
+        }
+        if (k is "signext" | "zeroext") && q.from.id!=NONE {
+            n.ports=q.bits
+            if q.to.id==NONE { n.bits=std.num.min(64u64,q.bits*2) }
+        }
+        if k=="splitter" && q.from.id==NONE { n.bits=4 }
+        if k=="join" && q.to.id==NONE { n.bits=4 }
+    }
+    let sink=NONE
+    let source=NONE
+    let detail=""
+    if q.from.id!=NONE {
+        sink=first_matching_pin(p,n,false,q.bits)
+        if sink==NONE { return .None }
+        detail=pin_name(p,n,false,sink)
+    }
+    if q.to.id!=NONE {
+        source=first_matching_pin(p,n,true,q.bits)
+        if source==NONE { return .None }
+        if detail!="" { detail.push(" → ") }
+        detail.push(pin_name(p,n,true,source))
+    }
+    if detail.is_empty() {
+        let left=inputs(p,n)
+        let right=outputs(p,n)
+        detail=if left+right==0 { "Annotation" } else { "$left in   $right out" }
+    } else { detail.push("  ·  ${q.bits}b") }
+    let order=if q.from.id!=NONE && q.to.id!=NONE { ["not","buffer","and","or","xor","register","mux"] }
+        else if q.from.id!=NONE { ["output","probe","led","hex","and","not","xor"] }
+        else if q.to.id!=NONE { ["input","constant","clock","button","ground","not","and"] }
+        else { ["input","output","and","or","not","xor","clock"] }
+    let priority=for i in 0..order.len() { if k==order[i] { break i } } else { 9u64 }
+    .Some(Suggestion { part:move n,title:move title,detail:move detail,rank:score*10+priority,sink,source })
+}
+
+priv fn quick_filter(mut a:Studio) {
+    let needle=std.text.lower(a.draft.trim())
+    let rows=Vec.with_capacity<Suggestion>(70)
+    for k in kinds() {
+        if suggested(a.p,a.quick,k,0,needle) is .Some(item) { rows.push(move item) }
+    }
+    for j in 0..a.p.sheets.len() {
+        if !a.available[j] { continue }
+        if suggested(a.p,a.quick,"chip",j,needle) is .Some(item) { rows.push(move item) }
+    }
+    rows.sort_by { left,right => if left.rank==right.rank { left.title.cmp(right.title) } else { left.rank.cmp(right.rank) } }
+    a.quick.rows=move rows
+    a.quick.cursor=0
+}
+
+priv fn quick_open(mut a:Studio,at:Pt,end:Port,wire:u64) {
+    let q=Placement { point:at,bend:a.branch }
+    if wire!=NONE {
+        if wire>=a.p.sheets[a.sheet].wires.len() { return }
+        let w=a.p.sheets[a.sheet].wires[wire]
+        q.from=Port { id:w.src,out:true,pin:w.pin }
+        q.to=Port { id:w.dst,pin:w.slot }
+        q.original_bend=w.bend
+        q.bits=port_width(a,q.from)
+        if port_width(a,q.to)!=q.bits { a.toast="Fix the wire widths before inserting a part."; return }
+    } else if port_exists(a,end) {
+        q.bits=port_width(a,end)
+        if end.out { q.from=end } else { q.to=end }
+    }
+    if q.to.id!=NONE {
+        let count:u64=0
+        for w in a.p.sheets[a.sheet].wires { if w.dst==q.to.id && w.slot==q.to.pin { count+=1 } }
+        if count>1 { a.toast="Choose an input with at most one driver."; return }
+        q.replace=wire==NONE && count==1
+    }
+    a.quick=move q
+    a.dialog("Quick add","")
+    quick_filter(mut a)
+}
+
+// Reuse real pin geometry. Rotate towards the source or destination and
+// keep both the new symbol and label clear of nearby component bodies.
+priv fn quick_position(p:Project,c:Circuit,mut n:Part,start:Pt,finish:Pt) -> bool {
+    let dx=finish.x-start.x
+    let dy=finish.y-start.y
+    if dx.abs()>1.0 || dy.abs()>1.0 {
+        n.turn=if dx.abs()>=dy.abs() { if dx<0.0 { 2 } else { 0 } } else if dy<0.0 { 3 } else { 1 }
+    }
+    let x=n.x
+    let y=n.y
+    // Precompute bounds once, then try rings around the pointer. Check
+    // axial offsets first to preserve the alignment of a straight wire.
+    let boxes=Vec.with_capacity<RouteRect>(c.parts.len())
+    for m in c.parts { boxes.push(route_bounds(p,m).bounds) }
+    let directions=[Pt {},Pt {x:1.0},Pt {y:1.0},Pt {x:-1.0},Pt {y:-1.0},
+        Pt {x:1.0,y:1.0},Pt {x:-1.0,y:1.0},Pt {x:-1.0,y:-1.0},Pt {x:1.0,y:-1.0}]
+    for step in 0..65u64 {
+        let dist=((step+7)/8).to_f64()*2.0*GRID
+        let dir=directions[if step==0 { 0u64 } else { 1+(step-1)%8 }]
+        n.x=x+dir.x*dist
+        n.y=y+dir.y*dist
+        let b=route_bounds(p,n).bounds
+        let taken=for box in boxes {
+            if b.right>box.left && b.left<box.right && b.top<box.bottom && b.bottom>box.top { break true }
+        } else { false }
+        if !taken { return true }
+    }
+    false
+}
+
+priv fn quick_place(mut a:Studio,index:u64) {
+    if a.modal!="Quick add" || index>=a.quick.rows.len() { return }
+    let c=a.p.sheets[a.sheet]
+    if c.parts.len()>=50000 || c.wires.len()>=100000 { a.problem="This sheet is full."; return }
+    let q=a.quick
+    let row=q.rows[index]
+    let n=row.part.clone()
+    let start=if q.from.id!=NONE { a.point(q.from) } else { q.point }
+    let end=if q.to.id!=NONE { a.point(q.to) } else { q.point }
+    if !quick_position(a.p,c,mut n,start,end) {
+        a.problem="No space here. Try a spot with more room."
+        return
+    }
+    label_new(c,mut n)
+    let id=c.parts.len()
+    let from=q.from
+    let to=q.to
+    let bend=q.bend
+    let sink=row.sink
+    let source=row.source
+    let tail=0.0
+    if q.original_bend!=0.0 {
+        // Preserve the user's vertical run on the side that still spans
+        // it. If the new body covers that run, route both sides afresh.
+        let left=port_pos(a.p,n,false,sink)
+        let right=port_pos(a.p,n,true,source)
+        if between(q.original_bend,start.x,left.x,0.0) { bend=q.original_bend }
+        else if between(q.original_bend,right.x,end.x,0.0) { tail=q.original_bend }
+    }
+    let pos=Pt { x:n.x,y:n.y }
+    let name=row.title.clone()
+    a.checkpoint()
+    if to.id!=NONE {
+        let wires:Vec<Wire>=[]
+        for w in a.p.sheets[a.sheet].wires {
+            if w.dst!=to.id || w.slot!=to.pin { wires.push(w) }
+        }
+        wires.push(Wire {src:id,pin:source,dst:to.id,slot:to.pin,bend:tail})
+        a.p.sheets[a.sheet].wires=move wires
+    }
+    if from.id!=NONE { a.p.sheets[a.sheet].wires.push(Wire {src:from.id,pin:from.pin,dst:id,slot:sink,bend}) }
+    a.p.sheets[a.sheet].parts.push(move n)
+    a.clear_tool()
+    a.deselect()
+    a.selected=[id]
+    a.quick=Placement {}
+    a.modal=""
+    a.refresh()
+    let where=a.screen(pos)
+    if where.x<45.0 || where.y<45.0 || where.x>a.w-45.0 || where.y>a.h-45.0 { a.center=pos }
+    a.toast=if from.id!=NONE || to.id!=NONE { "Connected $name  ·  ⌘Z to undo" } else { "Placed $name" }
+}
+
+priv fn quick_move(mut a:Studio,forward:bool,page:bool) {
+    let total=a.quick.rows.len()
+    if total==0 { return }
+    let i=a.quick.cursor
+    if !page { a.quick.cursor=(i+if forward { 1u64 } else { total-1 })%total }
+    else if forward { a.quick.cursor=if (i/6+1)*6>=total { 0 } else { (i/6+1)*6 } }
+    else { a.quick.cursor=if i>=6 { (i/6-1)*6 } else { (total-1)/6*6 } }
+}
+
+priv fn quick_view(a:Studio,mut v:ui.View<Msg>) {
+    let q=a.quick
+    let total=q.rows.len()
+    let first=(q.cursor/6)*6
+    let end=std.num.min(total,first+6)
+    let heading=if q.replace { "Replaces the existing driver  ·  ${q.bits} bit" }
+        else if q.from.id!=NONE && q.to.id!=NONE { "Insert into wire  ·  ${q.bits} bit" }
+        else if q.from.id!=NONE { "Connect to an output  ·  ${q.bits} bit" }
+        else if q.to.id!=NONE { "Drive an input  ·  ${q.bits} bit" }
+        else { "Add a component at this point" }
+    v.key(.Enter,ui.Mods {},.Pick("Add suggestion",q.cursor))
+    field(mut v,"value","Search components and chips",a.draft,false)
+    v.on_key(.Down,ui.Mods {},.Act("Quick next"))
+    v.on_key(.Up,ui.Mods {},.Act("Quick previous"))
+    v.row("context",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
+        text(mut v,"context",heading,if q.replace { ACCENT } else { SOFT })
+        spring(mut v)
+        if total>6 {
+            icon(mut v,"back","chevron.left","Previous components",false,.Act("Quick back"))
+            sub(mut v,"pages","${first+1}–$end / $total")
+            icon(mut v,"next","chevron.right","More components",false,.Act("Quick more"))
+        }
+    }
+    v.col("results",ui.Box { h:.Fill,gap:3.0 }) { mut v =>
+        if total==0 {
+            sub(mut v,"none","No compatible components. Try a shorter name.")
+        }
+        for i in first..end {
+            let row=q.rows[i]
+            let active=i==q.cursor
+            v.row("add$i",ui.Box { h:fixed(44.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),gap:10.0,style:hot(mut v,active) }) { mut v =>
+                palette_icon(mut v,row.part.kind,if active { ACCENT } else if row.part.kind=="chip" { LILAC } else { CYAN })
+                text(mut v,"name",short(mut v,row.title,188.0,13.0),if active { ACCENT } else { INK })
+                spring(mut v)
+                sub(mut v,"detail",short(mut v,row.detail,123.0,12.0))
+                symbol(mut v,if active { "return" } else { "plus" },13.0,if active { ACCENT } else { MUTED })
+            }
+            v.on_click(.Pick("Add suggestion",i))
+            v.describe_click_label("Add ${row.title} · ${row.detail}")
+        }
+    }
+    rule(mut v,"end",false)
+    text(mut v,"keys",if a.problem!="" { a.problem } else { "↑ ↓   Select       ↩   Add part       Esc   Cancel" },if a.problem!="" { BAD } else { MUTED })
+}

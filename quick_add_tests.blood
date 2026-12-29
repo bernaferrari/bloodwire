@@ -1,0 +1,109 @@
+namespace loom
+
+test "quick insertion replaces one branch and undo restores exact wiring" {
+    let a=fresh(example(0))
+    let before=write_project(a.p)
+    let w=a.p.sheets[0].wires[0]
+    quick_open(mut a,Pt {x:144.0},Port {},0)
+    assert a.modal=="Quick add" && a.quick.rows[0].part.kind=="not"
+    a.choose("Add suggestion",0)
+    assert a.modal=="" && a.selected==[6u64] && a.undo.len()==1
+    assert a.p.sheets[0].wires.len()==7 && io_validate(a.p)==""
+    assert signal(a.sim,6,0).value==0
+    assert incoming(a.sim,w.dst,w.slot).value==0
+    a.act("Undo")
+    assert write_project(a.p)==before
+}
+
+test "quick add only suggests parts and chip interfaces of the right width" {
+    let a=fresh(example(2))
+    quick_open(mut a,Pt {x:368.0,y:-160.0},Port { id:0,out:true },NONE)
+    assert a.quick.bits==4
+    assert a.quick.rows[0].part.kind=="output"
+    for choice in a.quick.rows {
+        assert choice.sink!=NONE && width(a.p,choice.part,false,choice.sink)==4
+        assert choice.part.kind!="led"
+    }
+    a.draft="hex"
+    quick_filter(mut a)
+    assert a.quick.rows[0].part.kind=="hex"
+    a.choose("Add suggestion",0)
+    assert io_validate(a.p)=="" && incoming(a.sim,9,0)==Signal { value:5 }
+    a.act("Undo")
+    assert a.p.sheets[0].parts.len()==9
+}
+
+test "quick input driver replacement is explicit and reversible" {
+    let a=fresh(example(1))
+    let initial=write_project(a.p)
+    let end=Port { id:3,pin:0 }
+    quick_open(mut a,Pt {x:-176.0,y:80.0},end,NONE)
+    assert a.quick.replace && a.quick.rows[0].part.kind=="input"
+    a.act("Escape")
+    assert !a.dirty && a.undo.is_empty() && write_project(a.p)==initial
+    quick_open(mut a,Pt {x:-176.0,y:80.0},end,NONE)
+    a.draft="switch"
+    quick_filter(mut a)
+    a.choose("Add suggestion",0)
+    assert a.p.sheets[0].parts[8].kind=="input" && io_validate(a.p)==""
+    assert incoming(a.sim,3,0).value==0
+    a.act("Undo")
+    assert write_project(a.p)==initial
+}
+
+test "a newly opened clocked circuit starts on trace, and the next chip returns to table" {
+    let a=fresh(example(8))
+    assert a.pane==1
+    a.replace_project(example(1))
+    assert a.pane==0
+    a.show_sheet(1)
+    assert a.pane==0
+}
+
+test "quick add finds diagonal space when all four axes are blocked" {
+    let parts:Vec<Part>=[]
+    for pt in [Pt {},Pt {x:160.0},Pt {x:-160.0},Pt {y:160.0},Pt {y:-160.0}] {
+        parts.push(default_part("buffer",pt))
+    }
+    let a=fresh(sim_board(move parts,[]))
+    quick_open(mut a,Pt {},Port {},NONE)
+    a.choose("Add suggestion",0)
+    let n=a.p.sheets[0].parts[5]
+    assert n.x.abs()>=128.0 && n.y.abs()>=96.0
+}
+
+test "splicing a component leaves the manual run in the half which spans it" {
+    for bend in [160.0f64,608.0] {
+        let a=fresh(sim_board([lab_part("input","X",0.0,0.0,1,1),lab_part("output","Y",768.0,160.0,1,0)],[lab_route(0,1,0,bend)]))
+        select_wire(mut a,0)
+        quick_open(mut a,Pt {x:384.0,y:80.0},Port {},0)
+        a.choose("Add suggestion",0)
+        let w=a.p.sheets[0].wires
+        assert w.len()==2 && w[if bend<384.0 { 1u64 } else { 0u64 }].bend==bend
+        assert signal(a.sim,1,0).value==0
+    }
+}
+
+test "suggestions choose a data port on RAM and size ROM addresses for a four-bit source" {
+    let a=fresh(example(2))
+    quick_open(mut a,Pt {},Port { id:0,out:true },NONE)
+    for k in ["ram","rom","decoder"] {
+        a.draft=k.clone()
+        quick_filter(mut a)
+        let row=a.quick.rows[0]
+        assert row.part.kind==k && width(a.p,row.part,false,row.sink)==4
+        if k=="ram" { assert row.sink==1 }
+    }
+}
+
+test "available chip definitions exclude all direct and transitive parents" {
+    let p=example(1)
+    p.sheets.push(Circuit {name:"Root",parts:[Part {kind:"chip",chip:0,x:0.0,y:0.0}]})
+    p.sheets.push(Circuit {name:"Standalone"})
+    let a=fresh(move p)
+    assert a.available==[false,true,false,true]
+    a.show_sheet(1)
+    assert a.available==[false,false,false,true]
+    a.show_sheet(3)
+    assert a.available==[true,true,true,false]
+}

@@ -1,0 +1,119 @@
+namespace loom
+
+priv fn cursor_box(t:StudioSession,lane:u64) -> ui.Rect {
+    let id=ui.key("root").child("workspace").child("body").child("rightpanel").child("scroll").child("body").child("scope$lane").child("plot")
+    t.scene.rect_of(id) ?? ui.Rect.zero()
+}
+
+priv fn cursor_event(mut t:StudioSession,move event:ui.Input) {
+    t.scene.input_with(mut t.app,event,draw,update)
+    let _=t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+}
+
+priv fn cursor_sample(mut t:StudioSession,lane:u64,sample:u64,click:bool) {
+    let r=cursor_box(t,lane)
+    assert r.w>0.0 && r.h>0.0
+    let view=trace_window(t.app)
+    let x=r.x+view.dx*((sample-view.first).to_f32()+0.5)
+    let y=r.y+r.h*0.5
+    cursor_event(mut t,.Move { x,y })
+    if click {
+        cursor_event(mut t,.Down { x,y })
+        cursor_event(mut t,.Up { x,y })
+    }
+}
+
+test "trace cursor hit testing uses sample intervals and clips the right edge" {
+    let v=TraceWindow { first:18,end:26,dx:29.0 }
+    assert trace_index(v,-0.1)==NONE
+    assert trace_index(v,0.0)==18
+    assert trace_index(v,28.99)==18
+    assert trace_index(v,29.0)==19
+    assert trace_index(v,231.99)==25
+    assert trace_index(v,232.0)==NONE
+}
+
+test "trace cursor scene compares samples across lanes, pins a pair and returns live" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.app.apply_row(0)
+    t.app.apply_row(1)
+    t.app.apply_row(3)
+    let before=trace_vcd(t.app)
+    lab_scene_press(mut t,"body/rightpanel/segments/choices/pane1")
+    t.app.playing=true
+    cursor_sample(mut t,0,1,false)
+    assert trace_at(t.app.watch.cursor,trace_window(t.app))==1 && t.app.playing
+    cursor_sample(mut t,0,1,true)
+    assert t.app.watch.cursor.anchor==1 && !t.app.playing
+    assert t.app.selected.is_empty()
+    cursor_sample(mut t,1,3,false)
+    assert trace_at(t.app.watch.cursor,trace_window(t.app))==3
+    assert t.app.watch.cursor.second==NONE
+    cursor_sample(mut t,1,3,true)
+    assert t.app.watch.cursor.second==3 && t.app.selected.is_empty()
+    assert trace_edges(t.app,4,1,3)==2
+    assert trace_edges(t.app,5,3,1)==1
+    cursor_sample(mut t,0,2,false)
+    assert trace_at(t.app.watch.cursor,trace_window(t.app))==2
+    cursor_event(mut t,.Move { x:24.0,y:70.0 })
+    assert t.app.watch.cursor.hover_x==NONE
+    assert trace_at(t.app.watch.cursor,trace_window(t.app))==3
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/cursor/points/prev")
+    assert t.app.watch.cursor.second==2
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/cursor/points/clear")
+    assert t.app.watch.cursor.anchor==NONE && t.app.watch.cursor.second==NONE
+    assert t.app.current_row()==3 && trace_vcd(t.app)==before
+}
+
+test "trace cursor keeps absolute ordinals as the ring rolls and expires stale selections" {
+    let a=fresh(example(8))
+    for _ in 0..127u64 { a.advance() }
+    a.choose("Trace mark",2)
+    a.choose("Trace mark",4)
+    let original=a.traces[2].clone()
+    a.advance()
+    assert a.watch.cursor.origin==1 && a.watch.cursor.anchor==1 && a.watch.cursor.second==3
+    assert a.traces[1]==original
+    a.advance()
+    a.advance()
+    assert a.watch.cursor.origin==3 && a.watch.cursor.anchor==1 && a.watch.cursor.second==NONE
+    a.advance()
+    a.advance()
+    assert a.watch.cursor.anchor==NONE
+    a.choose("Trace mark",8)
+    a.refresh()
+    assert a.watch.cursor.anchor==NONE && a.watch.cursor.origin==0
+}
+
+test "trace cursor fine stepping reveals an offscreen sample and preserves watched lanes" {
+    let a=fresh(example(2))
+    a.choose("Watch",0)
+    a.choose("Watch",1)
+    for i in 0..20u64 { a.p.sheets[0].parts[0].value=i%16; a.live() }
+    a.choose("Trace mark",trace_window(a).first)
+    a.choose("Trace seek",0)
+    assert a.trace_offset==1
+    let selected=a.watch.cursor.second
+    assert selected==trace_window(a).first
+    let value=a.traces[selected][0]
+    a.choose("Trace up",1)
+    assert a.traces[selected][1]==value
+    a.choose("Trace remove",0)
+    assert a.traces[selected][0]==value && a.watch.cursor.second==selected
+    a.choose("Trace live",0)
+    assert a.trace_offset==0 && a.watch.cursor.anchor==NONE
+}
+
+
+test "trace cursor hovering a running trace keeps the column below a stationary pointer" {
+    let t=scene_session(example(8),1024.0,660.0)
+    for _ in 0..14u64 { t.app.advance() }
+    lab_scene_press(mut t,"body/rightpanel/segments/choices/pane1")
+    let view=trace_window(t.app)
+    cursor_sample(mut t,0,view.first+2,false)
+    t.app.playing=true
+    t.app.advance()
+    t.app.advance()
+    assert trace_at(t.app.watch.cursor,trace_window(t.app))==view.first+4
+    assert t.app.playing
+}

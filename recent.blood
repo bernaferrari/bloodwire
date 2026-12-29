@@ -1,0 +1,117 @@
+namespace loom
+
+priv const RECENT_COUNT: u64 = 10
+
+priv fn recent_path(folder: str) -> str {
+    std.path.join(folder,"Recent.json")
+}
+
+// Only store absolute paths. A later launch can have a different working
+// directory, especially when opened from Finder instead of a terminal.
+priv fn recent_candidate(path: str) -> bool {
+    if path.len()>4096 || !std.path.is_abs(path) { return false }
+    for i in 0..path.len() { if path.byte(i)<32 { return false } }
+    true
+}
+
+priv fn reserved_file(folder: str,path: str) -> bool {
+    if folder=="" { return false }
+    let name=std.path.normalize(path)
+    name==recovery_path(folder) || name==previous_path(folder) || name==recent_path(folder)
+}
+
+priv fn recent_persist(mut a: Studio,folder: str) needs { std.sys.Fs } {
+    if folder=="" || (try std.sys.Fs.make_dir_all(folder)).is_err() ||
+       (try std.sys.Fs.write_atomic(recent_path(folder),std.json.encode(a.recent))).is_err() {
+        a.toast="Couldn’t update the recent files list on disk."
+    }
+}
+
+priv fn remember_file(mut a: Studio,folder: str,path: str) needs { std.sys.Fs } {
+    let full=if std.path.is_abs(path) { path.clone() } else { std.path.resolve(path) ?? return }
+    if !recent_candidate(full) || reserved_file(folder,full) { return }
+    let next:Vec<str>=[full.clone()]
+    for prior in a.recent {
+        if next.len()==RECENT_COUNT { break }
+        if prior!=full { next.push(prior.clone()) }
+    }
+    a.recent=move next
+    recent_persist(mut a,folder)
+}
+
+priv fn recent_read(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    if folder=="" { return [] }
+    let path=recent_path(folder)
+    let stat=std.sys.Fs.stat(path) ?? return []
+    if stat.len>131072 { return [] }
+    let data=std.sys.Fs.read_text(path) ?? return []
+    let entries=std.json.decode<Vec<str>>(data) ?? return []
+    let list: Vec<str>=[]
+    for p in entries {
+        if list.len()==RECENT_COUNT { break }
+        if recent_candidate(p) && !reserved_file(folder,p) && !list.contains(p) { list.push(p.clone()) }
+    }
+    move list
+}
+
+pub fn Studio.load_recents(mut a: Studio,folder: str,path: str) needs { std.sys.Fs } {
+    a.recent=recent_read(folder)
+    if path=="" || a.doc==0 { return }
+    let full=if std.path.is_abs(path) { path.clone() } else { std.path.resolve(path) ?? return }
+    if reserved_file(folder,full) {
+        a.file=""
+        a.dirty=true
+        a.recovery=false
+        a.toast="Recovered a copy. Save to choose a destination."
+        return
+    }
+    remember_file(mut a,folder,full)
+}
+
+pub fn Studio.forget_recent(mut a: Studio,index: u64) {
+    if index==a.recent.len() { a.recent.clear() }
+    else { let _=a.recent.remove(index) ?? return }
+    a.request="Write recent"
+}
+
+// Keep the immediate parent visible when multiple designs share a filename.
+priv fn recent_parent(mut v: ui.View<Msg>,path: str) -> str {
+    let folder=std.path.parent(path) ?? return ""
+    let font=ui.Font.sized(12.0,ui.FACE_MEDIUM)
+    if v.measure_text(folder,font)<=330.0 { return folder.clone() }
+    let at=folder.len()-std.num.min(folder.len(),72u64)
+    while at<folder.len() {
+        let start=folder.floor_char_boundary(at)
+        if v.measure_text(folder[start..folder.len()],font)<316.0 { return "…${folder[start..folder.len()]}" }
+        at+=1
+    }
+    "…"
+}
+
+priv fn recent_menu(a: Studio,mut v: ui.View<Msg>) {
+    v.row("recentActions",ui.Box { h:fixed(36.0),align:.Center,gap:8.0 }) { mut v =>
+        action(mut v,"open","Browse…",true,.Act("Open"))
+        spring(mut v)
+        if !a.recent.is_empty() { action(mut v,"clear","Clear list",false,.Act("Clear recent")) }
+    }
+    if a.recent.is_empty() { sub(mut v,"empty","Projects you save, open or import will appear here.") }
+    for i in 0..a.recent.len() {
+        let path=a.recent[i]
+        let name=std.path.file_name(path) ?? path.clone()
+        v.row("recent$i",ui.Box { h:fixed(48.0),gap:4.0,align:.Center }) { mut v =>
+            v.row("open",ui.Box { h:.Fill,w:.Fill,gap:10.0,pad:ui.Insets.xy(8.0,0.0),align:.Center,style:hot(mut v,false) }) { mut v =>
+                symbol(mut v,if name.ends_with(".bitloom") { "doc" } else { "arrow.down.doc" },15.0,SOFT)
+                v.col("name",ui.Box { w:.Fill,gap:3.0 }) { mut v =>
+                    text(mut v,"file",short(mut v,name,333.0,13.0),INK)
+                    sub(mut v,"folder",recent_parent(mut v,path))
+                }
+            }
+            v.on_click(.Pick("Recent",i))
+            v.describe_click_label("Open $path")
+            icon(mut v,"forget","xmark","Remove $name from recent files",false,.Pick("Forget recent",i))
+        }
+    }
+    rule(mut v,"recovery",false)
+    item(mut v,"last",MenuEntry { glyph:"clock.arrow.circlepath",label:"Recover last workspace" },.Act("Restore"))
+    item(mut v,"older",MenuEntry { glyph:"clock",label:"Recover previous snapshot" },.Act("Restore previous"))
+}
