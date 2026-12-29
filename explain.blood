@@ -1,0 +1,159 @@
+namespace loom
+
+// A Port here identifies the compiled instance by its simulation node.
+// Chip outputs are fed by synthetic inputs. A synthetic chip driver in turn
+// points back to a real input on that particular parent instance.
+@derive(Copy)
+priv struct ExplainRow {
+    slot:u64
+    driver:Port
+}
+
+@derive(Copy)
+priv struct ExplainStep {
+    pt:Port
+    page:u64=0
+}
+
+priv struct SignalWalk {
+    trail:Vec<ExplainStep>=[]
+    rows:Vec<ExplainRow>=[]
+}
+
+priv fn explain_current(a:Studio) -> Port {
+    if a.why.trail.is_empty() { Port {} } else { a.why.trail[a.why.trail.len()-1].pt }
+}
+
+priv fn explain_read(s:Sim,pt:Port) -> Signal {
+    if pt.id<s.nodes.len() {
+        let n=s.nodes[pt.id]
+        if pt.out && pt.pin<n.visible { return n.outs[pt.pin] }
+        if !pt.out && pt.pin<n.ins.len() { return n.ins[pt.pin] }
+    }
+    sim_x()
+}
+
+priv fn explain_seen(a:Studio,pt:Port) -> u64 {
+    for i in 0..a.why.trail.len() {
+        if a.why.trail[i].pt==pt { return i }
+    }
+    NONE
+}
+
+priv fn explain_start(a:Studio) -> Port {
+    let c=a.p.sheets[a.sheet]
+    let base=if a.path.is_empty() { 0u64 } else { a.path[a.path.len()-1].base }
+    if a.wire<c.wires.len() {
+        let w=c.wires[a.wire]
+        if w.dst<c.parts.len() && w.slot<inputs(a.p,c.parts[w.dst]) {
+            return Port { id:base+w.dst,pin:w.slot }
+        }
+        return Port {}
+    }
+    let id=NONE
+    if a.selected.len()==1 { id=a.selected[0] }
+    else {
+        for i in 0..c.parts.len() {
+            let k=c.parts[i].kind
+            if k=="output" { id=i; break }
+            if id==NONE && k!="text" { id=i }
+        }
+    }
+    if id>=c.parts.len() || c.parts[id].kind=="text" || base+id>=a.sim.nodes.len() { return Port {} }
+    let node=a.sim.nodes[base+id]
+    if node.visible==0 && node.ins.is_empty() { return Port {} }
+    let pin=if a.watch.focus==id && a.watch.pin<node.visible { a.watch.pin } else { 0 }
+    Port { id:base+id,pin,out:node.visible!=0 }
+}
+
+priv fn explain_rows(a:Studio,pt:Port) -> Vec<ExplainRow> {
+    let rows:Vec<ExplainRow>=[]
+    if pt.id>=a.sim.nodes.len() { return rows }
+    let node=a.sim.nodes[pt.id]
+    let chip=node.child!=NONE
+    let start=if !pt.out { pt.pin } else if chip { node.ins.len()-node.visible+pt.pin } else { 0 }
+    let stop=if !pt.out || chip { start+1 } else { node.ins.len() }
+    for slot in start..std.num.min(stop,node.drivers.len()) {
+        let d=node.drivers[slot]
+        loop {
+            let driver=Port { id:d.node,pin:d.pin,out:true }
+            if d.node<a.sim.nodes.len() {
+                let visible=a.sim.nodes[d.node].visible
+                if d.pin>=visible { driver.pin-=visible; driver.out=false }
+            }
+            rows.push(ExplainRow { slot,driver })
+            if d.next>=a.sim.extra.len() { break }
+            d=a.sim.extra[d.next]
+        }
+    }
+    rows
+}
+
+priv fn explain_open(mut a:Studio) {
+    a.halt()
+    a.dialog("Explain signal","")
+    a.why=SignalWalk {}
+    if a.sim.invalid && a.sim.error!="Feedback did not settle" { return }
+    let pt=explain_start(a)
+    if pt.id>=a.sim.nodes.len() { return }
+    a.why.trail.push(ExplainStep { pt })
+    a.why.rows=explain_rows(a,pt)
+}
+
+// Recover the instance path only when locating a driver on the board.
+// Child instances are appended after their parents by the simulator.
+priv fn explain_locate(mut a:Studio,pt:Port) {
+    if pt.id>=a.sim.nodes.len() { return }
+    let id=a.sim.nodes[pt.id].part
+    let base=pt.id-id
+    let path:Vec<u64>=[]
+    if base!=0 && a.sim.invalid { return }
+    while base!=0 {
+        let found=for j in 0..base {
+            let n=a.sim.nodes[j]
+            if n.child!=base { continue }
+            path.push(n.part)
+            base=j-n.part
+            break true
+        } else { false }
+        if !found { return }
+    }
+    while !a.path.is_empty() { a.leave_chip() }
+    while !path.is_empty() {
+        let part=path.pop() ?? return
+        a.inspect_chip(part)
+    }
+    a.choose("Locate",id)
+}
+
+priv fn explain_pick(mut a:Studio,i:u64) {
+    if a.modal!="Explain signal" || a.why.trail.is_empty() { return }
+    let pos=a.why.trail.len()-1
+    let pt=explain_current(a)
+    if pt.id>=a.sim.nodes.len() { return }
+    if i==1 { explain_locate(mut a,pt); return }
+    if i==4 || i==5 {
+        let page=a.why.trail[pos].page
+        if i==4 && page>0 { a.why.trail[pos].page-=1 }
+        if i==5 && (page+1)*4<a.why.rows.len() { a.why.trail[pos].page+=1 }
+        return
+    }
+    if i==0 || i==6 {
+        if pos==0 { return }
+        let _=a.why.trail.pop() ?? return
+        if i==6 { while a.why.trail.len()>1 { let _=a.why.trail.pop() ?? return } }
+    } else if i==2 || i==3 {
+        let n=a.sim.nodes[pt.id]
+        if !pt.out && n.child==NONE { return }
+        let count=if pt.out { n.visible } else { n.ins.len()-n.visible }
+        if count<2 { return }
+        pt.pin=(pt.pin+if i==2 { count-1 } else { 1 })%count
+        if explain_seen(a,pt)!=NONE { return }
+        a.why.trail[pos]=ExplainStep { pt }
+    } else if i>=100 && i-100<a.why.rows.len() {
+        let target=a.why.rows[i-100].driver
+        if target.id>=a.sim.nodes.len() || explain_seen(a,target)!=NONE { return }
+        a.why.trail.push(ExplainStep { pt:target })
+    } else { return }
+    a.why.rows=explain_rows(a,explain_current(a))
+}

@@ -1,0 +1,134 @@
+namespace loom
+
+@derive(Copy)
+priv struct Extent {
+    x:f64=1.0e30
+    y:f64=1.0e30
+    u:f64=-1.0e30
+    v:f64=-1.0e30
+}
+
+priv fn include_point(mut b:Extent,p:Pt) {
+    b.x=std.num.min(b.x,p.x)
+    b.u=std.num.max(b.u,p.x)
+    b.y=std.num.min(b.y,p.y)
+    b.v=std.num.max(b.v,p.y)
+}
+
+priv fn include_part(p:Project,mut b:Extent,n:Part) {
+    let r=route_bounds(p,n).bounds
+    include_point(mut b,Pt { x:r.left-10.0,y:r.top })
+    include_point(mut b,Pt { x:r.right+10.0,y:r.bottom+4.0 })
+}
+
+priv fn sheet_bounds(a:Studio,selection:bool,paths:bool) -> Extent {
+    let c=a.p.sheets[a.sheet]
+    let b=Extent {}
+    if selection && !a.selected.is_empty() {
+        for i in a.selected { include_part(a.p,mut b,c.parts[i]) }
+        return b
+    }
+    if selection && a.wire<c.wires.len() {
+        let w=c.wires[a.wire]
+        include_part(a.p,mut b,c.parts[w.src])
+        include_part(a.p,mut b,c.parts[w.dst])
+        let r=wire_route(a.p,c,w)
+        for i in 0..r.count { include_point(mut b,r.points[i]) }
+        return b
+    }
+    for n in c.parts { include_part(a.p,mut b,n) }
+    if paths {
+        let index=route_fallback(a)
+        for i in 0..c.wires.len() {
+            let r=route_at(a,i,index)
+            for i in 1..r.count { include_point(mut b,r.points[i]) }
+        }
+    }
+    b
+}
+
+priv fn fit_view(mut a:Studio,selection:bool) {
+    let b=sheet_bounds(a,selection,true)
+    if b.u<b.x { a.center=Pt {}; a.scale=1.0; return }
+    a.center=Pt {x:(b.x+b.u)*0.5,y:(b.y+b.v)*0.5}
+    let z=std.num.min((a.w-48.0)/(b.u-b.x),(a.h-64.0)/(b.v-b.y))
+    a.scale=std.num.clamp(z,0.001,if selection { 2.0 } else { 1.5 })
+}
+
+priv const MINI_W:f64=184.0
+priv const MINI_H:f64=116.0
+
+@derive(Copy)
+priv struct Overview {
+    x:f64
+    y:f64
+    z:f64
+    center:Pt
+}
+
+priv fn mini_visible(a:Studio) -> bool {
+    a.overview && a.path.is_empty() && !a.p.sheets[a.sheet].parts.is_empty() && a.w>=360.0 && a.h>=240.0
+}
+
+priv fn overview(a:Studio) -> Overview {
+    let b=sheet_bounds(a,false,false)
+    let z=std.num.min((MINI_W-24.0)/(b.u-b.x),(MINI_H-24.0)/(b.v-b.y))
+    Overview { x:a.w-MINI_W-14.0,y:a.h-MINI_H-14.0,z,center:Pt { x:(b.x+b.u)*0.5,y:(b.y+b.v)*0.5 } }
+}
+
+priv fn mini_at(m:Overview,pt:Pt) -> Pt {
+    Pt { x:MINI_W*0.5+(pt.x-m.center.x)*m.z,y:MINI_H*0.5+(pt.y-m.center.y)*m.z }
+}
+
+priv fn mini_move(mut a:Studio,at:Pt) {
+    let m=overview(a)
+    a.center=Pt {
+        x:m.center.x+std.num.clamp(at.x-m.x-MINI_W*0.5,-MINI_W*0.5,MINI_W*0.5)/m.z,
+        y:m.center.y+std.num.clamp(at.y-m.y-MINI_H*0.5,-MINI_H*0.5,MINI_H*0.5)/m.z
+    }
+    a.hover=Port {}
+}
+
+priv fn in_map(a:Studio,pt:Pt) -> bool {
+    mini_visible(a) && between(a.w-pt.x,14.0,MINI_W+14.0,0.0) && between(a.h-pt.y,14.0,MINI_H+14.0,0.0)
+}
+
+priv fn draw_overview(a:Studio,mut v:ui.View<Msg>) {
+    if !mini_visible(a) { return }
+    let m=overview(a)
+    let size=ui.Size { w:MINI_W.to_f32(),h:MINI_H.to_f32() }
+    let parts=a.p.sheets[a.sheet].parts
+    let stride=(parts.len()+2047)/2048
+    let selected=marked_ids(parts.len(),a.selected)
+    v.row("overviewPosition",ui.Box { w:.Hug,h:.Hug,pad:ui.Insets { left:m.x.to_f32(),top:m.y.to_f32(),right:0.0,bottom:0.0,specified:true } }) { mut v =>
+        v.stack("overview",ui.Box { w:fixed(size.w),h:fixed(size.h),style:card(mut v,PANEL,10.0,EDGE) }) { mut v =>
+            let first:u64=0
+            while first<parts.len() {
+                v.canvas("nodes$first",size) { mut c,_ =>
+                    let i=first
+                    while i<std.num.min(parts.len(),first+230*stride) {
+                        let n=parts[i]
+                        let pt=mini_at(m,Pt {x:n.x,y:n.y})
+                        let ink=if selected[i] { ACCENT } else if n.kind=="chip" { LILAC } else if lab_source(n.kind) { HIGH } else if lab_sink(n.kind) { CYAN } else { MUTED }
+                        let x=pt.x.to_f32()
+                        let y=pt.y.to_f32()
+                        let d=std.num.clamp((28.0*m.z).to_f32(),0.5,4.0)
+                        line(mut c,x-d,y,x+d,y,stroke(ink,std.num.clamp(d*1.5,2.0f32,6.0f32)))
+                        i+=stride
+                    }
+                }
+                first+=230*stride
+            }
+            v.canvas("window",size) { mut c,_ =>
+                let p=mini_at(m,a.center)
+                let w=a.w*m.z/a.scale*0.5
+                let h=a.h*m.z/a.scale*0.5
+                let l=std.num.clamp(p.x-w,5.0,MINI_W-5.0)
+                let r=std.num.clamp(p.x+w,5.0,MINI_W-5.0)
+                let t=std.num.clamp(p.y-h,5.0,MINI_H-5.0)
+                let b=std.num.clamp(p.y+h,5.0,MINI_H-5.0)
+                frame(mut c,Pen {x:((l+r)*0.5).to_f32(),y:((t+b)*0.5).to_f32()},std.num.max(4.0f32,(r-l).to_f32()),std.num.max(4.0f32,(b-t).to_f32()),2.0,stroke(ACCENT,1.5))
+            }
+        }
+    }
+}

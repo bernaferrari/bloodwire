@@ -1,0 +1,61 @@
+namespace loom
+
+priv fn transfer_bounds(p: Project,c: Circuit) -> RouteRect {
+    let b=route_bounds(p,c.parts[0]).bounds
+    for i in 1..c.parts.len() {
+        let item=route_bounds(p,c.parts[i]).bounds
+        b.left=std.num.min(b.left,item.left)
+        b.right=std.num.max(b.right,item.right)
+        b.top=std.num.min(b.top,item.top)
+        b.bottom=std.num.max(b.bottom,item.bottom)
+    }
+    b
+}
+
+priv fn transfer_box(b: RouteRect,d: Pt) -> RouteRect {
+    RouteRect {left:b.left+d.x,right:b.right+d.x,top:b.top+d.y,bottom:b.bottom+d.y}
+}
+
+priv fn transfer_room(bounds: Vec<RouteRect>,box: RouteRect) -> bool {
+    for b in bounds {
+        if box.left<b.right && box.right>b.left && box.top<b.bottom && box.bottom>b.top { return false }
+    }
+    true
+}
+
+// Center a foreign selection in the current viewport. Duplicates start
+// below the original. Probe nearby roomy slots, then use a known free row.
+priv fn transfer_position(a: Studio,p: Project,mut root: Circuit,near: bool) -> RouteRect {
+    let box=transfer_bounds(p,root)
+    let anchor=if near { Pt {} } else {
+        Pt {x:snap(a.center.x-(box.left+box.right)*0.5),y:snap(a.center.y-(box.top+box.bottom)*0.5)}
+    }
+    let w=snap(box.right-box.left)+GRID
+    let h=snap(box.bottom-box.top)+GRID
+    let bounds: Vec<RouteRect>=[]
+    let base=box.bottom+anchor.y
+    for n in p.sheets[a.sheet].parts {
+        let b=route_bounds(p,n).bounds
+        bounds.push(b)
+        base=std.num.max(base,b.bottom)
+    }
+    let candidates=[Pt {},Pt {y:h},Pt {x:w},Pt {y:-h},Pt {x:-w},Pt {x:w,y:h},Pt {x:-w,y:h},Pt {x:w,y:-h},Pt {x:-w,y:-h}]
+    let shift=for d in candidates {
+        let delta=Pt {x:anchor.x+d.x,y:anchor.y+d.y}
+        if transfer_room(bounds,transfer_box(box,delta)) { break delta }
+    } else { Pt {x:anchor.x,y:snap(base-box.top)+GRID} }
+    for n in mut root.parts { n.x+=shift.x; n.y+=shift.y }
+    for w in mut root.wires { shift_wire(mut w,shift.x,shift.y) }
+    transfer_box(box,shift)
+}
+
+priv fn transfer_reveal(mut a: Studio,box: RouteRect) {
+    let limit=std.num.min(a.w/(box.right-box.left+32.0),a.h/(box.bottom-box.top+32.0))
+    let zoom=std.num.clamp(limit,0.06,4.0)
+    if a.scale>zoom { a.scale=zoom }
+    let radius=Pt {x:a.w*0.5/a.scale,y:a.h*0.5/a.scale}
+    if box.left<a.center.x-radius.x || box.right>a.center.x+radius.x ||
+       box.top<a.center.y-radius.y || box.bottom>a.center.y+radius.y {
+        a.center=Pt {x:(box.left+box.right)*0.5,y:(box.top+box.bottom)*0.5}
+    }
+}

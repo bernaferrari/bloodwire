@@ -213,7 +213,7 @@ priv fn lab_index(c: Circuit) -> LabCone {
         if w.dst >= c.parts.len() || w.slot >= 64 { continue }
         let key = w.dst * 64 + w.slot
         if cone.drivers.contains(key) { cone.drivers.insert(key, Wire { src: std.u64.MAX, dst: w.dst }) }
-        else { cone.drivers.insert(key, w) }
+        else { cone.drivers.insert(key, w.clone()) }
     }
     move cone
 }

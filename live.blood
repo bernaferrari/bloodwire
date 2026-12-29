@@ -36,6 +36,7 @@ pub fn Studio.inspect_chip(mut a:Studio, id:u64) {
     if base==NONE || base+a.p.sheets[child].parts.len()>a.sim.nodes.len() { return }
     a.path.push(LiveFrame { parent:a.sheet,part:id,base,center:a.center,scale:a.scale })
     a.sheet=child
+    cache_routes(mut a)
     a.modal=""
     a.clear_tool()
     a.deselect()
@@ -46,6 +47,7 @@ pub fn Studio.leave_chip(mut a:Studio) {
     let frame=a.path.pop() ?? return
     a.clear_tool()
     a.sheet=frame.parent
+    cache_routes(mut a)
     a.selected=[frame.part]
     a.center=frame.center
     a.scale=frame.scale
@@ -66,7 +68,7 @@ priv fn live_control(mut a:Studio,move msg:Msg) {
                     if a.table.rows.len()>1 { a.apply_row((a.current_row()+1)%a.table.rows.len()) }
                     else { a.advance() }
                 }
-                "Run" | "Fit" | "Zoom in" | "Zoom out" | "Speed" | "Radix" => a.act(k)
+                "Step back" | "Step forward" | "Run" | "Fit" | "Zoom in" | "Zoom out" | "Speed" | "Radix" => a.act(k)
                 _ => {}
             }
         }
@@ -103,6 +105,8 @@ priv fn live_window(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
     v.key(.Escape,ui.Mods {},.Act("Escape"))
     v.key(.Space,ui.Mods {},.Act("Run"))
     v.key(.Char { ch:'s' },ui.Mods {},.Act("Step"))
+    v.key(.Char { ch:'s' },ui.Mods { shift:true },.Act("Step back"))
+    v.key(.Char { ch:'S' },ui.Mods { shift:true },.Act("Step back"))
     v.key(.Char { ch:'f' },ui.Mods {},.Act("Fit"))
     let depth=a.path.len()
     let context=a.path[depth-1]
@@ -111,14 +115,16 @@ priv fn live_window(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
     let label=if part.label!="" { part.label.clone() } else { "Instance ${context.part+1}" }
     let title="${a.p.sheets[context.parent].name}   /   ${a.p.sheets[a.sheet].name}   ·   $label"
     v.col("live",ui.Box { h:.Fill,style:bg(mut v,PANEL) }) { mut v =>
-        v.row("bar",ui.Box { h:fixed(58.0),align:.Center,pad:ui.Insets.xy(16.0,0.0),gap:9.0,style:bg(mut v,BAR) }) { mut v =>
+        let help=""
+        v.row("bar",ui.Box { h:fixed(58.0),align:.Center,pad:bar_padding(a),gap:9.0,style:bg(mut v,BAR) }) { mut v =>
             action(mut v,"exit","‹  Back",false,.Act("Escape"))
             symbol(mut v,"cpu",16.0,LILAC)
-            word(mut v,"path",short(mut v,title,v.vp().w-563.0,14.0),14.0,INK,ui.FACE_SEMIBOLD)
+            word(mut v,"path",short(mut v,title,v.vp().w-668.0,14.0),14.0,INK,ui.FACE_SEMIBOLD)
             spring(mut v)
             action(mut v,"edit","Edit definition",false,.Act("Edit definition"))
-            action(mut v,"play",if a.playing || a.cycling { "Pause" } else { "Run" },true,.Act("Run"))
-            icon(mut v,"step","forward.end.fill","Advance parent",false,.Act("Step"))
+            history_icon(mut v,mut help,"backStep","backward.end.fill","Step back · ⇧S",rewind_count(a,false)>0,.Act("Step back"))
+            run_control(a,mut v,mut help)
+            status_icon(mut v,mut help,"step","forward.end.fill","Advance parent one tick · S",false,.Act("Step"))
             action(mut v,"speed","${a.hz} Hz",false,.Act("Speed"))
         }
         v.row("sub",ui.Box { h:fixed(45.0),align:.Center,gap:8.0,pad:ui.Insets.xy(16.0,0.0) }) { mut v =>
@@ -162,7 +168,7 @@ priv fn live_window(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
             }
         }
         v.row("bottom",ui.Box { h:fixed(31.0),align:.Center,pad:ui.Insets.xy(16.0,0.0) }) { mut v =>
-            sub(mut v,"guide","Read-only schematic    ·    Drag to pan    ·    Esc to return")
+            sub(mut v,"guide",if help!="" { help.clone() } else { "Read-only schematic    ·    Drag to pan    ·    Esc to return" })
             spring(mut v)
             sub(mut v,"tick","Tick ${a.sim.ticks}")
         }

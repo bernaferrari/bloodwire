@@ -56,8 +56,8 @@ priv fn explain(k: str) -> str {
     }
 }
 priv fn help_rows(mut v: ui.View<Msg>) {
-    let left=["Select more","Select area","Pan canvas","Connect pins","Quick add / Insert on wire","Place repeatedly","Select input without toggling","Edit chip definition","Rename a circuit","Step / run","Find part / Search library","Rotate / fit circuit","Arrange circuit","Make a chip","Undo / redo","Cancel"]
-    let right=["Shift-click","Drag on grid","⌥ drag or scroll","Click twice or drag","A  /  Double-click wire","Shift-click grid","Shift-click","Double-click","Click active tab","S  /  Space","⌘F  /  ⌘K","R  /  F","T","⌘G","⌘Z  /  ⇧⌘Z","Esc"]
+    let left=["Search commands","Context menu","Explain signal","Step backward","Zoom to selection","Overview","Library / inspector","Select more","Select area","Pan canvas","Connect pins","Quick add / Insert on wire","Place repeatedly","Select input without toggling","Edit chip definition","Rename a circuit","Step / run","Find part / Search library","Rotate / fit circuit","Arrange circuit","Make a chip","Undo / redo","Cancel"]
+    let right=["⇧⌘P","Right-click","E","⇧S","⇧F","M","⌘1  /  ⌘2","Shift-click","Drag on grid","⌥ drag or scroll","Click twice or drag","A  /  Double-click wire","Shift-click grid","Shift-click","Double-click","Click active tab","S  /  Space","⌘F  /  ⌘K","R  /  F","T","⌘G","⌘Z  /  ⇧⌘Z","Esc"]
     for j in 0..left.len() {
         v.row("help$j",ui.Box { h:fixed(27.0),align:.Center }) { mut v =>
             text(mut v,"what",left[j],SOFT)
@@ -68,11 +68,16 @@ priv fn help_rows(mut v: ui.View<Msg>) {
 }
 priv fn popup(a: Studio,mut v: ui.View<Msg>) {
     let k=a.modal
+    if k=="Context" { context_view(a,mut v); return }
     let edit=editable(k)
-    let w=if k=="Terminal" { 646.0f32 } else if k=="Build from table" { 764.0f32 } else if k=="Gate timing" { 744.0f32 } else if k=="File" { 672.0f32 } else if k=="HDL editor" { std.num.min(780.0f32,v.vp().w-54.0) } else if edit || k=="Draw symbol" { 504.0f32 } else { 468.0f32 }
+    let w=if k=="Explain signal" { 640.0f32 } else if k=="Terminal" { 646.0f32 } else if k=="Build from table" { 764.0f32 } else if k=="Gate timing" { 744.0f32 } else if k=="File" { 672.0f32 } else if k=="HDL editor" { std.num.min(780.0f32,v.vp().w-54.0) } else if edit || k=="Draw symbol" { 504.0f32 } else { 468.0f32 }
     let glass=v.style(ui.Style { bg:.Some(tint(0x02040b,0.62)),overlay:true,blocks_input:true })
     v.row("overlay",ui.Box { h:.Fill,align:.Center,justify:.Center,style:glass }) { mut v =>
         v.key(.Escape,ui.Mods {},.Act("Escape"))
+        if k=="Explain signal" {
+            v.key(.Backspace,ui.Mods {},.Pick("Explain",0))
+            v.key(.Enter,ui.Mods {},.Pick("Explain",1))
+        }
         if k=="Draw symbol" {
             v.key(.Char { ch:'z' },ui.Mods { cmd:true },.Pick("Sketch",4))
             v.key(.Char { ch:'z' },ui.Mods { cmd:true,shift:true },.Pick("Sketch",5))
@@ -83,14 +88,16 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
         if k=="Build from table" { v.key(.Enter,ui.Mods {},.Pick("Table edit",50)) }
         if k=="Unsaved changes" { v.key(.Enter,ui.Mods {},.Act("Save and continue")) }
         let card_style=v.style(ui.Style { bg:.Some(color(PANEL)),border:.Some(color(EDGE)),border_w:1.0,radius:16.0,shadow_blur:42.0,shadow_alpha:0.45,shadow_dy:12.0,clip_children:true })
-        let h=if k=="Quick add" { 490.0f32 } else if k=="Build from table" { std.num.min(592.0f32,v.vp().h-48.0) } else if k=="Gate timing" { 520.0f32 } else if k=="File" { 544.0f32 } else if k=="HDL editor" { std.num.min(646.0f32,v.vp().h-52.0) } else if k=="Chip appearance" { 440.0f32 } else if k=="Draw symbol" { 522.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
+        let h=if k=="Commands" { 484.0f32 } else if k=="Explain signal" { std.num.min(explain_height(a),v.vp().h-48.0) } else if k=="Quick add" { 490.0f32 } else if k=="Build from table" { std.num.min(592.0f32,v.vp().h-48.0) } else if k=="Gate timing" { 520.0f32 } else if k=="File" { 544.0f32 } else if k=="HDL editor" { std.num.min(646.0f32,v.vp().h-52.0) } else if k=="Chip appearance" { 440.0f32 } else if k=="Draw symbol" { 522.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
         v.col("dialog",ui.Box { w:fixed(w),h:fixed(h),pad:ui.Insets.all(18.0),gap:10.0,style:card_style }) { mut v =>
             v.row("title",ui.Box { h:fixed(34.0),align:.Center }) { mut v =>
                 word(mut v,"heading",if k=="Help" { "Controls" } else if k=="File" { "Project" } else { k },18.0,INK,ui.FACE_BOLD)
                 spring(mut v)
                 icon(mut v,"close","xmark","Close",false,.Act("Escape"))
             }
-            if k=="Quick add" { quick_view(a,mut v) }
+            if k=="Commands" { commands_view(a,mut v) }
+            else if k=="Explain signal" { explain_view(a,mut v) }
+            else if k=="Quick add" { quick_view(a,mut v) }
             else if k=="Find in project" { find_view(a,mut v) }
             else if k=="Terminal" { terminal_view(a,mut v) }
             else if k=="Gate timing" { delay_view(a,mut v) }

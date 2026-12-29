@@ -567,3 +567,135 @@ test "sub-grid drag leaves redo and unsaved status untouched" {
     t.app.act("Redo")
     assert t.app.p.sheets[0].parts.len()==7
 }
+
+test "native macOS control cluster stays clear in the editor and live instance at minimum size" {
+    let t=scene_session(example(1),970.0,610.0)
+    t.app.mac_controls=true
+    t.scene.invalidate()
+    t.send(.Move { x:500.0,y:350.0 })
+    assert t.rect("bar/menu").x>=96.0
+    let right=t.rect("bar/right")
+    assert right.x+right.w<=970.0
+    let start=t.rect("bar/step")
+    t.press("bar/run")
+    assert t.rect("bar/step").x==start.x
+    t.press("bar/run")
+    t.press("bar/menu")
+    assert t.app.modal=="File"
+    t.send(.Key { key:.Escape })
+    t.app.inspect_chip(3)
+    t.scene.invalidate()
+    t.send(.Move { x:500.0,y:350.0 })
+    let id=ui.key("live").child("bar").child("exit")
+    let back=t.scene.rect_of(id) ?? ui.Rect.new(0.0,0.0,0.0,0.0)
+    assert back.x>=96.0 && back.w>0.0
+    let speed=t.scene.rect_of(ui.key("live").child("bar").child("speed")) ?? ui.Rect.zero()
+    assert speed.x>back.x && speed.x+speed.w<=970.0
+}
+
+test "keyboard and toolbar rewind and replay a running processor" {
+    let t=scene_session(example(8),1024.0,660.0)
+    t.press("bar/step")
+    t.press("bar/step")
+    assert t.app.sim.ticks==2
+    t.press("bar/backStep")
+    assert t.app.sim.ticks==1 && rewind_count(t.app,true)==1
+    t.send(.Key {key:.Char {ch:'s'},mods:ui.Mods {shift:true}})
+    assert t.app.sim.ticks==0
+    t.press("bar/step")
+    assert t.app.sim.ticks==1 && rewind_count(t.app,true)==1
+}
+
+test "commands find an action by multiple words and pass focus to the matching dialog" {
+    let t=scene_session(example(0),970.0,610.0)
+    t.send(.Key {key:.Char {ch:'p'},mods:ui.Mods {cmd:true,shift:true}})
+    assert t.app.modal=="Commands"
+    t.send(.Commit {text:"timing gate"})
+    assert t.app.commands.rows.len()==1 && t.app.commands.rows[0].key=="Gate timing"
+    t.send(.Key {key:.Enter})
+    assert t.app.modal=="Gate timing"
+    t.send(.Key {key:.Escape})
+    t.send(.Key {key:.Char {ch:'p'},mods:ui.Mods {cmd:true,shift:true}})
+    t.send(.Commit {text:"formula"})
+    t.dialog_click("results/choice0")
+    assert t.app.modal=="Formula"
+    t.send(.Key {key:.Char {ch:'a'},mods:ui.Mods {cmd:true}})
+    t.send(.Commit {text:"Q = X & Y"})
+    assert t.app.draft=="Q = X & Y"
+}
+
+test "canvas menu selects without toggling, jumps into explanation and dismisses on outside click" {
+    let t=scene_session(example(0),970.0,610.0)
+    let pt=t.app.screen(Pt {})
+    let rect=t.rect("body/center/board")
+    let event=mouse_event(.Down {button:.Right,clicks:1},pt)
+    event.rect=rect
+    t.app.pointer(event)
+    assert t.app.modal=="Context" && t.app.selected==[0u64] && signal(t.app.sim,0,0).value==1
+    t.scene.invalidate()
+    t.send(.Move {x:505.0,y:246.0})
+    let panel=ui.key("root").child("context").child("at").child("menu")
+    let row=t.scene.rect_of(panel.child("choice0")) ?? ui.Rect.zero()
+    assert row.w>0.0 && row.x>0.0
+    assert t.app.modal=="Context" && t.app.commands.rows[0].key=="Explain signal"
+    t.send(.Move {x:row.x+16.0,y:row.y+16.0})
+    let after=t.scene.rect_of(panel.child("choice0")) ?? ui.Rect.zero()
+    assert after.x==row.x && after.y==row.y
+    assert t.app.w==rect.w.to_f64() && t.app.h==rect.h.to_f64()
+    t.click(row.x+16.0,row.y+16.0)
+    assert t.app.modal=="Explain signal" && !t.app.dirty
+    t.send(.Key {key:.Escape})
+    t.app.pointer(event)
+    t.scene.invalidate()
+    t.send(.Move {x:45.0,y:170.0})
+    t.click(45.0,170.0)
+    assert t.app.modal=="" && t.app.tool=="" && !t.app.dirty
+}
+
+test "overview click pans, fit selection centers one part, and rotate works before placement" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.send(.Key {key:.Char {ch:'m'}})
+    assert t.app.overview
+    let mini=t.rect("body/center/board/overviewPosition/overview")
+    t.click(mini.x+mini.w*0.25,mini.y+mini.h*0.5)
+    assert t.app.center.x<200.0 && t.app.selected.is_empty() && !t.app.dirty
+    t.send(.Key {key:.Char {ch:'m'}})
+    t.send(.Key {key:.Char {ch:'f'}})
+    t.world_click(304.0,0.0)
+    t.send(.Key {key:.Char {ch:'F'},mods:ui.Mods {shift:true}})
+    assert t.app.center.x==304.0 && t.app.scale>1.0
+    t.press("body/library/list/groups/addand")
+    t.send(.Key {key:.Char {ch:'r'}})
+    assert t.app.turn==1 && t.app.undo.is_empty()
+    t.world_click(400.0,64.0)
+    assert t.app.p.sheets[0].parts[6].turn==1 && t.app.turn==0
+}
+
+test "all toolbar actions stay within the window at both sides of layout breakpoints" {
+    for w in [970.0f32,1069.0,1070.0,1190.0,1191.0,1241.0,1440.0] {
+        let t=scene_session(example(0),w,660.0)
+        t.app.mac_controls=true
+        t.scene.invalidate()
+        t.send(.Move {x:300.0,y:160.0})
+        let menu=t.rect("bar/menu")
+        let right=t.rect("bar/right")
+        assert menu.x>=96.0 && right.x+right.w<=w
+        let left=t.rect("bar/edit")
+        let back=t.rect("bar/backStep")
+        assert left.x+left.w<=back.x
+    }
+}
+
+test "hover describes tools in the status bar and leaves the drawing untouched" {
+    let t=scene_session(example(0),1024.0,660.0)
+    let idle=t.rect("status/hint").w
+    let pan=t.rect("bar/edit/pan")
+    t.send(.Move {x:pan.x+8.0,y:pan.y+8.0})
+    let width=t.rect("status/hint").w
+    assert width>0.0 && width<idle*0.5
+    let map=t.rect("body/center/tabs/map")
+    t.send(.Move {x:map.x+12.0,y:map.y+12.0})
+    assert t.rect("status/hint").w>width && !t.app.overview
+    t.send(.Move {x:300.0,y:240.0})
+    assert t.rect("status/hint").w==idle && !t.app.dirty
+}

@@ -227,7 +227,7 @@ priv fn quick_place(mut a:Studio,index:u64) {
     if to.id!=NONE {
         let wires:Vec<Wire>=[]
         for w in a.p.sheets[a.sheet].wires {
-            if w.dst!=to.id || w.slot!=to.pin { wires.push(w) }
+            if w.dst!=to.id || w.slot!=to.pin { wires.push(w.clone()) }
         }
         wires.push(Wire {src:id,pin:source,dst:to.id,slot:to.pin,bend:tail})
         a.p.sheets[a.sheet].wires=move wires

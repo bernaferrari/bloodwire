@@ -54,10 +54,10 @@ priv fn io_initial_ram(mut c: Circuit, i: u64, x: f64) {
     let addr: Vec<Wire> = []
     for w in mut c.wires {
         if w.src == i { w.src = id+2 }
-        if w.dst == i && w.slot == 0 { addr.push(Wire {dst:id,..w}) }
+        if w.dst == i && w.slot == 0 { addr.push(Wire {dst:id,..w.clone()}) }
         if w.dst == i && w.slot == 1 { w.dst = id+1; w.slot = 0 }
     }
-    for w in addr { c.wires.push(w) }
+    for w in addr { c.wires.push(w.clone()) }
     c.parts[i].data.clear()
     c.parts[i].x = x+704.0
     c.parts.push(Part {kind:"rom",x,y:a.y-288.0,label:"Initial words",bits:a.bits,ports:a.ports,data:move a.data})
@@ -422,7 +422,7 @@ priv fn io_patch(mut c:Circuit,i:u64,x:f64) -> f64 {
     p.parts[0].label = a.label.clone()
     c.parts[i] = p.parts[0].clone()
     for id in 1..p.parts.len() { c.parts.push(p.parts[id].clone()) }
-    for w in p.wires { c.wires.push(w) }
+    for w in p.wires { c.wires.push(w.clone()) }
     span
 }
 

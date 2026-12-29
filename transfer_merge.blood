@@ -1,0 +1,92 @@
+namespace loom
+
+// Resolve children before parents. A same-name definition is shared only
+// when its complete contents, remapped pins and appearance match.
+priv fn transfer_chip(mut next: Project,src: Project,id: u64,mut ids: Vec<u64>,mut names: Set<str>,allowed: Vec<bool>) -> u64 {
+    if ids[id]!=NONE { return ids[id] }
+    let c=src.sheets[id].clone()
+    for n in mut c.parts {
+        if n.kind=="chip" { n.chip=transfer_chip(mut next,src,n.chip,mut ids,mut names,allowed) }
+    }
+    for i in 0..allowed.len() {
+        if allowed[i] && next.sheets[i].name==c.name && !ids.contains(i) && std.json.encode(next.sheets[i])==std.json.encode(c) {
+            ids[id]=i
+            return i
+        }
+    }
+    c.name=chip_local_name(mut names,c.name)
+    ids[id]=next.sheets.len()
+    next.sheets.push(move c)
+    ids[id]
+}
+
+// Scope a foreign tunnel group to its own new net if that name is already
+// driving the destination. Preserve all links within the copied group.
+priv fn transfer_tunnels(dst: Circuit,mut root: Circuit) -> bool {
+    let used=Set.new<str>()
+    for n in dst.parts { if n.kind=="tunnel" && n.label!="" { let _=used.insert(n.label.clone()) } }
+    if used.len()==0 { return false }
+    let remap=Map.new<str,str>()
+    let reserved=used.clone()
+    for n in root.parts { if n.kind=="tunnel" { let _=reserved.insert(n.label.clone()) } }
+    for n in mut root.parts {
+        if n.kind!="tunnel" || !used.contains(n.label) { continue }
+        if remap.lookup(n.label) is .Some(name) { n.label=name.clone(); continue }
+        let name=chip_local_name(mut reserved,n.label)
+        remap.insert(n.label.clone(),name.clone())
+        n.label=move name
+    }
+    !remap.is_empty()
+}
+
+priv fn transfer_insert(mut a: Studio,move root: Circuit,move definitions: Option<Project>,near: bool,remember: bool) -> str {
+    if root.parts.is_empty() { return "Copy a Bitloom selection first." }
+    let target=a.sheet
+    let dest=a.p.sheets[target]
+    if dest.parts.len()+root.parts.len()>50000 || dest.wires.len()+root.wires.len()>100000 { return "This paste would exceed the circuit size limit." }
+    let next=a.p.clone()
+    let renamed=false
+    if definitions is .Some(src) {
+        let ids=Vec.filled<u64>(src.sheets.len(),NONE)
+        let names=Set.new<str>()
+        for c in next.sheets { let _=names.insert(c.name.clone()) }
+        for n in mut root.parts {
+            if n.kind=="chip" { n.chip=transfer_chip(mut next,src,n.chip,mut ids,mut names,a.available) }
+        }
+        if next.sheets.len()>256 { return "This selection would exceed the 256 circuit limit." }
+        renamed=transfer_tunnels(dest,mut root)
+    } else {
+        for n in root.parts {
+            if n.kind=="chip" && (n.chip>=a.available.len() || !a.available[n.chip]) { return "That would create a recursive chip." }
+        }
+    }
+    let count=root.parts.len()
+    let offset=dest.parts.len()
+    for w in root.wires { if !valid_route(w) { return "The selection contains an invalid wire route." } }
+    let area=transfer_position(a,next,mut root,near)
+    for n in root.parts { next.sheets[target].parts.push(n.clone()) }
+    for w in root.wires {
+        if w.src>=count || w.dst>=count { return "The selection has a missing wire endpoint." }
+        next.sheets[target].wires.push(Wire {src:w.src+offset,dst:w.dst+offset,..w.clone()})
+    }
+    let issue=io_validate(next)
+    if issue!="" { return issue }
+    if write_project(next).len()>MAX_DOCUMENT { return "Pasting this selection would exceed the 16 MiB project limit." }
+    let added=next.sheets.len()-a.p.sheets.len()
+    a.halt()
+    a.checkpoint()
+    a.clear_tool()
+    a.deselect()
+    a.p=move next
+    for i in offset..offset+count { a.selected.push(i) }
+    if remember {
+        a.clipboard=move root
+        a.transfer.sheet=target
+    }
+    a.refresh()
+    transfer_reveal(mut a,area)
+    let note=if added==0 { "" } else if added==1 { " · 1 new chip" } else { " · $added new chips" }
+    let warning=if renamed { " · Renamed matching tunnels" } else { "" }
+    a.toast=if count==1 { "Placed 1 component$note$warning" } else { "Placed $count components$note$warning" }
+    ""
+}

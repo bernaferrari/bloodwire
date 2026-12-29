@@ -1,0 +1,214 @@
+namespace loom
+
+priv struct Command {
+    key:str
+    item:MenuEntry
+}
+
+priv struct Commands {
+    rows:Vec<Command>=[]
+    cursor:u64=0
+    at:Pt=Pt {}
+}
+
+priv fn offer(mut rows:Vec<Command>,key:str,move item:MenuEntry) {
+    rows.push(Command {key:key.clone(),item:move item})
+}
+
+// Right-click and keyboard search expose the same actions. Commands go
+// through the editor's normal validation, undo and file-dialog handlers.
+priv fn commands_collect(mut a:Studio) {
+    let rows:Vec<Command>=[]
+    let c=a.p.sheets[a.sheet]
+    let n=a.selected.len()
+    if a.wire<c.wires.len() {
+        let w=c.wires[a.wire]
+        offer(mut rows,"Explain signal",MenuEntry { label:"Explain signal",glyph:"questionmark.circle",hint:"E" })
+        offer(mut rows,"Watch wire",MenuEntry { label:"Watch in Trace",glyph:"waveform.path.ecg" })
+        offer(mut rows,"Insert part",MenuEntry { label:"Insert component",glyph:"plus.circle" })
+        offer(mut rows,"Fit selection",MenuEntry { label:"Zoom to wire",glyph:"viewfinder",hint:"⇧F" })
+        if w.manual.is_some() || w.bend!=0.0 { offer(mut rows,"Unbend",MenuEntry { label:"Reset bends",glyph:"arrow.counterclockwise" }) }
+        offer(mut rows,"Delete",MenuEntry { label:"Disconnect",glyph:"trash",hint:"⌫" })
+    } else if n>0 {
+        if n==1 {
+            let p=c.parts[a.selected[0]]
+            if p.kind!="text" { offer(mut rows,"Explain signal",MenuEntry { label:"Explain signal",glyph:"questionmark.circle",hint:"E" }) }
+            if p.kind=="chip" { offer(mut rows,"Inspect selected",MenuEntry { label:"Inspect live instance",glyph:"cpu" }) }
+            if p.kind=="ram" || p.kind=="rom" { offer(mut rows,"Memory viewer",MenuEntry { label:"View memory",glyph:"memorychip" }) }
+            if p.kind=="input" || p.kind=="constant" { offer(mut rows,"Value",MenuEntry { label:"Enter value",glyph:"number" }) }
+            offer(mut rows,"Label",MenuEntry { label:if p.kind=="text" { "Edit text" } else { "Edit label" },glyph:"pencil" })
+        }
+        offer(mut rows,"Fit selection",MenuEntry { label:"Zoom to selection",glyph:"viewfinder",hint:"⇧F" })
+        offer(mut rows,"Rotate",MenuEntry { label:"Rotate",glyph:"rotate.right",hint:"R" })
+        if n>1 {
+            offer(mut rows,"Align row",MenuEntry { label:"Align row",glyph:"align.horizontal.center" })
+            offer(mut rows,"Align column",MenuEntry { label:"Align column",glyph:"align.vertical.center" })
+            offer(mut rows,"Create chip",MenuEntry { label:"Create chip",glyph:"cpu",hint:"⌘G" })
+        }
+        offer(mut rows,"Duplicate",MenuEntry { label:"Duplicate",glyph:"plus.square.on.square",hint:"⌘D" })
+        offer(mut rows,"Copy",MenuEntry { label:"Copy",glyph:"doc.on.doc",hint:"⌘C" })
+        offer(mut rows,"Cut",MenuEntry { label:"Cut",glyph:"scissors",hint:"⌘X" })
+        offer(mut rows,"Delete",MenuEntry { label:"Delete",glyph:"trash",hint:"⌫" })
+    }
+    if a.modal=="Commands" || rows.is_empty() {
+        offer(mut rows,"Quick add",MenuEntry { label:"Add component",glyph:"plus.circle",hint:"A" })
+        offer(mut rows,"Paste",MenuEntry { label:"Paste",glyph:"doc.on.clipboard",hint:"⌘V" })
+        offer(mut rows,"Find in project",MenuEntry { label:"Find in project",glyph:"magnifyingglass",hint:"⌘F" })
+        offer(mut rows,"Fit",MenuEntry { label:"Fit circuit",glyph:"viewfinder",hint:"F" })
+        offer(mut rows,"Overview",MenuEntry { label:if a.overview { "Hide overview" } else { "Show overview" },glyph:"map",hint:"M" })
+        offer(mut rows,"Tidy",MenuEntry { label:"Arrange circuit",glyph:"wand.and.stars",hint:"T" })
+        offer(mut rows,"Check circuit",MenuEntry { label:"Check circuit",glyph:"checkmark.circle" })
+        offer(mut rows,"Grid",MenuEntry { label:if a.grid { "Hide grid" } else { "Show grid" },glyph:"grid" })
+    }
+    if a.modal=="Commands" {
+        offer(mut rows,"Run",MenuEntry { label:if a.playing || a.cycling { "Pause simulation" } else { "Run simulation" },glyph:"playpause",hint:"Space" })
+        offer(mut rows,"Step",MenuEntry { label:"Step simulation",glyph:"forward.end.fill",hint:"S" })
+        if rewind_count(a,false)>0 { offer(mut rows,"Step back",MenuEntry { label:"Step back one tick",glyph:"backward.end.fill",hint:"⇧S" }) }
+        offer(mut rows,"Reset",MenuEntry { label:"Reset simulation",glyph:"arrow.counterclockwise" })
+        offer(mut rows,"Formula",MenuEntry { label:"Build from formula",glyph:"function" })
+        offer(mut rows,"Build from table",MenuEntry { label:"Build from truth table",glyph:"tablecells" })
+        offer(mut rows,"HDL editor",MenuEntry { label:"HDL editor",glyph:"chevron.left.forwardslash.chevron.right" })
+        offer(mut rows,"Gate timing",MenuEntry { label:"Gate timing",glyph:"waveform.path.ecg" })
+        offer(mut rows,"Terminal",MenuEntry { label:"Keyboard and terminal",glyph:"terminal" })
+        offer(mut rows,"Vectors",MenuEntry { label:"Run test vectors",glyph:"checkmark.circle" })
+        offer(mut rows,"Trace view",MenuEntry { label:"Open timing trace",glyph:"waveform.path.ecg" })
+        offer(mut rows,"Circuits",MenuEntry { label:"Manage circuits",glyph:"square.stack" })
+        offer(mut rows,"New circuit",MenuEntry { label:"Add circuit",glyph:"plus" })
+        offer(mut rows,"Import chip",MenuEntry { label:"Import chip",glyph:"cpu" })
+        offer(mut rows,"New project",MenuEntry { label:"New project",glyph:"doc.badge.plus",hint:"⌘N" })
+        offer(mut rows,"Open",MenuEntry { label:"Open project or import",glyph:"folder",hint:"⌘O" })
+        offer(mut rows,"Recent files",MenuEntry { label:"Recent files",glyph:"clock" })
+        offer(mut rows,"Save",MenuEntry { label:"Save project",glyph:"square.and.arrow.down",hint:"⌘S" })
+        offer(mut rows,"Save as",MenuEntry { label:"Save as…",glyph:"doc.on.doc",hint:"⇧⌘S" })
+        for key in ["SVG","Circuit XML","Verilog","VHDL","FPGA export"] {
+            let title=if key=="FPGA export" { "FPGA export" } else { "Export $key" }
+            offer(mut rows,key,MenuEntry { label:move title,glyph:"square.and.arrow.up" })
+        }
+        offer(mut rows,"Library",MenuEntry { label:"Toggle components",glyph:"sidebar.left",hint:"⌘1" })
+        offer(mut rows,"Inspector",MenuEntry { label:"Toggle inspector",glyph:"sidebar.right",hint:"⌘2" })
+        offer(mut rows,"Examples",MenuEntry { label:"Examples",glyph:"square.grid.2x2" })
+        offer(mut rows,"Puzzles",MenuEntry { label:"Wiring puzzles",glyph:"puzzlepiece.extension" })
+        offer(mut rows,"Help",MenuEntry { label:"Keyboard shortcuts",glyph:"questionmark.circle",hint:"⌘/" })
+    }
+    let needle=std.text.lower(a.draft.trim())
+    a.commands.cursor=0
+    if needle.is_empty() { a.commands.rows=move rows; return }
+    let words=needle.split(" ")
+    let filtered:Vec<Command>=[]
+    for row in rows {
+        let name=std.text.lower("${row.key} ${row.item.label}")
+        let match_all=for part in words {
+            if part!="" && !name.contains(part) { break false }
+        } else { true }
+        if match_all { filtered.push(row.clone()) }
+    }
+    a.commands.rows=move filtered
+}
+
+priv fn open_commands(mut a:Studio,context:bool) {
+    let mouse=a.mouse
+    if context {
+        let id=a.find_part(mouse)
+        if id!=NONE {
+            if !a.selected.contains(id) { a.deselect(); a.selected=[id] }
+        } else {
+            let i=a.find_wire(mouse)
+            a.deselect()
+            if i!=NONE {
+                if !unique_branch(a,mouse,i) { a.toast="Choose one wire away from the crossing"; return }
+                select_wire(mut a,i)
+            }
+        }
+    }
+    a.dialog(if context { "Context" } else { "Commands" },"")
+    a.commands.at=mouse
+    commands_collect(mut a)
+}
+
+priv fn run_command(mut a:Studio,i:u64) {
+    if !(a.modal is "Commands" | "Context") || i>=a.commands.rows.len() { return }
+    let key=a.commands.rows[i].key.clone()
+    a.mouse=a.commands.at
+    a.modal=""
+    a.commands=Commands {}
+    if key=="Inspect selected" && a.selected.len()==1 { a.inspect_chip(a.selected[0]) }
+    else if key=="Trace view" { a.deselect(); a.inspector=true; a.pane=1 }
+    else { a.act(key) }
+}
+
+priv fn command_move(mut a:Studio,next:bool,page:bool) {
+    let n=a.commands.rows.len()
+    if n==0 { return }
+    let i=a.commands.cursor
+    if page && next { a.commands.cursor=if i/8*8+8>=n { 0 } else { i/8*8+8 } }
+    else if page { a.commands.cursor=if i<8 { (n-1)/8*8 } else { i/8*8-8 } }
+    else { a.commands.cursor=(i+if next { 1u64 } else { n-1 })%n }
+}
+
+priv fn command_rows(a:Studio,mut v:ui.View<Msg>,context:bool) {
+    let first=if context { 0u64 } else { a.commands.cursor/8*8 }
+    let stop=if context { a.commands.rows.len() } else { std.num.min(first+8,a.commands.rows.len()) }
+    for i in first..stop {
+        let row=a.commands.rows[i]
+        let active=i==a.commands.cursor
+        let ink=if row.key=="Delete" { BAD } else if active { ACCENT } else { INK }
+        v.row("choice$i",ui.Box { h:fixed(36.0),align:.Center,gap:10.0,pad:ui.Insets.xy(10.0,0.0),style:hot(mut v,active) }) { mut v =>
+            symbol(mut v,row.item.glyph,14.0,if ink==INK { SOFT } else { ink })
+            text(mut v,"title",row.item.label,ink)
+            spring(mut v)
+            sub(mut v,"key",row.item.hint)
+        }
+        v.on_click(.Pick("Command",i))
+        v.describe_click_label(row.item.label)
+    }
+}
+
+priv fn commands_view(a:Studio,mut v:ui.View<Msg>) {
+    let n=a.commands.rows.len()
+    v.key(.Enter,ui.Mods {},.Pick("Command",a.commands.cursor))
+    field(mut v,"value","Search commands",a.draft,false)
+    v.on_key(.Down,ui.Mods {},.Act("Command next"))
+    v.on_key(.Up,ui.Mods {},.Act("Command previous"))
+    v.row("hint",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
+        if n==0 { text(mut v,"none","No commands found. Try a shorter search.",MUTED) }
+        else {
+            sub(mut v,"keys","↑ ↓   Select       ↩   Run       Esc   Cancel")
+            spring(mut v)
+            if n>8 {
+                icon(mut v,"prev","chevron.left","Previous commands",false,.Act("Command back"))
+                sub(mut v,"page","${a.commands.cursor/8+1} / ${(n+7)/8}")
+                icon(mut v,"next","chevron.right","More commands",false,.Act("Command more"))
+            }
+        }
+    }
+    v.col("results",ui.Box { gap:3.0 }) { mut v => command_rows(a,mut v,false) }
+}
+
+priv fn context_view(a:Studio,mut v:ui.View<Msg>) {
+    let pt=a.screen(a.commands.at)
+    let w=240.0f32
+    let h=16.0f32+36.0*a.commands.rows.len().to_f32()
+    let x=std.num.clamp(pt.x.to_f32()+if a.library { LIB+1.0 } else { 0.0 },8.0f32,v.vp().w-w-8.0)
+    let y=std.num.clamp(pt.y.to_f32()+BOARD_TOP,8.0f32,v.vp().h-h-8.0)
+    let st=v.style(ui.Style {overlay:true,blocks_input:true})
+    v.col("context",ui.Box {h:.Fill,style:st}) { mut v =>
+        v.key(.Escape,ui.Mods {},.Act("Escape"))
+        v.key(.Enter,ui.Mods {},.Pick("Command",a.commands.cursor))
+        v.key(.Down,ui.Mods {},.Act("Command next"))
+        v.key(.Up,ui.Mods {},.Act("Command previous"))
+        v.row("above",ui.Box {h:fixed(y)}) { mut _ => }
+        v.on_click(.Act("Escape"))
+        v.row("at",ui.Box { h:fixed(h) }) { mut v =>
+            v.row("left",ui.Box {w:fixed(x),h:.Fill}) { mut _ => }
+            v.on_click(.Act("Escape"))
+            let panel=v.style(ui.Style {bg:.Some(color(BAR)),radius:11.0,border:.Some(color(EDGE)),border_w:1.0,shadow_blur:22.0,shadow_alpha:0.45,shadow_dy:6.0})
+            v.col("menu",ui.Box {w:fixed(w),h:fixed(h),pad:ui.Insets.all(8.0),style:panel}) { mut v =>
+                command_rows(a,mut v,true)
+            }
+            v.row("right",ui.Box.fill()) { mut _ => }
+            v.on_click(.Act("Escape"))
+        }
+        v.row("below",ui.Box.fill()) { mut _ => }
+        v.on_click(.Act("Escape"))
+    }
+}

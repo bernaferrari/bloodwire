@@ -1,0 +1,72 @@
+namespace loom
+
+priv fn manual_fixture() -> Studio {
+    fresh(Project { sheets:[Circuit { name:"Wire",parts:[
+        lab_part("input","A",0.0,0.0,1,1),lab_part("output","Y",512.0,0.0,1,0)
+    ],wires:[lab_wire(0,1,0)] }] })
+}
+
+priv fn move_segment(mut a:Studio,from:Pt,to:Pt) {
+    let p=a.screen(from)
+    let q=a.screen(to)
+    a.pointer(mouse_event(.Down { button:.Left,clicks:1 },p))
+    a.pointer(mouse_event(.Move,q))
+    a.pointer(mouse_event(.Up { button:.Left },q))
+}
+
+test "drag a horizontal wire, edit its individual legs and restore it with undo" {
+    let a=manual_fixture()
+    move_segment(mut a,Pt { x:224.0 },Pt { x:224.0,y:80.0 })
+    assert a.undo.len()==1 && a.wire==0
+    let c=a.p.sheets[0]
+    let r=wire_route(a.p,c,c.wires[0])
+    assert r.count==6 && r.points[2]==Pt { x:64.0,y:80.0 } && r.points[3]==Pt { x:448.0,y:80.0 }
+    assert a.find_wire(Pt { x:240.0,y:80.0 })==0 && a.find_wire(Pt { x:240.0 })==NONE
+    assert signal(a.sim,1,0).value==1
+    let earlier=write_project(a.p)
+    move_segment(mut a,Pt { x:64.0,y:48.0 },Pt { x:160.0,y:48.0 })
+    assert a.find_wire(Pt { x:160.0,y:48.0 })==0
+    let read=read_project(write_project(a.p))
+    assert read.error=="" && read.project.sheets[0].wires==a.p.sheets[0].wires
+    assert schematic_svg(read.project,0,a.sim).contains("H160 V80 H448 V0")
+    a.act("Unbend")
+    assert a.find_wire(Pt { x:240.0 })==0 && a.p.sheets[0].wires[0].manual.is_none()
+    a.act("Undo")
+    a.act("Undo")
+    assert write_project(a.p)==earlier
+    a.act("Undo")
+    assert a.p.sheets[0].wires[0].manual.is_none()
+}
+
+test "manual wire moves with selection, preserves the opposite lead on a single move, validates coordinates" {
+    let a=manual_fixture()
+    move_segment(mut a,Pt { x:200.0 },Pt { x:200.0,y:64.0 })
+    a.act("All")
+    a.nudge(-64.0,96.0)
+    let c=a.p.sheets[0]
+    let r=wire_route(a.p,c,c.wires[0])
+    assert r.points[2]==Pt { x:0.0,y:160.0 }
+    a.selected=[1]
+    a.nudge(96.0,48.0)
+    let next=a.p.sheets[0]
+    let path=wire_route(a.p,next,next.wires[0])
+    assert path.points[3]==r.points[3] && path.points[5]==Pt { x:496.0,y:144.0 }
+    a.p.sheets[0].wires[0].manual=.Some(ManualRoute {offsets:Vec.filled<f64>(10,0.0)})
+    assert read_project(write_project(a.p)).error!=""
+    a.p.sheets[0].wires[0].manual=.Some(ManualRoute {offsets:[10000001.0,0.0]})
+    assert read_project(write_project(a.p)).error!=""
+}
+
+test "a rotated wire detours on either side with both pins fixed" {
+    let a=manual_fixture()
+    a.p.sheets[0].parts[0].turn=1
+    a.p.sheets[0].parts[1].turn=1
+    a.p.sheets[0].parts[1].x=0.0
+    a.p.sheets[0].parts[1].y=384.0
+    a.fit()
+    move_segment(mut a,Pt { y:192.0 },Pt {x:-80.0,y:192.0})
+    assert a.find_wire(Pt { x:-80.0,y:192.0 })==0
+    let c=a.p.sheets[0]
+    let r=wire_route(a.p,c,c.wires[0])
+    assert r.count==6 && r.points[0]==Pt {y:48.0} && r.points[5]==Pt {y:336.0}
+}

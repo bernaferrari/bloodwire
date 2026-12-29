@@ -1,0 +1,186 @@
+namespace loom
+
+// One reversible journal per tick. The simulator graph, project and RAM
+// banks stay in place. Bound both idle ticks and densely switching designs.
+priv const SIM_HISTORY_STEPS: u64 = 128
+priv const SIM_HISTORY_CHANGES: u64 = 131072
+
+@derive(Copy)
+priv enum SimChangeKind { Output, Seed, Memory, Unwritten }
+
+@derive(Copy)
+priv struct SimChange {
+    kind: SimChangeKind = .Output
+    node: u64
+    index: u64 = 0
+    prior: Signal
+}
+
+priv struct SimStep {
+    ticks: u64
+    changes: Vec<SimChange> = []
+}
+
+priv struct SimHistory {
+    frames: std.VecDeque<SimStep> = std.VecDeque.new()
+    future: Vec<SimStep> = []
+    current: Vec<SimChange> = []
+    entries: u64 = 0
+    recording: bool = false
+    scratch: Vec<Signal> = []
+}
+
+priv fn sim_history_log(mut h: SimHistory, change: SimChange) {
+    if h.current.len() >= SIM_HISTORY_CHANGES {
+        // Splitting a step could leave a half-published register bank.
+        // Finish this tick normally, then start a fresh window on the next.
+        h.recording = false
+        return
+    }
+    h.current.push(change)
+    h.entries += 1
+}
+
+priv fn sim_history_ram(mut h: SimHistory, node: u64, memory: Map<u64,Signal>, address: u64) {
+    if memory.lookup(address) is .Some(value) {
+        sim_history_log(mut h, SimChange { node, kind: .Memory, index: address, prior: value })
+    } else {
+        sim_history_log(mut h, SimChange { node, kind: .Unwritten, index: address, prior: Signal {} })
+    }
+}
+
+// Avoid allocating a temporary vector for each evaluated gate. Only
+// multi-output parts and chip boundaries need the reusable scratch space.
+priv fn sim_history_eval(mut h: SimHistory, i: u64, mut n: SimNode, a: Part, ticks: u64) {
+    if n.outs.len() == 1 {
+        let old = n.outs[0]
+        sim_eval(mut n, a, ticks)
+        if n.changed { sim_history_log(mut h, SimChange { node: i, prior: old }) }
+        return
+    }
+    h.scratch.clear()
+    for old in n.outs { h.scratch.push(old) }
+    sim_eval(mut n, a, ticks)
+    if !n.changed { return }
+    for pin in 0..n.outs.len() {
+        let old = h.scratch[pin]
+        if old != n.outs[pin] {
+            sim_history_log(mut h, SimChange { node: i, index: pin, prior: old })
+            if !h.recording { return }
+        }
+    }
+}
+
+priv fn sim_history_tick(p: Project, sheet: u64, mut s: Sim) {
+    if !s.ready || s.root != sheet || sheet >= p.sheets.len() || s.count != p.sheets[sheet].parts.len() {
+        settle(p, sheet, mut s)
+    }
+    if s.invalid || !s.ready { return }
+    if !s.history.future.is_empty() {
+        sim_history_step(mut s, true)
+        return
+    }
+    let before = s.ticks
+    s.history.recording = true
+    tick(p, sheet, mut s)
+    if s.invalid || !s.history.recording {
+        s.history = SimHistory {}
+        return
+    }
+    s.history.recording = false
+    let changes = std.mem.replace(mut s.history.current, [])
+    s.history.frames.push_back(SimStep { ticks: before, changes: move changes })
+    while s.history.entries > SIM_HISTORY_CHANGES || s.history.frames.len() > SIM_HISTORY_STEPS {
+        let oldest = s.history.frames.pop_front() ?? return
+        s.history.entries -= oldest.changes.len()
+    }
+}
+
+// Exchange one historical value with the live value. Replaying the same
+// journal in the opposite order reverses repeated writes within a tick.
+priv fn sim_exchange(mut n: SimNode, mut item: SimChange) {
+    let index = item.index
+    match item.kind {
+        .Output => {
+            let value = n.outs[index]
+            n.outs[index] = item.prior
+            item.prior = value
+        },
+        .Seed => {
+            let seed = n.random_state
+            n.random_state = item.prior.value
+            item.prior = sim_word(seed)
+        },
+        .Memory => {
+            let old = n.memory.lookup(index)
+            n.memory.insert(index, item.prior)
+            if old is .Some(value) { item.prior = value }
+            else { item.kind = .Unwritten }
+        },
+        .Unwritten => {
+            if n.memory.remove(index) is .Some(value) {
+                item.prior = value
+                item.kind = .Memory
+            }
+        },
+    }
+}
+
+// Restore only affected fanouts. Settled registers hold Q in output zero
+// and edge detectors hold their final clock input. Deriving these again
+// avoids logging every clock receiver when a single clock has high fanout.
+// Do not evaluate logic here: a feedback loop must retain its actual state.
+priv fn sim_restore_pins(mut s: Sim) {
+    for k in 0..s.sample.len() {
+        let i = s.sample[k]
+        s.nodes[i].sampling = false
+        if s.nodes[i].latched || s.nodes[i].transparent {
+            let q = s.nodes[i].outs[0]
+            s.nodes[i].stored = q
+        }
+        sim_forward(mut s, i)
+    }
+    s.sample.clear()
+    for k in 0..s.queue.len() {
+        let i = s.queue[k]
+        s.nodes[i].pending = false
+        if s.nodes[i].multiple {
+            for slot in 0..s.nodes[i].ins.len() {
+                let first = s.nodes[i].drivers[slot]
+                if first.next == std.u64.MAX { continue }
+                let value = sim_resolve(s, first)
+                s.nodes[i].ins[slot] = value
+            }
+        }
+        if s.nodes[i].sequential && !s.nodes[i].transparent {
+            let clock = s.nodes[i].ins[s.nodes[i].ins.len() - 1]
+            s.nodes[i].last_clock = clock
+        }
+    }
+    s.queue.clear()
+    for src in mut s.sources {
+        if src.clock { src.last = s.nodes[src.node].outs[0].value }
+    }
+}
+
+priv fn sim_history_step(mut s: Sim, forward: bool) {
+    if s.invalid || s.history.recording { return }
+    let frame = if forward { s.history.future.pop() ?? return }
+        else { s.history.frames.pop_back() ?? return }
+    let ticks = s.ticks
+    s.ticks = frame.ticks
+    frame.ticks = ticks
+    let count = frame.changes.len()
+    for j in 0..count {
+        let k = if forward { j } else { count - 1 - j }
+        let i = frame.changes[k].node
+        sim_exchange(mut s.nodes[i], mut frame.changes[k])
+        if !s.nodes[i].sampling {
+            s.nodes[i].sampling = true
+            s.sample.push(i)
+        }
+    }
+    sim_restore_pins(mut s)
+    if forward { s.history.frames.push_back(move frame) }
+    else { s.history.future.push(move frame) }
+}

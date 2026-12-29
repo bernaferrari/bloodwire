@@ -125,8 +125,9 @@ priv fn route_base(p: Project, src: Part, dst: Part, w: Wire) -> WireRoute {
     r
 }
 
-priv fn wire_hit(a: Studio,w: Wire,pt: Pt,tol: f64,index: RouteIndex) -> bool {
-    let r = wire_route_in(a.p,a.p.sheets[a.sheet],w,index)
+priv fn wire_hit(a: Studio,i:u64,pt: Pt,tol: f64,index: RouteIndex) -> bool {
+    if !route_near(a,i,pt,tol) { return false }
+    let r=route_at(a,i,index)
     for j in 1..r.count {
         let u=r.points[j-1]
         let v=r.points[j]
@@ -224,12 +225,18 @@ priv fn route_visible(r:WireRoute,w:f64,h:f64) -> bool {
 }
 priv fn board_nets(a: Studio) -> Vec<DrawNet> {
     let circ=a.p.sheets[a.sheet]
-    let index=route_index(a.p,circ)
-    let nets: Vec<DrawNet>=Vec.with_capacity(circ.wires.len())
+    let index=route_fallback(a)
+    let lo=a.world(Pt {x:-18.0,y:-18.0})
+    let hi=a.world(Pt {x:a.w+18.0,y:a.h+18.0})
+    let nets: Vec<DrawNet>=Vec.with_capacity(std.num.min(1024u64,circ.wires.len()))
     let seen: Map<DriverPin,u64>=Map.new()
     for i in 0..circ.wires.len() {
         let w=circ.wires[i]
-        let path=to_screen(a,wire_route_in(a.p,circ,w,index))
+        if i<a.routes.len() {
+            let b=a.routes[i].bounds
+            if b.x>hi.x || b.u<lo.x || b.y>hi.y || b.v<lo.y { continue }
+        }
+        let path=to_screen(a,route_at(a,i,index))
         if !route_visible(path,a.w,a.h) { continue }
         let key=DriverPin { src:w.src,pin:w.pin }
         let prev=seen.lookup(key)
@@ -254,7 +261,7 @@ priv fn draw_nets(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
     let nets=board_nets(a)
     let z=std.num.clamp(a.scale.to_f32(),0.55,2.0)
     // Batch by stroke cost. A long detour can use two passes of 21
-    // strokes each, while most short runs use one straight segment.
+    // strokes plus a clearance stroke at larger scales.
     let from: u64=0
     while from<nets.len() {
         let end=from
@@ -262,7 +269,7 @@ priv fn draw_nets(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
         while end<nets.len() {
             let route=nets[end]
             let runs=2*std.num.max(2u64,route.path.count)-3
-            let strokes=if route.live || route.active { runs*2+4 } else { runs+2 }
+            let strokes=if route.live || route.active { runs*3+4 } else { runs*2+2 }
             if budget+strokes>248 { break }
             budget+=strokes
             end+=1
@@ -271,6 +278,9 @@ priv fn draw_nets(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
             for i in from..end {
                 let net=nets[i]
                 let thick=if net.bits>1 { 4.6f32 } else { 2.5f32 }
+                // Knock out the lower run at crossings. Actual junctions
+                // get their filled dots after the new branch is painted.
+                if z>=0.6 { paint_route(mut c,net.path,stroke(CANVAS,thick*z+4.0)) }
                 if net.live || net.active {
                     paint_route(mut c,net.path,ui.canvas.StrokeStyle { ink:tint(net.ink,0.09),width:(thick+5.0)*z,caps:1 })
                 }
@@ -452,6 +462,7 @@ priv fn wire_preview(a: Studio,mut c: ui.canvas.Ctx,cursor: Pt) {
 priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
     v.stack("board",ui.Box { w:fixed(size.w),h:fixed(size.h),style:bg(mut v,CANVAS) }) { mut v =>
         if a.grid { grid_dots(a,mut v,size) }
+        guides(a,mut v,size)
         draw_nets(a,mut v,size)
         let parts=a.p.sheets[a.sheet].parts
         if a.selected.len()>8 {
@@ -462,9 +473,10 @@ priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
         }
         if parts.is_empty() && a.tool=="" {
             caption(mut v,"start",size.w*0.5,size.h*0.5-17.0,"Place your first component",20.0,INK,ui.FACE_SEMIBOLD)
-            caption(mut v,"tip",size.w*0.5,size.h*0.5+16.0,"Pick a part on the left, then click the grid.",14.0,MUTED,ui.FACE_REGULAR)
+            caption(mut v,"tip",size.w*0.5,size.h*0.5+16.0,"Press A to add a component, or double-click here.",14.0,MUTED,ui.FACE_REGULAR)
         }
-        if port_exists(a,a.link) || a.tool!="" || a.drag==.Box {
+        ghost(a,mut v,size)
+        if port_exists(a,a.link) || a.drag==.Box {
             v.canvas("preview",size) { mut c,_ =>
                 let cursor=a.screen(a.mouse)
                 if port_exists(a,a.link) {
@@ -472,21 +484,11 @@ priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
                 } else if a.drag==.Box {
                     let start=a.screen(a.anchor)
                     frame(mut c,Pen { x:((start.x+cursor.x)*0.5).to_f32(),y:((start.y+cursor.y)*0.5).to_f32() },(start.x-cursor.x).abs().to_f32(),(start.y-cursor.y).abs().to_f32(),0.0,stroke(ACCENT,1.0))
-                } else {
-                    let n=default_part(a.tool,a.mouse)
-                    let at=a.screen(Pt { x:n.x,y:n.y })
-                    c.set_alpha(0.64)
-                    let pen=Pen { x:at.x.to_f32(),y:at.y.to_f32(),z:a.scale.to_f32() }
-                    if a.tool=="chip" && a.ic<a.p.sheets.len() {
-                        n.chip=a.ic
-                        chip_body(mut c,pen,body_height(a.p,n).to_f32(),chip_ink(a.p.sheets[a.ic].chip_color))
-                    } else {
-                        paint_body(mut c,pen,a.tool,body_height(a.p,n).to_f32(),Signal {})
-                    }
                 }
             }
         }
         port_tip(a,mut v,size)
+        draw_overview(a,mut v)
     }
     v.on_input_masked(ui.InputMask.pointer().with(.Wheel)) { move ev => .Send(Msg.Pointer(move ev)) }
 }

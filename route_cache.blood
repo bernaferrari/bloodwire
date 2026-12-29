@@ -1,0 +1,48 @@
+namespace loom
+
+// World-space geometry is independent of clock, zoom and signal level.
+// Cache only the visible sheet. Small projects keep the direct path.
+priv struct CachedWire {
+    path:WireRoute
+    bounds:Extent
+}
+
+priv fn cache_wire(move path:WireRoute) -> CachedWire {
+    let bounds=Extent {}
+    for j in 0..path.count { include_point(mut bounds,path.points[j]) }
+    CachedWire { path:move path,bounds }
+}
+
+priv fn cache_routes(mut a:Studio) {
+    let c=a.p.sheets[a.sheet]
+    let n=c.wires.len()
+    if n<48 { a.routes=[]; return }
+    let index=route_index(a.p,c)
+    let routes=Vec.with_capacity<CachedWire>(n)
+    for w in c.wires { routes.push(cache_wire(wire_route_in(a.p,c,w,index))) }
+    a.routes=move routes
+}
+
+priv fn cache_selected(mut a:Studio) {
+    if a.wire>=a.routes.len() { return }
+    let c=a.p.sheets[a.sheet]
+    let path=wire_route(a.p,c,c.wires[a.wire])
+    a.routes[a.wire]=cache_wire(move path)
+}
+
+priv fn route_fallback(a:Studio) -> RouteIndex {
+    if !a.routes.is_empty() { return RouteIndex {} }
+    route_index(a.p,a.p.sheets[a.sheet])
+}
+
+priv fn route_at(a:Studio,i:u64,index:RouteIndex) -> WireRoute {
+    if i<a.routes.len() { return a.routes[i].path.clone() }
+    let c=a.p.sheets[a.sheet]
+    wire_route_in(a.p,c,c.wires[i],index)
+}
+
+priv fn route_near(a:Studio,i:u64,p:Pt,tol:f64) -> bool {
+    if i>=a.routes.len() { return true }
+    let b=a.routes[i].bounds
+    p.x>=b.x-tol && p.y>=b.y-tol && p.x<=b.u+tol && p.y<=b.v+tol
+}

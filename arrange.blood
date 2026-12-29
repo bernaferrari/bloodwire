@@ -89,8 +89,10 @@ priv fn tidy(mut a:Studio) {
         if rotate { a.p.sheets[sheet].parts[i].turn=0 }
     }
     for w in mut a.p.sheets[sheet].wires {
+        w.manual=.None
         w.bend=if levels[w.dst]<=levels[w.src] { 0.0 } else { levels[w.src].to_f64()*288.0+96.0+16.0*((w.src+w.pin)%7).to_f64() }
     }
+    cache_routes(mut a)
     a.fit()
     a.toast="Arranged $count parts · Undo to restore the layout"
 }
@@ -113,6 +115,7 @@ priv fn arrange_group(mut a:Studio,vertical:bool,distribute:bool) {
         if vertical { a.p.sheets[a.sheet].parts[ids[j]].y=dest }
         else { a.p.sheets[a.sheet].parts[ids[j]].x=dest }
     }
+    cache_routes(mut a)
 }
 
 priv fn arrange_buttons(a:Studio,mut v:ui.View<Msg>) {

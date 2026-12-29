@@ -8,10 +8,11 @@ pub struct Pt { x: f64 = 0.0, y: f64 = 0.0 }
 @derive(Copy, Eq, Hash)
 pub struct Port { id: u64 = NONE, out: bool = false, pin: u64 = 0 }
 @derive(Copy, Eq)
-priv enum Drag { Idle, Move, Pan, Box, Route, Bend, Button }
+priv enum Drag { Idle, Move, Pan, Overview, Box, Route, Bend, Button }
 priv struct Revision { project: Project, sheet: u64, path: str, puzzle: u64, doc: u64 }
 pub struct Studio {
     p: Project
+    mac_controls: bool = false
     path: Vec<LiveFrame> = []
     importing: Option<Import> = .None
     puzzle: u64 = 0
@@ -19,14 +20,17 @@ pub struct Studio {
     sim: Sim = Sim {}
     table: Table = Table {}
     traces: Vec<Vec<Signal>> = []
+    why: SignalWalk = SignalWalk {}
     watch: WatchState = WatchState {}
     trace_offset: u64 = 0
     address: u64 = 0
     undo: Vec<Revision> = []
     redo: Vec<Revision> = []
+    transfer: Transfer = Transfer {}
     clipboard: Circuit = Circuit { name: "" }
     selected: Vec<u64> = []
     wire: u64 = NONE
+    routes:Vec<CachedWire> = []
     net: NetFocus = NetFocus {}
     drag: Drag = .Idle
     anchor: Pt = Pt {}
@@ -34,6 +38,7 @@ pub struct Studio {
     mouse: Pt = Pt {}
     moved: bool = false
     drag_edit: bool = false
+    grab: RunDrag = RunDrag {}
     branch: f64 = 0.0
     link: Port = Port {}
     hover: Port = Port {}
@@ -51,6 +56,7 @@ pub struct Studio {
     scale: f64 = 1.0
     w: f64 = 920.0
     h: f64 = 700.0
+    commands: Commands = Commands {}
     quick: Placement = Placement {}
     recent: Vec<str> = []
     finder: Finder = Finder {}
@@ -79,6 +85,8 @@ pub struct Studio {
     library: bool = true
     inspector: bool = true
     grid: bool = true
+    overview: bool = false
+    turn: u64 = 0
     radix: u64 = 16
     pulse: u64 = 0
 }
@@ -104,6 +112,7 @@ priv fn fresh(move p: Project) -> Studio {
 pub fn Studio.record(mut a: Studio) { trace_record(mut a) }
 
 pub fn Studio.refresh(mut a: Studio) {
+    cache_routes(mut a)
     a.available = available_chips(a.p,a.sheet)
     a.console=Terminal {}
     a.sim = Sim {}
@@ -129,6 +138,7 @@ pub fn Studio.halt(mut a: Studio) {
 
 pub fn Studio.clear_tool(mut a: Studio) {
     a.tool = ""
+    a.turn=0
     a.hand = false
     a.branch = 0.0
     a.link = Port {}
@@ -158,6 +168,7 @@ pub fn Studio.show_sheet(mut a: Studio, i: u64) {
 }
 
 pub fn Studio.checkpoint(mut a: Studio) {
+    rewind_clear(mut a)
     if a.undo.len() >= 64 { let _ = a.undo.remove(0) ?? return }
     a.undo.push(Revision { project: a.p.clone(), sheet: a.sheet, puzzle:a.puzzle, doc:a.doc, path: a.file.clone() })
     a.redo.clear()
@@ -202,23 +213,7 @@ pub fn Studio.replace_project(mut a: Studio, move p: Project) {
     a.show_sheet(0)
 }
 
-pub fn Studio.fit(mut a: Studio) {
-    let c = a.p.sheets[a.sheet]
-    if c.parts.is_empty() { a.center = Pt {}; a.scale = 1.0; return }
-    let l = c.parts[0].x
-    let r = l
-    let t = c.parts[0].y
-    let b = t
-    for n in c.parts {
-        let extra = body_height(a.p,n)*0.5
-        l = std.num.min(l,n.x)
-        r = std.num.max(r,n.x)
-        t = std.num.min(t,n.y-extra)
-        b = std.num.max(b,n.y+extra)
-    }
-    a.center = Pt { x: (l+r)*0.5, y: (t+b)*0.5 }
-    a.scale = std.num.clamp(std.num.min((a.w-48.0)/(r-l+184.0),(a.h-90.0)/(b-t+168.0)),0.09,1.5)
-}
+pub fn Studio.fit(mut a:Studio) { fit_view(mut a,false) }
 
 pub fn Studio.screen(a: Studio, p: Pt) -> Pt {
     Pt { x: (p.x-a.center.x)*a.scale+a.w*0.5, y: (p.y-a.center.y)*a.scale+a.h*0.5 }
@@ -228,7 +223,7 @@ pub fn Studio.world(a: Studio, p: Pt) -> Pt {
 }
 pub fn Studio.zoom(mut a: Studio, factor: f64, cursor: Pt) {
     let before = a.world(cursor)
-    a.scale = std.num.clamp(a.scale*factor,0.06,4.0)
+    a.scale = std.num.clamp(a.scale*factor,0.001,4.0)
     let after = a.world(cursor)
     a.center.x += before.x-after.x
     a.center.y += before.y-after.y
@@ -255,7 +250,8 @@ pub fn Studio.point(a: Studio, pt: Port) -> Pt {
 }
 pub fn Studio.find_pin(a: Studio, pt: Pt) -> Port {
     let best = Port {}
-    let limit = std.num.clamp(13.0/a.scale,8.0,20.0)
+    let linking=a.link.id!=NONE
+    let limit = if linking { std.num.clamp(19.0/a.scale,10.0,26.0) } else { std.num.clamp(13.0/a.scale,8.0,20.0) }
     let nearest = limit*limit
     let parts = a.p.sheets[a.sheet].parts
     for i in 0..parts.len() {
@@ -267,12 +263,16 @@ pub fn Studio.find_pin(a: Studio, pt: Pt) -> Port {
         if cross>body_height(a.p,parts[i])*0.5+limit { continue }
         for out in [false,true] {
             let count = if out { outputs(a.p,parts[i]) } else { inputs(a.p,parts[i]) }
-            for j in 0..count {
-                let pin = Port { id: i, out, pin: j }
-                let q = a.point(pin)
-                let d = (pt.x-q.x)*(pt.x-q.x)+(pt.y-q.y)*(pt.y-q.y)
-                if d < nearest { nearest = d; best = pin }
-            }
+            if count==0 { continue }
+            // Project onto the row of terminals, then test just the
+            // nearest pin, even for very wide splitters and chip banks.
+            let n=parts[i]
+            let local=rotated(pt.x-n.x,pt.y-n.y,(4-n.turn)%4)
+            let j=std.num.clamp(((local.y/GRID+count.to_f64()-1.0)*0.5).round(),0.0,count.to_f64()-1.0).to_u64()
+            let u=local.x-if out { 48.0 } else { -48.0 }
+            let v=local.y-(2.0*j.to_f64()-count.to_f64()+1.0)*GRID
+            let d=u*u+v*v
+            if d<nearest { nearest=d; best=Port { id:i,out,pin:j } }
         }
     }
     best
@@ -291,9 +291,9 @@ pub fn Studio.find_part(a: Studio, pt: Pt) -> u64 {
 }
 priv fn unique_branch(a:Studio,pt:Pt,first:u64) -> bool {
     let c=a.p.sheets[a.sheet]
-    let index=route_index(a.p,c)
+    let index=route_fallback(a)
     for i in first+1..c.wires.len() {
-        if wire_hit(a,c.wires[i],pt,6.0/a.scale,index) { return false }
+        if wire_hit(a,i,pt,6.0/a.scale,index) { return false }
     }
     true
 }
@@ -303,9 +303,9 @@ priv fn between(x: f64, l: f64, r: f64, d: f64) -> bool {
 pub fn Studio.find_wire(a: Studio, pt: Pt) -> u64 {
     let wires = a.p.sheets[a.sheet].wires
     let tol = 6.0/a.scale
-    let index=route_index(a.p,a.p.sheets[a.sheet])
+    let index=route_fallback(a)
     for i in 0..wires.len() {
-        if wire_hit(a,wires[i],pt,tol,index) { return i }
+        if wire_hit(a,i,pt,tol,index) { return i }
     }
     NONE
 }
@@ -334,9 +334,7 @@ pub fn Studio.advance(mut a: Studio) {
         let row = a.current_row()
         a.apply_row(if row == NONE { 0 } else { (row+1)%a.table.rows.len() })
     } else {
-        let root=a.root_sheet()
-        tick(a.p,root,mut a.sim)
-        a.record()
+        play_tick(mut a)
     }
     a.pulse += 1
 }

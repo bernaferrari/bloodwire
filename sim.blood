@@ -102,6 +102,7 @@ pub struct Sim {
     priv visiting: Vec<u64> = []
     priv slots: u64 = 0
     priv invalid: bool = false
+    priv history: SimHistory = SimHistory {}
 }
 
 pub fn signal(s: Sim, part: u64, pin: u64) -> Signal {
@@ -340,7 +341,8 @@ priv fn sim_propagate(p: Project, mut s: Sim) {
             if !s.nodes[i].latched {
                 let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
                 let ticks = s.ticks
-                sim_eval(mut s.nodes[i], a, ticks)
+                if s.history.recording { sim_history_eval(mut s.history, i, mut s.nodes[i], a, ticks) }
+                else { sim_eval(mut s.nodes[i], a, ticks) }
                 if s.nodes[i].changed { sim_forward(mut s, i) }
             }
             if s.nodes[i].sequential && !s.nodes[i].sampling {
@@ -361,7 +363,7 @@ priv fn sim_propagate(p: Project, mut s: Sim) {
             let i = s.sample[k]
             s.nodes[i].sampling = false
             let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
-            if sim_capture(mut s.nodes[i], a) {
+            if sim_capture(mut s.nodes[i], a, i, mut s.history) {
                 s.sample[writes] = i
                 writes += 1
             }
@@ -371,7 +373,8 @@ priv fn sim_propagate(p: Project, mut s: Sim) {
             if !s.nodes[i].latched { sim_queue(mut s, i); continue }
             let a = p.sheets[s.nodes[i].sheet].parts[s.nodes[i].part]
             let ticks = s.ticks
-            sim_eval(mut s.nodes[i], a, ticks)
+            if s.history.recording { sim_history_eval(mut s.history, i, mut s.nodes[i], a, ticks) }
+            else { sim_eval(mut s.nodes[i], a, ticks) }
             if s.nodes[i].changed { sim_forward(mut s, i) }
         }
         s.sample.clear()
@@ -379,6 +382,10 @@ priv fn sim_propagate(p: Project, mut s: Sim) {
 }
 
 pub fn settle(p: Project, sheet: u64, mut s: Sim) {
+    // A direct settle can change external drives without advancing time.
+    if !s.history.recording && (!s.history.frames.is_empty() || !s.history.future.is_empty()) {
+        s.history = SimHistory {}
+    }
     if sheet >= p.sheets.len() {
         s = Sim { error: "Missing sheet" }
         return

@@ -1,0 +1,260 @@
+namespace loom
+
+priv fn transfer_example() -> Studio {
+    let p=example(1)
+    p.sheets[1].chip_title="HA"
+    p.sheets[1].chip_color=2
+    p.sheets.push(Circuit {name:"Controller",parts:[
+        Part {kind:"input",label:"Carry",x:-192.0,y:-32.0},
+        Part {kind:"chip",chip:0,x:16.0,y:0.0},
+        Part {kind:"output",label:"Overflow",x:208.0,y:16.0},
+        Part {kind:"text",label:"Do not copy this note",x:128.0,y:704.0},
+    ],wires:[
+        Wire {src:0,dst:1,slot:2,bend:-96.0},
+        Wire {src:1,pin:1,dst:2},
+    ]})
+    p.sheets.push(Circuit {name:"Unrelated circuit"})
+    let a=fresh(move p)
+    a.show_sheet(2)
+    a.selected=[2,0,1]
+    move a
+}
+
+priv fn transfer_blank() -> Studio {
+    fresh(Project {sheets:[Circuit {name:"Main"}]})
+}
+
+test "clipboard bundles only selected internals and their transitive chip definitions" {
+    let a=transfer_example()
+    a.act("Copy")
+    assert a.request=="Circuit clipboard" && transfer_current(a)
+    assert a.undo.is_empty() && !a.dirty
+    assert !a.transfer.text.contains("Do not copy") && !a.transfer.text.contains("Unrelated circuit")
+    let doc=transfer_decode(a.transfer.text)
+    assert doc.error=="" && doc.project.sheets.len()==3
+    let p=doc.project
+    assert p.sheets[0].parts.len()==3 && p.sheets[0].parts[1].chip==1
+    assert p.sheets[0].wires[0].slot==2 && p.sheets[0].wires[1].pin==1
+    assert p.sheets[1].parts[3].chip==2 && p.sheets[1].parts[4].chip==2
+    assert p.sheets[2].chip_title=="HA" && p.sheets[2].chip_color==2
+    assert io_validate(p)==""
+    a.selected=[2,1]
+    a.act("Copy")
+    let subset_doc=transfer_decode(a.transfer.text)
+    assert subset_doc.project.sheets[0].wires.len()==1
+    assert subset_doc.project.sheets[0].wires[0]==Wire {src:0,pin:1,dst:1}
+}
+
+test "paste merges nested chips, resolves conflicting definitions and undoes in one step" {
+    let a=transfer_example()
+    a.act("Copy")
+    let b=transfer_blank()
+    b.p.sheets.push(Circuit {name:a.p.sheets[1].name.clone()})
+    b.refresh()
+    b.file="/Destination.bitloom"
+    b.center=Pt {x:4096.0,y:1024.0}
+    let before=write_project(b.p)
+    assert transfer_read(mut b,a.transfer.text)==""
+    assert b.dirty && b.recovery && b.undo.len()==1 && b.selected.len()==3
+    assert b.file=="/Destination.bitloom" && b.p.sheets.len()==4
+    assert b.p.sheets[0].parts[1].chip==3 && b.p.sheets[3].parts[3].chip==2
+    assert b.p.sheets[2].name=="${b.p.sheets[1].name} 2" && b.p.sheets[2].chip_title=="HA"
+    let box=transfer_bounds(b.p,b.p.sheets[0])
+    assert ((box.left+box.right)*0.5-4096.0).abs()<=GRID*0.5
+    let dx=b.p.sheets[0].parts[0].x-a.p.sheets[2].parts[0].x
+    assert b.p.sheets[0].wires[0].bend==-96.0+dx
+    assert b.p.sheets[0].wires[0].slot==2 && b.p.sheets[0].wires[1].pin==1
+    assert io_validate(b.p)==""
+    let pasted=write_project(b.p)
+    b.act("Undo")
+    assert write_project(b.p)==before
+    b.act("Redo")
+    assert write_project(b.p)==pasted
+}
+
+test "an existing identical chip is reused across repeated paste without overlapping components" {
+    let a=fresh(example(1))
+    a.selected=[3,4,5]
+    a.act("Copy")
+    let b=fresh(example(1))
+    assert transfer_read(mut b,a.transfer.text)==""
+    assert b.p.sheets.len()==2 && b.p.sheets[0].parts[8].chip==1
+    let first=b.p.sheets[0].parts[8].y
+    assert transfer_read(mut b,a.transfer.text)==""
+    assert b.p.sheets.len()==2 && b.p.sheets[0].parts[11].chip==1
+    assert b.p.sheets[0].parts[11].y>first
+    assert b.p.sheets[0].wires[10].pin==1
+    assert b.selected.len()==3 && b.selected[0]==11 && b.undo.len()==2
+}
+
+test "unavailable system clipboard keeps cut intact and permits local paste across projects" {
+    provide { ui.WindowHost } {
+        let win=ui.Window.headless(.Dark)
+        let a=transfer_example()
+        let before=write_project(a.p)
+        a.act("Cut")
+        circuit_clipboard(mut a,win)
+        assert a.toast.contains("unavailable") && !a.transfer.text.is_empty() && a.request==""
+        assert !a.dirty && a.undo.is_empty() && write_project(a.p)==before
+        a.act("New project")
+        assert a.clipboard.parts.is_empty()
+        a.act("Paste")
+        circuit_clipboard(mut a,win)
+        assert a.p.sheets.len()==3 && a.p.sheets[0].parts.len()==3
+        assert a.p.sheets[0].wires[1].pin==1 && io_validate(a.p)==""
+        assert transfer_read(mut a,"ordinary text")==""
+        assert a.p.sheets[0].parts.len()==6
+    }
+}
+
+test "cut checks a stable selection before deleting and undo restores interface wiring" {
+    let a=fresh(example(1))
+    a.show_sheet(1)
+    a.selected=[0]
+    a.act("Cut")
+    assert transfer_current(a)
+    a.selected=[1]
+    assert !transfer_current(a)
+    a.selected=[0]
+    a.p.sheets[1].parts[0].label="Changed"
+    assert !transfer_current(a)
+    a.act("Cut")
+    assert transfer_current(a)
+    let before=write_project(a.p)
+    transfer_written(mut a,true)
+    assert a.p.sheets[1].parts.len()==5 && io_validate(a.p)=="" && a.undo.len()==1
+    a.act("Undo")
+    assert write_project(a.p)==before
+}
+
+test "rejected payloads leave project, selection, history and fallback clipboard untouched" {
+    let a=transfer_example()
+    a.act("Copy")
+    let before=write_project(a.p)
+    let fallback=a.transfer.text.clone()
+    let missing=example(0)
+    missing.sheets[0].wires[0].slot=12
+    let hidden=example(0)
+    hidden.sheets.push(Circuit {name:"Hidden"})
+    let looped=example(1)
+    looped.sheets[0].parts[3].chip=0
+    for raw in ["$TRANSFER_HEADER{","Bitloom selection 2\n{}","$TRANSFER_HEADER${write_project(missing)}","$TRANSFER_HEADER${write_project(hidden)}","$TRANSFER_HEADER${write_project(looped)}"] {
+        assert transfer_read(mut a,raw)!=""
+        assert !a.dirty && a.undo.is_empty() && write_project(a.p)==before
+        assert a.transfer.text==fallback && a.selected.len()==3
+    }
+    a.selected=[]
+    a.request=""
+    a.act("Copy")
+    assert a.transfer.text==fallback && a.request==""
+    a.act("Duplicate")
+    assert a.transfer.text==fallback && a.request==""
+}
+
+test "duplicate is local, and pasting a chip inside itself is refused" {
+    let a=fresh(example(1))
+    a.selected=[3]
+    a.act("Copy")
+    transfer_written(mut a,true)
+    a.request=""
+    let data=a.transfer.text.clone()
+    a.selected=[0]
+    a.act("Duplicate")
+    assert a.selected.len()==1 && a.selected[0]==8 && a.request=="" && a.transfer.text==data
+    a.show_sheet(1)
+    let before=write_project(a.p)
+    assert transfer_read(mut a,data).contains("recursive") && write_project(a.p)==before
+}
+
+test "foreign tunnel groups are kept together and isolated from matching destination nets" {
+    let a=fresh(Project {sheets:[Circuit {name:"Bus",parts:[
+        Part {kind:"tunnel",label:"Bus",x:0.0,y:0.0},
+        Part {kind:"tunnel",label:"Bus",x:256.0,y:0.0},
+        Part {kind:"tunnel",label:"Bus 2",x:512.0,y:0.0},
+    ]}]})
+    a.act("All")
+    a.act("Copy")
+    let b=fresh(Project {sheets:[Circuit {name:"Main",parts:[Part {kind:"tunnel",label:"Bus",x:0.0,y:0.0}]}]})
+    assert transfer_read(mut b,a.transfer.text)==""
+    let nodes=b.p.sheets[0].parts
+    assert nodes[0].label=="Bus" && nodes[1].label=="Bus 3" && nodes[2].label=="Bus 3" && nodes[3].label=="Bus 2"
+    assert b.toast.contains("tunnels")
+}
+
+test "pasting translates manual route axes and rejects invalid route lengths before moving anything" {
+    let source=fresh(example(0))
+    source.p.sheets[0].wires[0].bend=0.0
+    source.p.sheets[0].wires[0].manual=.Some(ManualRoute {offsets:[80.0,112.0,240.0]})
+    source.selected=[0,2]
+    source.act("Copy")
+    let a=transfer_blank()
+    a.center=Pt {x:1024.0,y:2048.0}
+    assert transfer_read(mut a,source.transfer.text)==""
+    let d=a.p.sheets[0].parts[0]
+    let .Some(m)=a.p.sheets[0].wires[0].manual else { assert false; return }
+    assert m.offsets==[80.0+d.x,112.0+d.y,240.0+d.x]
+    let invalid=transfer_decode(source.transfer.text).project
+    invalid.sheets[0].wires[0].manual=.Some(ManualRoute {offsets:Vec.filled<f64>(10,0.0)})
+    let text="$TRANSFER_HEADER${write_project(invalid)}"
+    assert transfer_read(mut a,text)!="" && a.p.sheets[0].parts.len()==2 && a.undo.len()==1
+}
+
+test "paste rejects missing room for dependencies without leaving a partial import" {
+    let source=transfer_example()
+    source.act("Copy")
+    let a=transfer_blank()
+    for i in 1..255u64 { a.p.sheets.push(Circuit {name:"Sheet $i"}) }
+    a.refresh()
+    assert transfer_read(mut a,source.transfer.text).contains("256")
+    assert a.undo.is_empty() && !a.dirty && a.p.sheets.len()==255 && a.p.sheets[0].parts.is_empty()
+}
+
+test "copying and pasting a compact canvas with keyboard shortcuts uses the fallback on a headless window" {
+    provide { ui.WindowHost } {
+        let t=scene_session(example(0),1024.0,660.0)
+        let cmd=ui.Mods {cmd:true}
+        hdl_event(mut t,.Key {key:.Char {ch:'a'},mods:cmd})
+        hdl_event(mut t,.Key {key:.Char {ch:'c'},mods:cmd})
+        assert t.app.request=="Circuit clipboard" && t.app.selected.len()==6
+        circuit_clipboard(mut t.app,t.window)
+        hdl_event(mut t,.Key {key:.Char {ch:'n'},mods:cmd})
+        assert t.app.p.sheets[0].parts.is_empty()
+        hdl_event(mut t,.Key {key:.Char {ch:'v'},mods:cmd})
+        assert t.app.request=="Circuit clipboard"
+        circuit_clipboard(mut t.app,t.window)
+        assert t.app.selected.len()==6 && t.app.p.sheets[0].wires.len()==6
+        t.scene.invalidate()
+        hdl_event(mut t,.Tick {now_ns:2})
+        hdl_event(mut t,.Key {key:.Char {ch:'z'},mods:cmd})
+        assert t.app.p.sheets[0].parts.is_empty()
+    }
+}
+test "all example selections retain pin order and circuit values after cross-project transfer" {
+    for i in 0..example_names().len() {
+        let src=fresh(example(i))
+        src.act("All")
+        src.act("Copy")
+        let dst=transfer_blank()
+        assert transfer_read(mut dst,src.transfer.text)==""
+        assert io_validate(dst.p)==""
+        let c=src.p.sheets[0]
+        let out=dst.p.sheets[0]
+        assert c.parts.len()==out.parts.len() && c.wires.len()==out.wires.len()
+        let dx=out.parts[0].x-c.parts[0].x
+        let dy=out.parts[0].y-c.parts[0].y
+        for j in 0..c.parts.len() {
+            let n=c.parts[j]
+            let m=out.parts[j]
+            assert m.kind==n.kind && m.label==n.label && m.bits==n.bits && m.data==n.data
+            assert m.x==n.x+dx && m.y==n.y+dy && m.turn==n.turn && m.value==n.value
+            for k in 0..outputs(src.p,n) {
+                assert signal(src.sim,j,k)==signal(dst.sim,j,k)
+            }
+        }
+        for j in 0..c.wires.len() {
+            let expected=c.wires[j]
+            shift_wire(mut expected,dx,dy)
+            assert out.wires[j]==expected
+        }
+    }
+}

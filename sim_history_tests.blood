@@ -1,0 +1,140 @@
+namespace loom
+
+priv fn sim_history_fixture() -> Project {
+    let p = sim_board([
+        sim_component("clock", 1, 0),
+        Part { kind: "clock", clock_low: 3, clock_high: 2, x: 0.0, y: 0.0 },
+        Part { kind: "chip", chip: 1, x: 0.0, y: 0.0 },
+        Part { kind: "chip", chip: 1, x: 0.0, y: 0.0 },
+        sim_component("tristate", 8, 0), sim_component("tristate", 8, 0),
+        sim_component("output", 8, 0),
+    ], [
+        sim_link(0, 2, 0), sim_link(1, 3, 0),
+        sim_link(2, 4, 0), sim_link(0, 4, 1), sim_link(3, 5, 0), sim_link(1, 5, 1),
+        sim_link(4, 6, 0), sim_link(5, 6, 0),
+    ])
+    p.sheets.push(Circuit {
+        name: "Log",
+        parts: [
+            sim_component("input", 1, 0), sim_component("counter", 2, 2),
+            sim_component("random", 8, 0x12ab), sim_component("power", 1, 0),
+            Part { kind: "ram", bits: 8, ports: 2, data: [12, 34, 56, 78], x: 0.0, y: 0.0 },
+            sim_component("output", 8, 0), sim_component("shiftreg", 4, 3),
+            sim_component("dlatch", 1, 0), sim_component("output", 1, 0),
+        ],
+        wires: [
+            sim_link(0, 1, 0), sim_link(0, 2, 0), sim_link(1, 4, 0), sim_link(2, 4, 1),
+            sim_link(3, 4, 2), sim_link(0, 4, 3), sim_link(4, 5, 0),
+            sim_link(0, 6, 0), sim_link(0, 6, 1), Wire { src: 6, pin: 1, dst: 7 },
+            sim_link(0, 7, 1), sim_link(7, 8, 0),
+        ],
+    })
+    move p
+}
+
+// A fresh run through the non-recording engine is an independent reference.
+// Compare internal state too, including RAM addresses that are not visible.
+priv fn sim_matches_fresh(p: Project, s: Sim, ticks: u64) -> bool {
+    let fresh_sim = Sim {}
+    settle(p, 0, mut fresh_sim)
+    for _ in 0..ticks { tick(p, 0, mut fresh_sim) }
+    if s.ticks != ticks || !s.error.is_empty() || s.nodes.len() != fresh_sim.nodes.len() { return false }
+    for i in 0..s.nodes.len() {
+        let n = s.nodes[i]
+        let other = fresh_sim.nodes[i]
+        if n.ins != other.ins || n.outs != other.outs || n.stored != other.stored { return false }
+        if n.last_clock != other.last_clock || n.random_state != other.random_state { return false }
+        if n.memory.len() != other.memory.len() || n.sampling || n.pending { return false }
+        for key in n.memory.keys_view() {
+            if n.memory.lookup(key) != other.memory.lookup(key) { return false }
+        }
+    }
+    for i in 0..s.sources.len() {
+        if s.sources[i].last != fresh_sim.sources[i].last { return false }
+    }
+    true
+}
+
+test "rewind restores nested RAM, random state, edge detectors, latches and shared buses" {
+    let p = sim_history_fixture()
+    let s = Sim {}
+    for _ in 0..42 { sim_history_tick(p, 0, mut s) }
+    assert s.nodes[s.nodes[2].child + 4].memory.len() == 4
+    for i in 0..42 {
+        sim_history_step(mut s, false)
+        assert sim_matches_fresh(p, s, 41 - i)
+    }
+    assert s.nodes[s.nodes[2].child + 4].memory.is_empty()
+    sim_history_step(mut s, false)
+    assert s.ticks == 0
+    for i in 0..45 {
+        sim_history_tick(p, 0, mut s)
+        assert sim_matches_fresh(p, s, i + 1)
+    }
+    sim_history_step(mut s, true)
+    assert s.ticks == 45
+}
+
+test "rewind branches from the restored state after input changes or unrecorded ticks" {
+    let p = sim_history_fixture()
+    let s = Sim {}
+    for _ in 0..24 { sim_history_tick(p, 0, mut s) }
+    for _ in 0..11 { sim_history_step(mut s, false) }
+    settle(p, 0, mut s)
+    assert s.history.frames.is_empty()
+    for _ in 0..35 { sim_history_tick(p, 0, mut s) }
+    assert sim_matches_fresh(p, s, 48)
+    tick(p, 0, mut s)
+    assert s.history.frames.is_empty() && sim_matches_fresh(p, s, 49)
+}
+
+test "rewind bounds idle steps and retains the exact oldest replay boundary" {
+    let p = sim_board([sim_component("constant", 1, 1)], [])
+    let s = Sim {}
+    for _ in 0..500 { sim_history_tick(p, 0, mut s) }
+    assert s.history.frames.len() == SIM_HISTORY_STEPS && s.history.entries == 0
+    for _ in 0..500 { sim_history_step(mut s, false) }
+    assert s.ticks == 500 - SIM_HISTORY_STEPS
+    for _ in 0..500 { sim_history_step(mut s, true) }
+    assert s.ticks == 500
+}
+
+test "rewind bounds dense transitions independently of tick count" {
+    let p = sim_board([sim_component("clock", 1, 0)], [])
+    for i in 1..4097 {
+        p.sheets[0].parts.push(sim_component("not", 1, 0))
+        p.sheets[0].wires.push(sim_link(0, i, 0))
+    }
+    let s = Sim {}
+    for _ in 0..40 { sim_history_tick(p, 0, mut s) }
+    let retained = SIM_HISTORY_CHANGES / 4097
+    assert s.history.frames.len() == retained
+    assert s.history.entries == retained * 4097
+    for _ in 0..retained { sim_history_step(mut s, false) }
+    assert s.ticks == 40 - retained && signal(s, 4096, 0) == sim_word(1 - (s.ticks % 2))
+    for _ in 0..retained { sim_history_step(mut s, true) }
+    assert s.ticks == 40 && signal(s, 4096, 0) == sim_word(1)
+}
+
+test "rewind never saves part of an oversized tick and resumes with the next complete tick" {
+    let p = sim_board([
+        Part { kind: "clock", x: 0.0, y: 0.0, clock_low: 2, clock_high: 2 },
+        sim_component("ground", 64, 0), sim_component("power", 64, 0),
+        sim_component("mux", 64, 0),
+    ], [sim_link(1, 3, 0), sim_link(2, 3, 1), sim_link(0, 3, 2)])
+    for i in 0..(SIM_HISTORY_CHANGES / 64) {
+        p.sheets[0].parts.push(sim_component("splitter", 64, 0))
+        p.sheets[0].wires.push(sim_link(3, 4 + i, 0))
+    }
+    let s = Sim {}
+    sim_history_tick(p, 0, mut s)
+    assert s.history.frames.len() == 1
+    sim_history_tick(p, 0, mut s)
+    assert s.error.is_empty() && s.history.frames.is_empty() && s.history.entries == 0
+    assert signal(s, 4, 63) == sim_word(1) && signal(s, s.count - 1, 63) == sim_word(1)
+    sim_history_tick(p, 0, mut s)
+    assert s.ticks == 3 && s.history.frames.len() == 1
+    sim_history_step(mut s, false)
+    sim_history_step(mut s, false)
+    assert s.ticks == 2 && signal(s, 3, 0) == sim_word(std.u64.MAX)
+}

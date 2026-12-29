@@ -10,7 +10,17 @@ priv fn bindings(mut v: ui.View<Msg>) {
     v.key(.Char { ch:'r' },ui.Mods {},.Act("Rotate"))
     v.key(.Char { ch:'f' },ui.Mods {},.Act("Fit"))
     v.key(.Char { ch:'t' },ui.Mods {},.Act("Tidy"))
+    v.key(.Char { ch:'e' },ui.Mods {},.Act("Explain signal"))
+    v.key(.Char { ch:'p' },ui.Mods {cmd:true,shift:true},.Act("Commands"))
+    v.key(.Char { ch:'P' },ui.Mods {cmd:true,shift:true},.Act("Commands"))
+    v.key(.Char { ch:'f' },ui.Mods { shift:true },.Act("Fit selection"))
+    v.key(.Char { ch:'F' },ui.Mods { shift:true },.Act("Fit selection"))
+    v.key(.Char { ch:'m' },ui.Mods {},.Act("Overview"))
+    v.key(.Char { ch:'1' },cmd,.Act("Library"))
+    v.key(.Char { ch:'2' },cmd,.Act("Inspector"))
     v.key(.Char { ch:'s' },ui.Mods {},.Act("Step"))
+    v.key(.Char { ch:'s' },ui.Mods { shift:true },.Act("Step back"))
+    v.key(.Char { ch:'S' },ui.Mods { shift:true },.Act("Step back"))
     v.key(.Char { ch:'n' },cmd,.Act("New project"))
     v.key(.Char { ch:'o' },cmd,.Act("Open"))
     v.key(.Char { ch:'s' },cmd,.Act("Save"))
@@ -188,7 +198,7 @@ pub fn Studio.commit_dialog(mut a: Studio) {
         let outs=outputs(a.p,n)
         let wires: Vec<Wire>=[]
         for w in a.p.sheets[a.sheet].wires {
-            let wire=w
+            let wire=w.clone()
             if n.kind=="mux" && w.dst==id {
                 let old=a.p.sheets[a.sheet].parts[id].ports
                 if w.slot==old { wire.slot=n.ports }
@@ -205,6 +215,8 @@ pub fn Studio.commit_dialog(mut a: Studio) {
 }
 pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
     match key {
+        "Command" => run_command(mut a,i)
+        "Explain" => explain_pick(mut a,i)
         "Recent" => a.navigate("Recent",i)
         "Forget recent" => a.forget_recent(i)
         "Edit bit" => bit_change(mut a,i)
@@ -324,6 +336,9 @@ pub fn Studio.act(mut a: Studio,k: str) {
             let end=a.link
             quick_open(mut a,pos,end,NONE)
         }
+        "Commands" => open_commands(mut a,false)
+        "Command next" | "Command previous" | "Command more" | "Command back" => command_move(mut a,k=="Command next" || k=="Command more",k=="Command more" || k=="Command back")
+        "Explain signal" => explain_open(mut a)
         "Watch wire" => watch_wire(mut a)
         "Net next" => if (a.net.page+1)*6<a.net.pins.len() { a.net.page+=1 }
         "Net prev" => if a.net.page>0 { a.net.page-=1 }
@@ -347,21 +362,16 @@ pub fn Studio.act(mut a: Studio,k: str) {
             }
         }
         "Search" => a.library=true
+        "Rotate" if a.tool!="" => a.turn=(a.turn+1)%4
         "Rotate" | "Up" | "Down" | "Left" | "Right" => if !a.selected.is_empty() {
             a.checkpoint()
-            if k=="Rotate" { for i in a.selected { a.p.sheets[a.sheet].parts[i].turn=(a.p.sheets[a.sheet].parts[i].turn+1)%4 } }
+            if k=="Rotate" { for i in a.selected { a.p.sheets[a.sheet].parts[i].turn=(a.p.sheets[a.sheet].parts[i].turn+1)%4 }; cache_routes(mut a) }
             else { a.nudge(if k=="Left" { -GRID } else if k=="Right" { GRID } else { 0.0 },if k=="Up" { -GRID } else if k=="Down" { GRID } else { 0.0 }) }
         }
         "All" => { a.deselect(); for j in 0..a.p.sheets[a.sheet].parts.len() { a.selected.push(j) } }
-        "Cut" | "Copy" | "Duplicate" => {
-            if a.selected.is_empty() { return }
-            a.copy_parts()
-            if k=="Cut" { a.remove_parts() }
-            if k=="Duplicate" { a.paste_parts() }
-        }
-        "Paste" => a.paste_parts()
+        "Cut" | "Copy" | "Duplicate" | "Paste" => transfer_action(mut a,k)
         "Delete" => a.remove_parts()
-        "Unbend" => if a.wire!=NONE { a.checkpoint(); a.p.sheets[a.sheet].wires[a.wire].bend=0.0 }
+        "Unbend" => if a.wire!=NONE { a.checkpoint(); a.p.sheets[a.sheet].wires[a.wire].bend=0.0; a.p.sheets[a.sheet].wires[a.wire].manual=.None; cache_selected(mut a) }
         "Undo" => a.restore(false)
         "Redo" => a.restore(true)
         "Select" => a.clear_tool()
@@ -371,6 +381,8 @@ pub fn Studio.act(mut a: Studio,k: str) {
         "Grid" => { a.grid=!a.grid; a.modal="" }
         "Radix" => a.radix=if a.radix==16 { 10 } else if a.radix==10 { 2 } else { 16 }
         "Fit" => a.fit()
+        "Fit selection" => fit_view(mut a,true)
+        "Overview" => a.overview=!a.overview
         "Tidy" => tidy(mut a)
         "Align row" | "Align column" | "Space across" | "Space down" => arrange_group(mut a,k=="Align row" || k=="Space down",k=="Space across" || k=="Space down")
         "Zoom in" | "Zoom out" => a.zoom(if k=="Zoom in" { 1.2 } else { 1.0/1.2 },Pt { x:a.w*0.5,y:a.h*0.5 })
@@ -380,6 +392,7 @@ pub fn Studio.act(mut a: Studio,k: str) {
             else if !a.table.rows.is_empty() && a.table.nin>0 { a.cycling=true }
             else { a.playing=true }
         }
+        "Step back" | "Step forward" => rewind_step(mut a,k=="Step forward")
         "Step" => { a.halt(); a.advance() }
         "Reset" => { a.halt(); a.sim=Sim {}; a.traces.clear(); a.live() }
         "Previous signals" | "Next signals" => {
@@ -426,7 +439,7 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if k=="Search" { cmds.focus(ui.key("root").child("workspace").child("body").child("library").child("search").child("filter")) }
         }
         .Pick(k,i) => a.choose(k,i)
-        .Edit(s) => { a.draft=move s; a.problem=""; if a.modal=="Find in project" { find_collect(mut a) } else if a.modal=="Quick add" { quick_filter(mut a) } }
+        .Edit(s) => { a.draft=move s; a.problem=""; if a.modal=="Commands" { commands_collect(mut a) } else if a.modal=="Find in project" { find_collect(mut a) } else if a.modal=="Quick add" { quick_filter(mut a) } }
         .HdlChange(i,change) => hdl_change(mut a,i,move change)
         .Query(s) => a.query=move s
         .SketchPointer(e) => sketch_pointer(mut a.sketch,e)
@@ -440,7 +453,7 @@ priv fn update(mut a: Studio,move msg: Msg,move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             if ev.kind==.Cancel || (ev.kind==.End && !inside && (ev.dx.abs()>5.0 || ev.dy.abs()>5.0)) { a.clear_tool() }
         }
     }
-    if prev!=a.modal && (editable(a.modal) || a.modal=="Find in project" || a.modal=="Quick add") { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
+    if prev!=a.modal && (a.modal=="Commands" || editable(a.modal) || a.modal=="Find in project" || a.modal=="Quick add") { cmds.focus(ui.key("root").child("overlay").child("dialog").child("value")) }
     if a.modal=="Terminal" && (prev!=a.modal || a.console.focus) {
         a.console.focus=false
         cmds.focus(ui.key("root").child("overlay").child("dialog").child("type").child("data"))

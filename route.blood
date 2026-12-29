@@ -156,6 +156,7 @@ priv fn route_avoid(index: RouteIndex, w: Wire, move path: WireRoute, src: u64, 
 priv fn wire_route_in(p: Project, c: Circuit, w: Wire, index: RouteIndex) -> WireRoute {
     let src = c.parts[w.src]
     let dst = c.parts[w.dst]
+    if w.manual is .Some(m) { return manual_path(port_pos(p,src,true,w.pin),port_pos(p,dst,false,w.slot),m) }
     let path = route_base(p,src,dst,w)
     if c.parts.len() < 3 || w.bend != 0.0 { return move path }
     if index.parts.is_empty() { return route_avoid(route_build(p,c),w,move path,src.turn,dst.turn) }
@@ -163,6 +164,7 @@ priv fn wire_route_in(p: Project, c: Circuit, w: Wire, index: RouteIndex) -> Wir
 }
 
 pub fn wire_route(p: Project, c: Circuit, w: Wire) -> WireRoute {
+    if w.manual.is_some() { return wire_route_in(p,c,w,RouteIndex {}) }
     if w.bend != 0.0 || c.parts.len() < 3 { return route_base(p,c.parts[w.src],c.parts[w.dst],w) }
     let index = route_build(p,c)
     wire_route_in(p,c,w,index)
@@ -175,6 +177,10 @@ priv fn route_cursor(a: Studio, cursor: Pt) -> WireRoute {
     let t = a.link
     let p = a.point(t)
     let here = a.world(cursor)
+    // Inverting a fractional viewport transform can leave a subpixel
+    // dogleg on an otherwise straight lead and hide the expected detour.
+    if ((here.x-p.x)*a.scale).abs()<0.5 { here.x=p.x }
+    if ((here.y-p.y)*a.scale).abs()<0.5 { here.y=p.y }
     let start = if t.out { p } else { here }
     let end = if t.out { here } else { p }
     let mid = if a.branch != 0.0 { a.branch } else { (p.x+here.x)*0.5 }

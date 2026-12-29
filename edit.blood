@@ -27,6 +27,7 @@ priv fn label_new(c:Circuit,mut n:Part) {
 
 pub fn Studio.place(mut a: Studio, at: Pt, again: bool) {
     let n = default_part(a.tool,at)
+    n.turn=a.turn
     if n.kind == "chip" { n.chip = a.ic }
     let id = a.p.sheets[a.sheet].parts.len()
     label_new(a.p.sheets[a.sheet],mut n)
@@ -62,9 +63,9 @@ pub fn Studio.connect(mut a: Studio, end: Port) {
     a.checkpoint()
     let wires: Vec<Wire> = []
     for e in a.p.sheets[a.sheet].wires {
-        if e.dst != w.dst || e.slot != w.slot { wires.push(e) }
+        if e.dst != w.dst || e.slot != w.slot { wires.push(e.clone()) }
     }
-    wires.push(w)
+    wires.push(move w)
     a.p.sheets[a.sheet].wires = move wires
     a.refresh()
 }
@@ -81,22 +82,28 @@ pub fn Studio.nudge(mut a: Studio, dx: f64, dy: f64) {
         a.p.sheets[a.sheet].parts[i].x += dx
         a.p.sheets[a.sheet].parts[i].y += dy
     }
-    if dx==0.0 { return }
     let marked=if a.selected.len()>8 { marked_ids(a.p.sheets[a.sheet].parts.len(),a.selected) } else { [] }
     for w in mut a.p.sheets[a.sheet].wires {
-        if w.bend==0.0 { continue }
+        if w.bend==0.0 && w.manual.is_none() { continue }
         let both=if marked.is_empty() { a.selected.contains(w.src) && a.selected.contains(w.dst) } else { marked[w.src] && marked[w.dst] }
-        if both { w.bend += dx }
+        if both { shift_wire(mut w,dx,dy) }
     }
+    cache_routes(mut a)
 }
 
 pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
+    // Leave and cancellation may come from a removed hit target with
+    // an empty rectangle. They must never resize the board under a menu.
+    if e.kind is .Leave { a.hover=Port {}; a.mouse=Pt {x:-1.0e8,y:-1.0e8}; return }
+    if e.kind is .Cancel { a.release_buttons(); a.clear_tool(); return }
     let loc = Pt { x: e.x.to_f64(), y: e.y.to_f64() }
-    a.w = e.rect.w.to_f64()
-    a.h = e.rect.h.to_f64()
+    if e.rect.w>0.0 && e.rect.h>0.0 {
+        a.w = e.rect.w.to_f64()
+        a.h = e.rect.h.to_f64()
+    }
     let pt = a.world(loc)
     a.mouse = pt
-    a.hover = a.find_pin(pt)
+    a.hover = if in_map(a,loc) { Port {} } else { a.find_pin(pt) }
     if a.link.id!=NONE && !a.link.out {
         a.branch=0.0
         if a.hover.id==NONE { a.hover=a.tap_wire(pt) }
@@ -107,6 +114,16 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
             a.drag_edit = false
             a.anchor = pt
             a.origin = loc
+            if in_map(a,loc) && button==.Left {
+                a.drag=.Overview
+                if clicks>1 { a.fit() } else { mini_move(mut a,loc) }
+                return
+            }
+            if (button==.Right || (button==.Left && e.mods.ctrl)) && !a.hand && !e.mods.opt {
+                if a.link.id!=NONE || a.tool!="" { a.clear_tool() }
+                else { open_commands(mut a,true) }
+                return
+            }
             if button != .Left || a.hand || e.mods.opt {
                 if a.link.id != NONE || a.tool != "" { a.clear_tool(); return }
                 a.drag = .Pan
@@ -162,7 +179,7 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
             }
             select_wire(mut a,line)
             if clicks>1 { quick_open(mut a,pt,Port {},a.wire); return }
-            if a.wire != NONE { a.drag = .Bend; return }
+            if a.wire != NONE { a.grab=begin_run(a,pt); a.drag = .Bend; return }
             a.drag = .Box
         }
         .Move => {
@@ -181,12 +198,8 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
                     a.anchor.x += sx
                     a.anchor.y += sy
                 }
-                .Bend => if a.wire != NONE {
-                    let bend=snap(pt.x)
-                    if a.p.sheets[a.sheet].wires[a.wire].bend==bend { return }
-                    if !a.drag_edit { a.checkpoint(); a.drag_edit=true }
-                    a.p.sheets[a.sheet].wires[a.wire].bend=bend
-                }
+                .Bend => if a.wire != NONE { drag_run(mut a,pt) }
+                .Overview => mini_move(mut a,loc)
                 .Pan => {
                     a.center.x -= dx/a.scale
                     a.center.y -= dy/a.scale
@@ -225,8 +238,6 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
             }
             a.drag = .Idle
         }
-        .Cancel => { a.release_buttons(); a.clear_tool() }
-        .Leave => { a.hover = Port {}; a.mouse = Pt { x: -1.0e8, y: -1.0e8 } }
         .Wheel { dx, dy, precise } => {
             if precise && !e.mods.cmd && !e.mods.ctrl {
                 a.center.x += dx.to_f64()/a.scale
@@ -254,7 +265,7 @@ priv fn subset(c: Circuit, keep: Vec<u64>, invert: bool) -> (Circuit, Vec<u64>) 
     }
     for w in c.wires {
         if ids[w.src] != NONE && ids[w.dst] != NONE {
-            out.wires.push(Wire { src: ids[w.src], dst: ids[w.dst], ..w })
+            out.wires.push(Wire { src: ids[w.src], dst: ids[w.dst], ..w.clone() })
         }
     }
     (move out,move ids)
@@ -268,11 +279,6 @@ pub fn Studio.clear_chip_copy(mut a: Studio) {
     }
 }
 
-pub fn Studio.copy_parts(mut a: Studio) {
-    if a.selected.is_empty() { return }
-    let (copy,_) = subset(a.p.sheets[a.sheet],a.selected,false)
-    a.clipboard = move copy
-}
 // Visit the ancestors once after a structural edit. Neither drawing the
 // library nor typing into Quick add needs to traverse chip definitions.
 priv fn available_chips(p:Project,parent:u64) -> Vec<bool> {
@@ -296,26 +302,16 @@ priv fn available_chips(p:Project,parent:u64) -> Vec<bool> {
     }
     move allowed
 }
-pub fn Studio.paste_parts(mut a: Studio) {
-    if a.clipboard.parts.is_empty() { return }
-    for n in a.clipboard.parts {
-        if n.kind == "chip" && (n.chip>=a.available.len() || !a.available[n.chip]) { a.toast = "That would create a recursive chip"; return }
+
+priv fn remap_chip_wires(c:Circuit,sheet:u64,ins:Vec<u64>,outs:Vec<u64>) -> Vec<Wire> {
+    let next=Vec.with_capacity<Wire>(c.wires.len())
+    for w in c.wires {
+        let net=w.clone()
+        if c.parts[w.src].kind=="chip" && c.parts[w.src].chip==sheet { net.pin=outs[w.pin] }
+        if c.parts[w.dst].kind=="chip" && c.parts[w.dst].chip==sheet { net.slot=ins[w.slot] }
+        if net.pin!=NONE && net.slot!=NONE { next.push(move net) }
     }
-    a.checkpoint()
-    a.clear_tool()
-    a.deselect()
-    let start = a.p.sheets[a.sheet].parts.len()
-    for n in mut a.clipboard.parts {
-        n.x += 32.0
-        n.y += 48.0
-        a.selected.push(a.p.sheets[a.sheet].parts.len())
-        a.p.sheets[a.sheet].parts.push(n.clone())
-    }
-    for w in mut a.clipboard.wires {
-        if w.bend != 0.0 { w.bend += 32.0 }
-        a.p.sheets[a.sheet].wires.push(Wire { src: w.src+start, dst: w.dst+start, ..w })
-    }
-    a.refresh()
+    move next
 }
 
 // When an interface pin is deleted, later pins shift but retain their nets.
@@ -336,16 +332,13 @@ pub fn Studio.remove_parts(mut a: Studio) {
             if k=="input" { ins.push(if ids[j]==NONE { NONE } else { i }); if ids[j]!=NONE { i+=1 } }
             if k=="output" { outs.push(if ids[j]==NONE { NONE } else { o }); if ids[j]!=NONE { o+=1 } }
         }
-        if i!=ins.len() || o!=outs.len() { a.clear_chip_copy() }
-        for c in mut a.p.sheets {
-            let next: Vec<Wire> = []
-            for w in c.wires {
-                let net = w
-                if c.parts[w.src].kind=="chip" && c.parts[w.src].chip==a.sheet { net.pin = outs[w.pin] }
-                if c.parts[w.dst].kind=="chip" && c.parts[w.dst].chip==a.sheet { net.slot = ins[w.slot] }
-                if net.pin!=NONE && net.slot!=NONE { next.push(net) }
+        if i!=ins.len() || o!=outs.len() {
+            a.clear_chip_copy()
+            for j in 0..a.p.sheets.len() {
+                if j==a.sheet { continue }
+                let next=remap_chip_wires(a.p.sheets[j],a.sheet,ins,outs)
+                a.p.sheets[j].wires=move next
             }
-            c.wires = move next
         }
         a.p.sheets[a.sheet] = move rest
     }
@@ -360,9 +353,11 @@ pub fn Studio.tap_wire(mut a:Studio,pt:Pt) -> Port {
     let bend=0.0
     let tol=std.num.clamp(6.0/a.scale,3.0,16.0)
     let c=a.p.sheets[a.sheet]
-    let index=route_index(a.p,c)
-    for w in c.wires {
-        let r=wire_route_in(a.p,c,w,index)
+    let index=route_fallback(a)
+    for i in 0..c.wires.len() {
+        if !route_near(a,i,pt,tol) { continue }
+        let w=c.wires[i]
+        let r=route_at(a,i,index)
         for j in 1..r.count {
             let u=r.points[j-1]
             let v=r.points[j]

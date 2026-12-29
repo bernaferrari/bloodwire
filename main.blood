@@ -10,10 +10,12 @@ pub fn main() -> u8 {
         let width=1440.0f32
         let height=870.0f32
         let mode=""
+        let mac_preview=false
         let i: u64=0
         while i<args.len() {
             let key=args[i]
-            if key=="--compact" { width=1024.0; height=660.0 }
+            if key=="--mac-layout" { mac_preview=true }
+            else if key=="--compact" { width=1024.0; height=660.0 }
             else if key=="--render" && i+1<args.len() { i+=1; image_path=args[i].clone() }
             else if key=="--view" && i+1<args.len() { i+=1; mode=args[i].clone() }
             else if key=="--example" && i+1<args.len() { i+=1; sample=std.num.parse_u64(args[i]) ?? 0 }
@@ -21,6 +23,7 @@ pub fn main() -> u8 {
             i+=1
         }
         let a=fresh(example(sample))
+        a.mac_controls=mac_preview || (image_path=="" && std.os.target_os()==1)
         if path!="" {
             let ok=a.open_initial(path)
             if !ok && image_path!="" { std.sys.Stdio.eprintln(a.info[0]); return 2 }
@@ -34,6 +37,15 @@ pub fn main() -> u8 {
             for _ in 0..16u64 { a.advance() }
             if mode=="Cursors" { a.choose("Trace mark",10); a.choose("Trace mark",15) }
         }
+        else if mode=="Explain signal" { explain_open(mut a) }
+        else if mode=="Commands" { a.act("Commands") }
+        else if mode=="Context" && !a.p.sheets[0].parts.is_empty() {
+            let n=a.p.sheets[0].parts[0]
+            a.mouse=Pt {x:n.x,y:n.y}
+            open_commands(mut a,true)
+        }
+        else if mode=="Placement" { a.tool="and"; a.mouse=Pt { x:304.0,y:96.0 } }
+        else if mode=="Overview" { a.overview=true; a.scale*=1.65 }
         else if mode=="Signal" { select_wire(mut a,0) }
         else if mode=="Gate timing" || mode=="HDL editor" || mode=="Build from table" || mode=="FPGA export" { a.act(mode) }
         else if mode=="Quick add" { quick_open(mut a,a.center,Port {},if a.p.sheets[0].wires.is_empty() { NONE } else { 0 }) }
@@ -63,7 +75,7 @@ pub fn main() -> u8 {
         }
         else if mode=="Part" && !a.p.sheets[0].parts.is_empty() { a.selected=[0] }
         else if mode!="" { a.modal=mode.clone() }
-        let win=ui.Window.open(width,height,"Bitloom",ui.tokens.Theme.Dark,if image_path!="" { .Headless } else { .Standard { unified_toolbar:false,min_w_pt:970.0,min_h_pt:610.0 } })
+        let win=ui.Window.open(width,height,a.p.sheets[0].name,ui.tokens.Theme.Dark,if image_path!="" { .Headless } else { .Standard { unified_toolbar:a.mac_controls,min_w_pt:970.0,min_h_pt:610.0 } })
         if !win.is_open() { return 2 }
         defer win.close()
         let scene=ui.Scene.open<Msg>(4096,width,height)
@@ -89,6 +101,7 @@ pub fn main() -> u8 {
                 scene.invalidate()
             }
             let now=std.perf.now_ns()
+            if a.request=="Circuit clipboard" { circuit_clipboard(mut a,win); scene.invalidate() }
             if a.request=="HDL paste" || a.request=="HDL copy" { hdl_clipboard(mut a,win); scene.invalidate() }
             if a.request=="Close" { break }
             if a.request!="" {
@@ -104,7 +117,7 @@ pub fn main() -> u8 {
             }
             let leaf=if a.file=="" { a.p.sheets[0].name.clone() } else { std.path.file_name(a.file) ?? "Circuit" }
             let suffix=if a.dirty { " •" } else { "" }
-            let caption="$leaf$suffix — Bitloom"
+            let caption="$leaf$suffix"
             if title!=caption { let _=win.set_title(caption); title=move caption }
             let size_now=viewport(a,scene.vp())
             if a.w!=size_now.w.to_f64() || a.h!=size_now.h.to_f64() {

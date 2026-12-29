@@ -1,0 +1,161 @@
+namespace loom
+
+priv fn explain_height(a:Studio) -> f32 {
+    if a.why.trail.is_empty() { return 248.0 }
+    352.0+std.num.clamp(a.why.rows.len(),1u64,4u64).to_f32()*51.0
+}
+
+priv fn explain_header(a:Studio,mut v:ui.View<Msg>,pt:Port) {
+    let node=a.sim.nodes[pt.id]
+    let name=a.p.sheets[node.sheet].name
+    let count=a.why.trail.len()
+    v.row("navigation",ui.Box { h:fixed(32.0),align:.Center,gap:8.0 }) { mut v =>
+        if count>1 {
+            icon(mut v,"back","chevron.left","Back one step",false,.Pick("Explain",0))
+            let prev=a.sim.nodes[a.why.trail[count-2].pt.id]
+            let title=trace_name(a.p.sheets[prev.sheet].parts[prev.part],prev.part)
+            text(mut v,"from",short(mut v,title,130.0,13.0),MUTED)
+            symbol(mut v,"chevron.right",10.0,MUTED)
+        }
+        word(mut v,"sheet",short(mut v,name,230.0,13.0),13.0,CYAN,ui.FACE_SEMIBOLD)
+        spring(mut v)
+        if count>2 { action(mut v,"start","Start over",false,.Pick("Explain",6)) }
+        sub(mut v,"step","Step $count")
+    }
+}
+
+priv fn explain_summary(a:Studio,mut v:ui.View<Msg>,pt:Port) {
+    let node=a.sim.nodes[pt.id]
+    let n=a.p.sheets[node.sheet].parts[node.part]
+    let value=explain_read(a.sim,pt)
+    let bits=width(a.p,n,pt.out,pt.pin)
+    let name=trace_name(n,node.part)
+    let type=kind_title(n.kind)
+    let label=if lab_sink(n.kind) { type } else { "$type  ·  ${if pt.out { "Out" } else { "In" }} ${pin_name(a.p,n,pt.out,pt.pin)}" }
+    let count=if pt.out { node.visible } else if node.child!=NONE { node.ins.len()-node.visible } else { 1 }
+    let status=if value.fault { "Fault" } else if value.floating { "Floating" } else if !value.known { "Unknown" } else if bits>1 { "$bits bits" } else if value.value==1 { "High" } else { "Low" }
+    let ink=if value.known && value.value==0 { CYAN } else { ink_for(value) }
+    v.col("summary",ui.Box { h:fixed(120.0),pad:ui.Insets.xy(15.0,10.0),gap:5.0,style:card(mut v,CANVAS,11.0,HAIR) }) { mut v =>
+        v.row("title",ui.Box { h:fixed(32.0),align:.Center,gap:8.0 }) { mut v =>
+            word(mut v,"name",short(mut v,name,207.0,17.0),17.0,INK,ui.FACE_BOLD)
+            sub(mut v,"port",short(mut v,label,220.0,12.0))
+            spring(mut v)
+            if count>1 {
+                icon(mut v,"prev","chevron.left","Previous pin",false,.Pick("Explain",2))
+                sub(mut v,"ordinal","${pt.pin+1} / $count")
+                icon(mut v,"next","chevron.right","Next pin",false,.Pick("Explain",3))
+            }
+        }
+        v.row("result",ui.Box { h:fixed(29.0),align:.Center,gap:10.0 }) { mut v =>
+            v.rect("level",ui.Box { w:fixed(10.0),h:fixed(10.0),style:card(mut v,ink,5.0,ink) })
+            word(mut v,"value",explain_value(value,bits),20.0,ink,ui.FACE_MONO)
+            word(mut v,"levelName",status,13.0,ink,ui.FACE_SEMIBOLD)
+            spring(mut v)
+            if value.known && bits>1 { word(mut v,"decimal","${value.value} dec",13.0,SOFT,ui.FACE_MONO) }
+        }
+        if bits>1 {
+            word(mut v,"binary",explain_binary(value,bits),if bits>48 { 11.0 } else { 13.0 },SOFT,ui.FACE_MONO)
+        } else {
+            let note=if value.fault { "Check the signal path below." } else if value.floating { "Z means no active drive." } else if !value.known { "X means the logic level is uncertain." } else { "Single-bit signal" }
+            let equation=explain_equation(a,pt)
+            if equation.is_empty() { sub(mut v,"status",note) }
+            else { word(mut v,"equation",equation,13.0,CYAN,ui.FACE_MONO) }
+        }
+    }
+    text(mut v,"reason",explain_reason(a,pt),if value.fault || a.sim.invalid { BAD } else { INK })
+}
+
+priv fn explain_row(a:Studio,mut v:ui.View<Msg>,pt:Port,i:u64) {
+    let row=a.why.rows[i]
+    let node=a.sim.nodes[pt.id]
+    let n=a.p.sheets[node.sheet].parts[node.part]
+    let slot=row.slot
+    let child=n.kind=="chip" && pt.out
+    let index=if child { pt.pin } else { slot }
+    let pin=if n.kind=="input" { "Parent" } else { pin_name(a.p,n,child,index) }
+    let resolved=node.ins[slot]
+    let bits=width(a.p,n,child,index)
+    let source=row.driver
+    let valid=source.id<a.sim.nodes.len()
+    let visit=explain_seen(a,source)
+    let available=valid && visit==NONE
+    let selected=n.kind=="mux" && node.ins[sim_ports(n)].known && node.ins[sim_ports(n)].value==slot && slot<sim_ports(n)
+    v.row("input$i",ui.Box { h:fixed(49.0),align:.Center,pad:ui.Insets.xy(9.0,1.0),gap:10.0,style:if available { hot(mut v,selected) } else { v.style(ui.Style {}) } }) { mut v =>
+        v.col("pin",ui.Box { w:fixed(158.0),gap:2.0 }) { mut v =>
+            let label=if selected { "$pin  ·  Selected" } else { pin }
+            word(mut v,"label",short(mut v,label,155.0,13.0),13.0,if selected { ACCENT } else { SOFT },ui.FACE_SEMIBOLD)
+            word(mut v,"resolved",explain_value(resolved,bits),12.0,ink_for(resolved),ui.FACE_MONO)
+        }
+        if valid {
+            symbol(mut v,"arrow.left",12.0,MUTED)
+            let src=a.sim.nodes[source.id]
+            let part=a.p.sheets[src.sheet].parts[src.part]
+            let drive=explain_read(a.sim,source)
+            let size=width(a.p,part,source.out,source.pin)
+            let name=trace_name(part,src.part)
+            let signal=if lab_sink(part.kind) { "Inside chip" } else { pin_name(a.p,part,source.out,source.pin) }
+            let detail=if visit!=NONE { "Feedback to step ${visit+1}" } else { "${kind_title(part.kind)}  ·  $signal  ·  $size b" }
+            v.col("driver",ui.Box { w:fixed(196.0),gap:2.0 }) { mut v =>
+                word(mut v,"label",short(mut v,name,192.0,13.0),13.0,INK,ui.FACE_SEMIBOLD)
+                word(mut v,"desc",short(mut v,detail,192.0,12.0),12.0,if visit!=NONE { ACCENT } else { MUTED },ui.FACE_MEDIUM)
+            }
+            spring(mut v)
+            word(mut v,"value",explain_value(drive,size),12.0,ink_for(drive),ui.FACE_MONO)
+            v.row("nav",ui.Box { w:fixed(16.0),align:.Center }) { mut v =>
+                symbol(mut v,if available { "chevron.right" } else { "arrow.uturn.backward" },12.0,if available { MUTED } else { ACCENT })
+            }
+        } else {
+            let optional=(n.kind=="add" || n.kind=="sub") && slot==2
+            sub(mut v,"open",if optional { "Unconnected  ·  defaults to zero" } else { "Unconnected" })
+        }
+    }
+    if available {
+        v.on_click(.Pick("Explain",100+i))
+        v.describe_click_label("Follow driver for $pin")
+    }
+}
+
+priv fn explain_view(a:Studio,mut v:ui.View<Msg>) {
+    let pt=explain_current(a)
+    if pt.id>=a.sim.nodes.len() {
+        heading(mut v,"unavailable","No signal to follow")
+        text(mut v,"reason",if a.sim.error!="" { a.sim.error } else { "Choose a wire or a component with a signal." },SOFT)
+        action(mut v,"close","Close",false,.Act("Escape"))
+        return
+    }
+    explain_header(a,mut v,pt)
+    explain_summary(a,mut v,pt)
+    let first=a.why.trail[a.why.trail.len()-1].page*4
+    let count=a.why.rows.len()
+    let stop=std.num.min(first+4,count)
+    v.col("inputs",ui.Box { h:.Fill,gap:2.0 }) { mut v =>
+        v.row("head",ui.Box { h:fixed(32.0),align:.Center,pad:ui.Insets.xy(9.0,0.0),gap:6.0 }) { mut v =>
+            if count==0 { sub(mut v,"source","SOURCE") }
+            else {
+                v.col("pin",ui.Box { w:fixed(204.0) }) { mut v => sub(mut v,"label","PIN VALUE") }
+                sub(mut v,"driver","DRIVEN BY")
+                spring(mut v)
+                if count>4 {
+                    if first>0 { icon(mut v,"prev","chevron.left","Previous inputs",false,.Pick("Explain",4)) }
+                    sub(mut v,"page","${first+1}–$stop of $count")
+                    if stop<count { icon(mut v,"next","chevron.right","More inputs",false,.Pick("Explain",5)) }
+                } else { sub(mut v,"value","DRIVER VALUE") }
+            }
+        }
+        rule(mut v,"divider",false)
+        if count==0 {
+            v.row("source",ui.Box { h:fixed(45.0),align:.Center,gap:10.0,pad:ui.Insets.xy(9.0,0.0) }) { mut v =>
+                symbol(mut v,"flag.checkered",15.0,HIGH)
+                text(mut v,"note","The signal starts here. There are no upstream inputs.",SOFT)
+            }
+        }
+        for i in first..stop { explain_row(a,mut v,pt,i) }
+    }
+    v.row("bottom",ui.Box { h:fixed(32.0),align:.Center,gap:7.0 }) { mut v =>
+        symbol(mut v,"pause.fill",11.0,MUTED)
+        sub(mut v,"tick","Paused  ·  Tick ${a.sim.ticks}")
+        spring(mut v)
+        if a.why.trail.len()>1 { action(mut v,"back","Back",false,.Pick("Explain",0)) }
+        if !a.sim.invalid || pt.id<a.sim.count { action(mut v,"locate","Show on board",true,.Pick("Explain",1)) }
+    }
+}

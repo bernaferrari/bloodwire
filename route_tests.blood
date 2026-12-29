@@ -125,3 +125,44 @@ test "inspector inserts at the midpoint of the visible return lane" {
     a.act("Insert part")
     assert a.quick.point==Pt { x:-128.0,y:-56.0 }
 }
+
+test "cached wire paths follow moved obstacles, undo, manual edits and sheet changes" {
+    let a=routing_viewport()
+    a.center=Pt { x:192.0 }
+    assert a.routes.len()==512 && a.routes[0].path.count==6
+    assert a.find_wire(Pt { x:192.0,y:-48.0 })==0
+    a.selected=[2]
+    a.checkpoint()
+    a.nudge(0.0,192.0)
+    assert a.routes[0].path.count==2 && a.find_wire(Pt {x:192.0})==0
+    assert a.find_wire(Pt { x:192.0,y:-48.0 })==NONE
+    a.act("Undo")
+    assert a.find_wire(Pt { x:192.0,y:-48.0 })==0
+    move_segment(mut a,Pt {x:192.0,y:-48.0},Pt {x:192.0,y:-96.0})
+    assert a.find_wire(Pt { x:192.0,y:-96.0 })==0
+    a.act("Unbend")
+    assert a.find_wire(Pt { x:192.0,y:-48.0 })==0
+    a.p.sheets.push(Circuit { name:"Small" })
+    a.show_sheet(1)
+    assert a.routes.is_empty()
+    a.show_sheet(0)
+    assert a.routes.len()==512
+}
+
+test "cached and direct drawing agree across zoom levels and signal changes" {
+    let a=routing_viewport()
+    for z in [0.06f64,0.25,1.0,4.0] {
+        a.scale=z
+        a.p.sheets[0].parts[0].value=1
+        a.live()
+        let cached=board_nets(a)
+        a.routes.clear()
+        let direct=board_nets(a)
+        assert cached.len()==direct.len() && !cached.is_empty()
+        for i in 0..cached.len() {
+            assert cached[i].ink==direct[i].ink && cached[i].path.count==direct[i].path.count
+            for j in 0..cached[i].path.count { assert cached[i].path.points[j]==direct[i].path.points[j] }
+        }
+        cache_routes(mut a)
+    }
+}

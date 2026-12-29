@@ -55,7 +55,7 @@ priv fn route_cell(x: f64) -> i64 { std.f64.floor(x / 256.0).to_i64() }
 priv fn route_index(p: Project, c: Circuit) -> RouteIndex {
     if c.parts.len() >= 3 {
         for w in c.wires {
-            if w.bend == 0.0 { return route_build(p,c) }
+            if w.bend == 0.0 && w.manual.is_none() { return route_build(p,c) }
         }
     }
     RouteIndex {}

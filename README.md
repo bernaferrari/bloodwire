@@ -13,6 +13,8 @@ Open **Bitloom.app** from the local `out` folder, or run `blood run` in this che
 3. Press **⌘G** to turn the gates into a chip. Name it and press Return. Double-click the chip to edit the shared definition. Switch back with the tabs.
 4. Try **Puzzles** for five wiring challenges, or open **Examples → Tiny CPU**, choose **Trace** and press Space.
 
+Use **⇧⌘P** to search commands, or right-click a part, wire or empty space to see actions for that spot. Hover over a toolbar icon to see what it does in the status bar. The **Project** menu holds files, design tools and exports.
+
 ## Build and verify
 
 This build targets Apple silicon macOS 15 or later. Install Clang 16+ and the official [Blood toolchain](https://github.com/anomalyco/blood). The package pins Blood 0.0.26 and the lockfile records the Blood library revisions. On a machine with the Blood launcher available, run
@@ -34,24 +36,29 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 
 | Gesture | Result |
 | --- | --- |
-| Drag a component from the library, or click it and then click the grid | Place it on a 16-point grid. Hold Shift on placement for another copy. |
+| Drag a component from the library, or click it and then click the grid | Press R to rotate the preview. Line up the pins using the guides. Hold Shift on placement for another copy. |
 | A, double-click the grid or click + beside Components | Search with **Quick add**. Use ↑ and ↓ to pick a match, Return to place it or Esc to cancel. |
 | Drag a pin onto empty space | Choose a compatible part or chip. Bitloom places it, matches the bus width and connects it in one undoable edit. |
 | Double-click a wire | Insert a component on that branch. Pick a segment away from a crossing. |
 | ⌘K / ⌘F | Search the parts library or find labels, chips and parts across every sheet. Press Return to jump to a match. |
 | Hover over a pin | See its name, direction, width and value. |
 | Drag pin to pin, or click both ends | Connect in either direction. Connecting to an occupied input replaces its previous source. |
-| Drag a wire | Adjust its bend. Select it to reset the bend or delete the connection. |
+| Drag a wire segment | Move a horizontal run up or down, or a vertical run left or right. A straight connection gains bends while its pins stay fixed. |
+| E | [Explain the selected signal](docs/Signals.md) and follow its drivers. |
 | Click an input | Toggle a single bit or open the bit editor for a bus. Shift-click to select without toggling. |
 | Drag on the background or Shift-click | Select several components. |
 | R, arrow keys, ⌘D, Delete | Rotate, nudge, duplicate or remove the selection. |
-| ⌘C / ⌘X / ⌘V | Copy, cut or paste a selection with its internal wires. |
+| ⌘C / ⌘X / ⌘V | [Copy, cut or paste](docs/Transfer.md) a group with its wires and chip definitions, even across projects. |
 | ⌘Z / ⇧⌘Z | Undo or redo a design change. |
 | Trackpad scroll, Option-drag or hand tool | Pan. Use a mouse wheel, Command-scroll or the zoom controls to scale around the pointer or center. |
+| M | Toggle the overview. Click or drag inside it to pan. Double-click to fit the sheet. |
+| ⇧F | Zoom to selected parts or a wire. |
+| ⌘1 / ⌘2 | Show or hide the library and inspector. |
 | F / T | Fit the sheet or arrange its parts from inputs to outputs. One Undo restores the previous positions and bends. |
 | Select two or more parts | Align a row or column. With three or more selected, use the spacing controls to distribute them evenly. |
 | Drag an input pin onto a wire, or Shift-click a wire and choose an input | Branch from the same signal. Pick a segment away from crossings. |
-| Space / S | Run or pause, or step one clock edge. On combinational designs with an input table, Run cycles the rows. |
+| Space / S | Run or pause, or step one tick. On combinational designs with an input table, Run cycles the rows. |
+| ⇧S | [Step back one tick](docs/Rewind.md). Use S to replay it or Space to resume. |
 | Click the current sheet name or the + beside the tabs | Rename the sheet or add another circuit. |
 | ⌘G | Make a reusable chip. With nothing selected, use the whole sheet. |
 | Esc | Close a dialog, cancel wiring or return to analysis. |
@@ -66,7 +73,11 @@ Click the wire from **A** to **XOR** in the half adder. The selected branch turn
 | --- | --- |
 | ![Quick add lists compatible gates and the pins that will connect](docs/images/quick.png) | ![A drives both XOR and AND, with each branch highlighted](docs/images/network.png) |
 
-Automatic wires detour around parts and notes when the router finds a clear path. Dragging a wire sets a manual bend. Choose **Reset bend** to let the router take over again.
+Automatic wires detour around parts and notes when the router finds a clear path. A small gap separates crossing wires. A dot marks a branch. Choose **Reset bends** to let the router take over again after a manual edit.
+
+To see why **Sum** is high, select it and press **E**. Follow the XOR gate to its two inputs. Press Return to locate the driver on the board. The [signal guide](docs/Signals.md) covers buses, floating pins, feedback and paths through chips.
+
+![The signal debugger shows the current value, the reason for it and the pins that drive it](docs/images/explain.png)
 
 ## Edit a bus
 
@@ -102,6 +113,14 @@ Choose **Formula**, enter `Vote = (A & B) | (B & C) | (A & C)` and press Return.
 | --- | --- |
 | ![Karnaugh map of the sum and carry functions of a full adder](docs/images/map.png) | ![Tiny CPU timing trace with program counter, operand and accumulator buses](docs/images/trace.png) |
 
+## Debug a clocked circuit
+
+Open **Tiny CPU**, press **S** several times, then press **⇧S**. Watch the register values and waveform move back together. Press **S** to replay one tick. Changing a switch starts a new history from the restored state. [Rewind and replay](docs/Rewind.md) covers the limits of the history buffer and how RAM writes are restored.
+
+Press **M** to open the overview while zoomed in. Drag the outlined window to move around the chip. Press **⇧F** to center the part you are debugging.
+
+![The overview locates a zoomed-in region of the Tiny CPU circuit](docs/images/overview.png)
+
 Clocked circuits open in **Trace**. Hover over a waveform to read all lanes at the same sample. Click twice to mark A and B and see each signal’s transitions and value change. Clear the markers with **×** to follow new samples. Trace records settled values, with hexadecimal words on buses. VCD export uses synthetic sample spacing.
 
 Select a component, pick a pin and choose **Watch**. In Trace, set **Pause at value** for a breakpoint. To look for a glitch between two steady states, open **Project → Gate timing**. The memory viewer compares live words with the startup image. Select RAM or ROM and click **Memory** to jump to an address, edit an initial word, load a text image or save live contents. Images use whitespace-separated hexadecimal words, optional `@address` offsets and `#` or `//` comments.
@@ -124,7 +143,7 @@ Fix a carry line, build XOR from four NAND gates, count votes, select a channel 
 
 ## Files
 
-The chevron next to **Bitloom** opens the project menu. Use **⌘S** to save a native `.bitloom` design. **⌘O** also opens individual Forge projects, supported `.circ` circuit XML, binary `.pla` covers and combinational Verilog and VHDL subsets as copies. A failed import leaves the current design intact. Save and recovery writes use atomic replacement.
+Choose **Project** in the toolbar to open, import, save or export a design. Use **⌘S** to save a native `.bitloom` design. **⌘O** also opens individual Forge projects, supported `.circ` circuit XML, binary `.pla` covers and combinational Verilog and VHDL subsets as copies. A failed import leaves the current design intact. Save and recovery writes use atomic replacement.
 
 **Recent files** lists the last ten designs opened, imported or saved. Closing the window or switching projects prompts you to save design edits. Unsaved HDL source has its own close prompt. **Save as** keeps the new destination across undo and redo.
 

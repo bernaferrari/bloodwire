@@ -3,7 +3,7 @@ namespace loom
 test "quick insertion replaces one branch and undo restores exact wiring" {
     let a=fresh(example(0))
     let before=write_project(a.p)
-    let w=a.p.sheets[0].wires[0]
+    let w=a.p.sheets[0].wires[0].clone()
     quick_open(mut a,Pt {x:144.0},Port {},0)
     assert a.modal=="Quick add" && a.quick.rows[0].part.kind=="not"
     a.choose("Add suggestion",0)

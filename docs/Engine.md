@@ -164,4 +164,23 @@ The editor builds a spatial index of component bodies and notes for each routing
 blood bench -k route_sheet --samples 18 --warmup-ms 300 --min-ms 300
 ```
 
-Three consecutive runs on an Apple M2 Max with Blood 0.0.26 produced median times of 71.8, 70.9 and 71.3 microseconds per sheet. Machine load and the number of blocked paths affect the result. This fixture measures a regular arrangement of short wires. It does not predict frame rate on a crowded schematic.
+Three consecutive runs of Bitloom 0.3 on an Apple M2 Max with Blood 0.0.26 produced median times of 71.8, 70.9 and 71.3 microseconds per sheet. Machine load and the number of blocked paths affect the result. This fixture measures a regular arrangement of short wires. It does not predict frame rate on a crowded schematic.
+
+## Wire preparation during navigation
+
+Bitloom 0.4 keeps the routed paths and their bounding boxes in sheet coordinates on the active sheet once it reaches 48 wires. Moving a component can change unrelated routes, so the editor rebuilds these paths after a layout change. Dragging a wire segment updates just that path. Panning and zooming reuse the paths. Each draw still reads fresh signal values. A long wire stays visible whenever a segment crosses the viewport, even if both pins are offscreen.
+
+The viewport benchmark uses the same sheet as the routing benchmark, zoomed to 100% and centered at (4096, 3072). Both versions clip the paths, look up signals and prepare drawing styles. The direct version constructs the index and recomputes routes on each iteration. The cached version starts with an existing layout. The tests also compare the visible paths and colors at four scales.
+
+```sh
+blood bench -k viewport --samples 16 --warmup-ms 200 --min-ms 200
+```
+
+On an Apple M2 Max with Blood 0.0.26, one 16-sample run produced the following timings in microseconds per iteration.
+
+| Wire preparation | Median | 95th percentile |
+| --- | ---: | ---: |
+| Recompute paths | 157.27 | 408.20 |
+| Reuse paths | 1.16 | 1.83 |
+
+These measurements exclude layout edits, component drawing, simulation and GPU work. The benefit depends on how many wires are outside the viewport.

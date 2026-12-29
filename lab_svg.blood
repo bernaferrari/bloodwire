@@ -72,6 +72,8 @@ priv fn svg_net(mut doc: str, p: Project, c: Circuit, s: Sim, index: u64, paths:
         else { path.push(" V${svg_number(pt.y)}") }
     }
     doc.push("<g id='wire-$index' data-bits='$bits'><title>$bits bit · ${svg_level(v, bits)}</title>")
+    let clearance=if bits>1 { "9" } else { "7" }
+    doc.push("<path d='M${svg_number(l.x)} $y$path' fill='none' stroke='white' stroke-width='$clearance'/>")
     doc.push("<path d='M${svg_number(l.x)} $y$path' fill='none' stroke='$ink' stroke-width='$thick'$dash/>")
     let key=DriverPin { src:w.src,pin:w.pin }
     if seen.lookup(key) is .Some(prev) {

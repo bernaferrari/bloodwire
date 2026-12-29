@@ -1,0 +1,158 @@
+namespace loom
+
+test "explain signal compact scene follows upstream, backs up and locates a part" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.app.selected=[4]
+    t.app.playing=true
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick { now_ns:1 })
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/explain")
+    assert t.app.modal=="Explain signal" && !t.app.playing
+    assert explain_current(t.app)==Port { id:4,out:true }
+    assert explain_equation(t.app,explain_current(t.app))=="XOR    1 ⊕ 0 = 1"
+    hdl_press(mut t,"inputs/input0")
+    assert explain_current(t.app)==Port { id:2,out:true }
+    assert explain_reason(t.app,explain_current(t.app)).contains("odd")
+    hdl_press(mut t,"inputs/input1")
+    assert explain_current(t.app).id==1 && t.app.why.rows.is_empty()
+    hdl_event(mut t,.Key { key:.Backspace })
+    assert explain_current(t.app).id==2
+    hdl_press(mut t,"bottom/locate")
+    assert t.app.modal=="" && t.app.selected==[2]
+    assert t.app.undo.is_empty()
+}
+
+test "explain signal wire opens at the resolved pin and walks through named tunnels" {
+    let c=Circuit { name:"Bus",parts:[
+        lab_part("input","Word",0.0,0.0,2,2),lab_part("splitter","Bits",160.0,0.0,2,0),
+        lab_part("tunnel","Link",320.0,0.0,1,0),lab_part("tunnel","Link",0.0,150.0,1,0),
+        lab_part("output","Done",190.0,150.0,1,0)
+    ],wires:[lab_wire(0,1,0),Wire { src:1,pin:1,dst:2 },lab_wire(3,4,0)] }
+    let t=scene_session(Project { sheets:[move c] },1024.0,660.0)
+    select_wire(mut t.app,2)
+    t.scene.invalidate()
+    hdl_event(mut t,.Tick { now_ns:1 })
+    lab_scene_press(mut t,"body/rightpanel/scroll/body/explain")
+    assert explain_current(t.app)==Port { id:4 }
+    for id in [3u64,2u64,1u64] {
+        hdl_press(mut t,"inputs/input0")
+        assert explain_current(t.app).id==id
+        assert explain_read(t.app.sim,explain_current(t.app))==sim_word(1)
+    }
+    assert explain_current(t.app).pin==1
+    hdl_press(mut t,"summary/title/next")
+    assert explain_current(t.app).pin==0
+    assert explain_read(t.app.sim,explain_current(t.app))==sim_word(0)
+    hdl_press(mut t,"navigation/start")
+    assert t.app.why.trail.len()==1 && explain_current(t.app).id==4
+    hdl_event(mut t,.Key { key:.Enter })
+    assert t.app.modal=="" && t.app.wire==NONE && t.app.selected==[4]
+}
+
+test "explain signal keeps instances distinct and follows internal inputs back to the parent" {
+    let a=fresh(example(1))
+    a.selected=[4]
+    a.act("Explain signal")
+    let second=a.sim.nodes[4].child
+    a.choose("Explain",100)
+    assert explain_current(a).id==second+4
+    a.choose("Explain",100)
+    assert explain_current(a).id==second+2
+    a.choose("Explain",101)
+    assert explain_current(a).id==second+1
+    a.choose("Explain",100)
+    assert explain_current(a)==Port { id:4,pin:1 }
+    a.choose("Explain",100)
+    assert explain_current(a)==Port { id:3,out:true }
+    a.choose("Explain",100)
+    assert explain_current(a).id==a.sim.nodes[3].child+4
+    a.choose("Explain",1)
+    assert a.sheet==1 && a.selected==[4] && a.path.len()==1
+    assert a.path[0].part==3 && a.path[0].base!=second
+    assert a.observed(4,0,true).value==1
+    a.leave_chip()
+    assert a.sheet==0 && a.selected==[3]
+}
+
+test "explain signal stops a feedback path at the previously visited port" {
+    let a=fresh(example(3))
+    a.selected=[2]
+    a.act("Explain signal")
+    a.choose("Explain",101)
+    assert explain_current(a).id==3
+    assert explain_seen(a,a.why.rows[1].driver)==0
+    a.choose("Explain",101)
+    assert a.why.trail.len()==2 && explain_current(a).id==3
+    a.choose("Explain",0)
+    assert a.why.trail.len()==1 && explain_current(a).id==2
+}
+
+test "explain signal distinguishes bus contention, released drivers, floating pins and mismatch" {
+    let c=Circuit { name:"Bus",parts:[
+        lab_part("input","A",0.0,0.0,1,1),lab_part("input","B",0.0,128.0,1,0),
+        lab_part("output","Y",280.0,0.0,1,0)
+    ],wires:[lab_wire(0,2,0),lab_wire(1,2,0)] }
+    let a=fresh(Project { sheets:[move c] })
+    select_wire(mut a,0)
+    a.act("Explain signal")
+    assert a.why.rows.len()==2
+    assert explain_reason(a,explain_current(a)).contains("disagree")
+    assert explain_equation(a,explain_current(a)).is_empty()
+    a.p.sheets[0].parts[1].kind="tristate"
+    a.p.sheets[0].parts.push(lab_part("ground","",120.0,240.0,1,0))
+    a.p.sheets[0].wires.push(lab_wire(3,1,1))
+    a.refresh()
+    a.act("Explain signal")
+    assert explain_reason(a,explain_current(a)).contains("active drivers agree")
+    assert explain_read(a.sim,a.why.rows[1].driver).floating
+    a.p.sheets[0].parts[0].bits=2
+    a.refresh()
+    a.act("Explain signal")
+    assert explain_reason(a,explain_current(a)).contains("different widths")
+    a.p.sheets[0].wires.clear()
+    a.refresh()
+    a.wire=NONE
+    a.act("Explain signal")
+    assert explain_reason(a,explain_current(a)).contains("unconnected")
+    a.choose("Explain",100)
+    assert a.why.trail.len()==1
+}
+
+test "explain signal pages every input and restores the active page on back" {
+    let c=Circuit { name:"Many",parts:[lab_part("join","Bundle",140.0,0.0,64,0),lab_part("input","Top",0.0,0.0,1,1)],wires:[lab_wire(1,0,63)] }
+    let a=fresh(Project { sheets:[move c] })
+    a.selected=[0]
+    a.act("Explain signal")
+    assert a.why.rows.len()==64
+    assert explain_height(a)==556.0
+    let bits=explain_binary(explain_read(a.sim,explain_current(a)),64)
+    assert bits.starts_with("1XXX XXXX") && bits.len()==79
+    for _ in 0..20 { a.choose("Explain",5) }
+    assert a.why.trail[0].page==15
+    a.choose("Explain",163)
+    assert explain_current(a).id==1
+    a.choose("Explain",0)
+    assert a.why.trail[0].page==15
+    a.choose("Explain",4)
+    assert a.why.trail[0].page==14
+}
+
+test "explain signal covers all example pins and each component with open inputs" {
+    for k in kinds() {
+        if k=="text" { continue }
+        let c=Circuit { name:"Single",parts:[lab_part(k,"",0.0,0.0,4,1)] }
+        let a=fresh(Project { sheets:[move c] })
+        a.act("Explain signal")
+        assert explain_current(a).id==0 && !explain_reason(a,explain_current(a)).is_empty()
+    }
+    for i in 0..example_names().len() {
+        let a=fresh(example(i))
+        for id in 0..a.sim.nodes.len() {
+            for pin in 0..a.sim.nodes[id].visible {
+                let pt=Port { id,pin,out:true }
+                a.why.rows=explain_rows(a,pt)
+                assert !explain_reason(a,pt).is_empty()
+            }
+        }
+    }
+}

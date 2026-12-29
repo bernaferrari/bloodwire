@@ -1,0 +1,157 @@
+namespace loom
+
+// A marker keeps project JSON, HDL, and ordinary clipboard text out of the
+// circuit parser. Every payload is self-contained and refers to local IDs.
+priv const TRANSFER_TAG: str = "Bitloom selection "
+priv const TRANSFER_HEADER: str = "Bitloom selection 1\n"
+
+priv struct Transfer {
+    text: str = ""
+    action: str = ""
+    doc: u64 = NONE
+    sheet: u64 = NONE
+    selected: Vec<u64> = []
+}
+
+priv fn transfer_decode(text: str) -> Import {
+    if !text.starts_with(TRANSFER_HEADER) { return io_error("Unsupported Bitloom clipboard format.") }
+    if text.len()>MAX_DOCUMENT { return io_error("The selection exceeds 16 MiB.") }
+    let data=text[TRANSFER_HEADER.len()..text.len()]
+    let .Ok(p)=try std.json.decode<Project>(data) else { return io_error("The copied circuit is incomplete.") }
+    let problem=io_validate(p)
+    if problem!="" { return io_error(problem) }
+    if p.sheets[0].parts.is_empty() { return io_error("The copied selection is empty.") }
+    if p.sheets.len()>1 && cli_extract(p,0).sheets.len()!=p.sheets.len() {
+        return io_error("The selection contains unrelated circuits.")
+    }
+    Import {project:move p,native:true}
+}
+
+// The root is just the selected components and their internal wires. Walk
+// through its chip references once, assigning dense IDs in discovery order.
+priv fn transfer_encode(p: Project,root: Circuit) -> str {
+    let ids=Vec.filled<u64>(p.sheets.len(),NONE)
+    let bundle=Project {sheets:[root.clone()]}
+    let i:u64=0
+    while i<bundle.sheets.len() {
+        let c=std.mem.replace(mut bundle.sheets[i],Circuit {name:""})
+        for n in mut c.parts {
+            if n.kind!="chip" { continue }
+            let id=n.chip
+            if id>=ids.len() { return "" }
+            if ids[id]==NONE {
+                ids[id]=bundle.sheets.len()
+                bundle.sheets.push(p.sheets[id].clone())
+            }
+            n.chip=ids[id]
+        }
+        bundle.sheets[i]=move c
+        i+=1
+    }
+    if io_validate(bundle)!="" { return "" }
+    let text="$TRANSFER_HEADER${write_project(bundle)}"
+    if text.len()>MAX_DOCUMENT { "" } else { move text }
+}
+
+priv fn transfer_selection(a: Studio) -> Circuit {
+    let (root,_)=subset(a.p.sheets[a.sheet],a.selected,false)
+    Circuit {name:"Selection",parts:move root.parts,wires:move root.wires}
+}
+
+pub fn Studio.copy_parts(mut a: Studio) {
+    if !a.selected.is_empty() { a.clipboard=transfer_selection(a) }
+}
+
+pub fn Studio.paste_parts(mut a: Studio) {
+    let problem=transfer_read(mut a,"")
+    if problem!="" { a.toast=move problem }
+}
+
+priv fn transfer_action(mut a: Studio,k: str) {
+    if a.modal!="" || !a.path.is_empty() { return }
+    if k=="Paste" {
+        a.transfer.action="Paste"
+        a.request="Circuit clipboard"
+        return
+    }
+    if a.selected.is_empty() { a.toast="Select components first."; return }
+    if a.wire!=NONE || a.sheet>=a.p.sheets.len() { return }
+    let issue=io_validate(a.p)
+    if issue!="" { a.toast=move issue; return }
+    for i in a.selected { if i>=a.p.sheets[a.sheet].parts.len() { a.toast="Select the components again."; return } }
+    if k=="Duplicate" {
+        let root=transfer_selection(a)
+        let error=transfer_insert(mut a,move root,.None,true,false)
+        if error!="" { a.toast=move error }
+        return
+    }
+    let previous=std.mem.replace(mut a.clipboard,Circuit {name:""})
+    a.copy_parts()
+    let text=transfer_encode(a.p,a.clipboard)
+    if text=="" {
+        a.clipboard=move previous
+        a.toast="Couldn't copy this selection. Check the circuit and the 16 MiB limit."
+        return
+    }
+    a.transfer=Transfer {text:move text,action:k.clone(),doc:a.doc,sheet:a.sheet,selected:a.selected.clone()}
+    a.request="Circuit clipboard"
+}
+
+priv fn transfer_current(a: Studio) -> bool {
+    if a.transfer.text=="" || a.transfer.doc!=a.doc || a.transfer.sheet!=a.sheet ||
+       a.modal!="" || a.wire!=NONE || a.transfer.selected!=a.selected || !a.path.is_empty() { return false }
+    if a.transfer.action!="Cut" { return true }
+    // Multiple input events can arrive before the native clipboard call.
+    // Never delete a changed selection on behalf of a stale Cut request.
+    if io_validate(a.p)!="" { return false }
+    transfer_encode(a.p,transfer_selection(a))==a.transfer.text
+}
+
+priv fn transfer_written(mut a: Studio,ok: bool) {
+    let cut=a.transfer.action=="Cut"
+    a.transfer.action=""
+    a.transfer.selected.clear()
+    if !ok {
+        a.toast=if cut { "Clipboard unavailable. Kept the selection and copied it locally." } else { "Copied inside Bitloom. The system clipboard is unavailable." }
+        return
+    }
+    if cut { a.halt(); a.remove_parts() }
+    let count=a.clipboard.parts.len()
+    a.toast=if cut { "Cut selection" } else if count==1 { "Copied 1 component" } else { "Copied $count components" }
+}
+
+priv fn transfer_read(mut a: Studio,host: str) -> str {
+    if a.modal!="" || !a.path.is_empty() { return "" }
+    let marked=host.starts_with(TRANSFER_TAG)
+    let local=a.transfer.doc==a.doc && !a.clipboard.parts.is_empty() && (!marked || host==a.transfer.text)
+    if local || (!marked && a.transfer.text=="" && !a.clipboard.parts.is_empty()) {
+        return transfer_insert(mut a,a.clipboard.clone(),.None,a.transfer.sheet==a.sheet,true)
+    }
+    let text=if marked { host.clone() } else { a.transfer.text.clone() }
+    if text=="" { return "Copy a Bitloom selection first." }
+    let loaded=transfer_decode(text)
+    if loaded.error!="" { return move loaded.error }
+    let root=std.mem.replace(mut loaded.project.sheets[0],Circuit {name:"Selection"})
+    let problem=transfer_insert(mut a,move root,.Some(move loaded.project),false,true)
+    if problem=="" { a.transfer=Transfer {text:move text,doc:a.doc,sheet:a.sheet} }
+    problem
+}
+
+priv fn circuit_clipboard(mut a: Studio,win: ui.Window) needs { ui.WindowHost } {
+    if a.request!="Circuit clipboard" { return }
+    a.request=""
+    if a.transfer.action=="Paste" {
+        a.transfer.action=""
+        let .Some(raw)=win.clipboard_read() else { a.paste_parts(); return }
+        let problem=transfer_read(mut a,raw)
+        if problem!="" { a.toast=move problem }
+        return
+    }
+    if !(a.transfer.action is "Cut" | "Copy") || !transfer_current(a) {
+        a.transfer.action=""
+        a.toast="The selection changed. Copy it again."
+        return
+    }
+    let written=win.clipboard_write(a.transfer.text)
+    transfer_written(mut a,written)
+}

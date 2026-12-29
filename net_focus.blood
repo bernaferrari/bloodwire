@@ -66,6 +66,7 @@ priv fn watch_wire(mut a:Studio) {
 }
 
 priv fn net_view(a:Studio,mut v:ui.View<Msg>) {
+    action(mut v,"explain","Explain signal",false,.Act("Explain signal"))
     let count=a.net.pins.len()
     let first=a.net.page*6
     v.row("net",ui.Box { h:fixed(30.0),align:.Center,gap:3.0 }) { mut v =>

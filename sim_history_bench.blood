@@ -1,0 +1,36 @@
+namespace loom
+
+// Closing the alternating pipeline into a ring makes all 1,024 registers
+// switch on each rising edge without changing any external inputs.
+priv fn sim_record_fixture() -> Project {
+    let p = pipeline_fixture()
+    p.sheets[0].wires[1].src = 1025
+    move p
+}
+
+pub fn bench_sim_record1024(mut b: std.perf.Bencher) -> u64 {
+    let p = sim_record_fixture()
+    let s = Sim {}
+    settle(p, 0, mut s)
+    let total: u64 = 0
+    while b.step() {
+        sim_history_tick(p, 0, mut s)
+        sim_history_tick(p, 0, mut s)
+        total += signal(s, 1025, 0).value
+    }
+    total
+}
+
+pub fn bench_sim_rewind1024(mut b: std.perf.Bencher) -> u64 {
+    let p = sim_record_fixture()
+    let s = Sim {}
+    sim_history_tick(p, 0, mut s)
+    let total: u64 = 0
+    while b.step() {
+        sim_history_step(mut s, false)
+        total += signal(s, 1025, 0).value
+        sim_history_step(mut s, true)
+        total += signal(s, 1025, 0).value
+    }
+    total
+}

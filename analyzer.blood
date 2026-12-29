@@ -25,6 +25,7 @@ priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
         bit_panel(mut v,signal(a.sim,id,0),n.bits,k=="input" || k=="constant")
     }
     watch_inspector(a,mut v,id)
+    if k!="text" { action(mut v,"explain","Explain signal",false,.Act("Explain signal")) }
     if k=="chip" {
         let chip=a.p.sheets[n.chip]
         action(mut v,"inspect","Inspect live instance",true,.Pick("Inspect",id))
@@ -81,7 +82,7 @@ priv fn properties(a: Studio,mut v: ui.View<Msg>) {
         else { property(mut v,"signal","Signal",formatted(s,a.radix),ink_for(s),.Act("Radix")) }
         net_view(a,mut v)
         action(mut v,"insert","Insert component",true,.Act("Insert part"))
-        if w.bend!=0.0 { action(mut v,"straight","Reset bend",false,.Act("Unbend")) }
+        if w.bend!=0.0 || w.manual.is_some() { action(mut v,"straight","Reset bends",false,.Act("Unbend")) }
     } else if a.selected.len()==1 { inspector_part(a,mut v,a.selected[0]) }
     else {
         heading(mut v,"title","${a.selected.len()} components")

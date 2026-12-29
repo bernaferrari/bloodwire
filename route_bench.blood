@@ -1,9 +1,8 @@
 namespace loom
 
-// One full routing pass, including the spatial index. A quarter of the
-// wires cross an unrelated buffer and the remaining three quarters run
-// directly between their terminals. Setup stays outside the timed loop.
-pub fn bench_route_sheet512(mut b: std.perf.Bencher) -> u64 {
+// A quarter of the wires cross an unrelated buffer and the remaining
+// three quarters run directly between their terminals.
+priv fn routing_bench_fixture() -> Project {
     let c = Circuit { name:"Routing" }
     for i in 0..512 {
         let x = (i % 16).to_f64() * 576.0
@@ -14,7 +13,12 @@ pub fn bench_route_sheet512(mut b: std.perf.Bencher) -> u64 {
         if i % 4 == 0 { c.parts.push(Part {kind:"buffer", x:x+192.0, y}) }
         c.wires.push(Wire {src, dst:src+1})
     }
-    let p = Project { sheets: [move c] }
+    Project { sheets: [move c] }
+}
+
+// One full routing pass, including the spatial index.
+pub fn bench_route_sheet512(mut b: std.perf.Bencher) -> u64 {
+    let p=routing_bench_fixture()
     let total: u64 = 0
     while b.step() {
         let index = route_index(p,p.sheets[0])
@@ -23,5 +27,29 @@ pub fn bench_route_sheet512(mut b: std.perf.Bencher) -> u64 {
             total += path.count
         }
     }
+    total
+}
+
+priv fn routing_viewport() -> Studio {
+    let a=fresh(routing_bench_fixture())
+    a.scale=1.0
+    a.center=Pt { x:4096.0,y:3072.0 }
+    move a
+}
+
+// Prepare the same on-screen wires with and without prior geometry.
+// Include clipping, signal lookups and styling. Exclude GPU drawing.
+pub fn bench_viewport_direct(mut b:std.perf.Bencher) -> u64 {
+    let a=routing_viewport()
+    a.routes.clear()
+    let total:u64=0
+    while b.step() { total+=board_nets(a).len() }
+    total
+}
+
+pub fn bench_viewport_cached(mut b:std.perf.Bencher) -> u64 {
+    let a=routing_viewport()
+    let total:u64=0
+    while b.step() { total+=board_nets(a).len() }
     total
 }

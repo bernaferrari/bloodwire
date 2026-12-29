@@ -1,0 +1,63 @@
+namespace loom
+
+// Alignment is a drawing aid. Never move existing logic as a side effect
+// of hovering a tool or holding a gate near another gate.
+priv fn guides(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
+    let moving=a.drag==.Move && a.drag_edit && a.selected.len()==1
+    if !moving && a.tool=="" { return }
+    let skip=if moving { a.selected[0] } else { NONE }
+    let parts=a.p.sheets[a.sheet].parts
+    let origin=if moving { Pt { x:parts[skip].x,y:parts[skip].y } } else { Pt {x:snap(a.mouse.x),y:snap(a.mouse.y)} }
+    let u=a.screen(origin)
+    if u.x<0.0 || u.x>=a.w || u.y<0.0 || u.y>=a.h { return }
+    let col=false
+    let row=false
+    for i in 0..parts.len() {
+        if i==skip { continue }
+        if origin.x==parts[i].x { col=true }
+        if origin.y==parts[i].y { row=true }
+        if col && row { break }
+    }
+    if !col && !row { return }
+    v.canvas("guides",size) { mut c,_ =>
+        let st=ui.canvas.StrokeStyle {ink:tint(CYAN,0.64),width:1.0,dash_period:8.0,dash_duty:0.5}
+        if col { line(mut c,u.x.to_f32(),0.0,u.x.to_f32(),size.h,st) }
+        if row { line(mut c,0.0,u.y.to_f32(),size.w,u.y.to_f32(),st) }
+    }
+}
+
+priv fn ghost(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
+    if a.tool=="" || a.drag==.Pan { return }
+    let n=default_part(a.tool,a.mouse)
+    n.turn=a.turn
+    if n.kind=="chip" {
+        if a.ic>=a.p.sheets.len() { return }
+        n.chip=a.ic
+    }
+    let at=a.screen(Pt { x:n.x,y:n.y })
+    if at.x<0.0 || at.y<0.0 || at.x>=a.w || at.y>=a.h { return }
+    let pen=Pen { x:at.x.to_f32(),y:at.y.to_f32(),z:a.scale.to_f32(),turn:n.turn }
+    let h=body_height(a.p,n).to_f32()
+    v.canvas("preview",size) { mut c,_ =>
+        c.set_alpha(0.80)
+        if n.kind=="chip" { chip_body(mut c,pen,h,chip_ink(a.p.sheets[n.chip].chip_color)) }
+        else { paint_body(mut c,pen,a.tool,h,Signal {}) }
+        let st=stroke(CYAN,1.0)
+        st.dash_period=6.0
+        st.dash_duty=0.57
+        frame(mut c,pen,112.0,h+16.0,8.0,st)
+    }
+    for out in [false,true] {
+        let count=if out { outputs(a.p,n) } else { inputs(a.p,n) }
+        if count==0 { continue }
+        v.canvas("stub$out",size) { mut c,_ =>
+            for j in 0..std.num.min(count,64u64) {
+                let y=(2.0*j.to_f32()+1.0-count.to_f32())*16.0
+                board_pin(mut c,pen,y,reach(n.kind,out,y,h),out,width(a.p,n,out,j)>1,if out { HIGH } else { CYAN },false)
+            }
+        }
+    }
+    let name=if n.kind=="chip" { a.p.sheets[n.chip].name.clone() } else { kind_title(n.kind) }
+    let offset=if n.turn%2==1 { 67.0f32 } else { h*0.5+19.0 }
+    caption(mut v,"ghostName",pen.x,pen.y+offset*pen.z,short(mut v,name,138.0,13.0),13.0,CYAN,ui.FACE_SEMIBOLD)
+}

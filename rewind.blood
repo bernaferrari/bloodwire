@@ -1,0 +1,43 @@
+namespace loom
+
+priv fn rewind_clear(mut a: Studio) {
+    a.sim.history = SimHistory {}
+}
+
+priv fn rewind_count(a: Studio, forward: bool) -> u64 {
+    if forward { a.sim.history.future.len() } else { a.sim.history.frames.len() }
+}
+
+// Run and Step consume any saved future before computing a new tick. The
+// recorder still sees each replayed edge, including armed breakpoints.
+priv fn play_tick(mut a: Studio) {
+    let root = a.root_sheet()
+    sim_history_tick(a.p, root, mut a.sim)
+    a.record()
+}
+
+priv fn rewind_trace(mut a: Studio) {
+    let c = a.watch.cursor
+    c.hover_x = NONE
+    // A watch may have been added since this tick. Resample the new end
+    // from the actual restored signals, even when older lanes contain X.
+    if !a.traces.is_empty() { let _ = a.traces.pop() ?? [] }
+    if !a.traces.is_empty() { let _ = a.traces.pop() ?? [] }
+    else if c.origin > 0 { c.origin -= 1 }
+    a.watch.hit = false
+    a.record()
+    if c.second >= a.traces.len() { c.second = NONE }
+    if c.anchor >= a.traces.len() {
+        c.anchor = c.second
+        c.second = NONE
+    }
+    a.watch.cursor = c
+}
+
+priv fn rewind_step(mut a: Studio, forward: bool) {
+    a.halt()
+    if rewind_count(a, forward) == 0 { return }
+    sim_history_step(mut a.sim, forward)
+    if forward { a.record() }
+    else { rewind_trace(mut a) }
+}

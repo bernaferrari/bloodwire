@@ -1,0 +1,113 @@
+namespace loom
+
+// A run follows the previous corner on one axis. Only the orthogonal
+// coordinate needs storage. Endpoints always come from the actual pins.
+priv fn valid_route(w:Wire) -> bool {
+    if w.manual is .Some(m) {
+        if m.offsets.len()==0 || m.offsets.len()>9 || w.bend!=0.0 { return false }
+        for d in m.offsets { if !io_coordinate(d) { return false } }
+    }
+    io_coordinate(w.bend)
+}
+
+priv fn shift_wire(mut w:Wire,dx:f64,dy:f64) {
+    if std.mem.replace(mut w.manual,.None) is .Some(m) {
+        for i in 0..m.offsets.len() {
+            m.offsets[i]+=if m.vertical==(i%2==0) { dy } else { dx }
+        }
+        w.manual=.Some(move m)
+    } else if w.bend!=0.0 {
+        w.bend+=dx
+        // A legacy zero bend means automatic. Retain a deliberate center
+        // run when moving both terminals across the origin.
+        if w.bend==0.0 { w.manual=.Some(ManualRoute { offsets:[0.0] }) }
+    }
+}
+
+priv fn manual_path(start:Pt,end:Pt,m:ManualRoute) -> WireRoute {
+    let r=WireRoute {}
+    let d=m.offsets
+    let q=start
+    let vertical=m.vertical
+    route_point(mut r,q)
+    for i in 0..m.offsets.len() {
+        if vertical { q.y=d[i] } else { q.x=d[i] }
+        route_point(mut r,q)
+        vertical=!vertical
+    }
+    if vertical { q.y=end.y } else { q.x=end.x }
+    route_point(mut r,q)
+    route_point(mut r,end)
+    r
+}
+
+priv struct RunDrag {
+    path:WireRoute=WireRoute {}
+    wire:Wire=Wire { src:0,dst:0 }
+    end:u64=0
+}
+
+priv fn begin_run(a:Studio,pt:Pt) -> RunDrag {
+    let c=a.p.sheets[a.sheet]
+    let w=c.wires[a.wire]
+    let path=wire_route(a.p,c,w)
+    let best=1.0e30
+    let end:u64=0
+    for j in 1..path.count {
+        let p=path.points[j-1]
+        let q=path.points[j]
+        let dx=std.num.clamp(pt.x,std.num.min(p.x,q.x),std.num.max(p.x,q.x))-pt.x
+        let dy=std.num.clamp(pt.y,std.num.min(p.y,q.y),std.num.max(p.y,q.y))-pt.y
+        let score=dx*dx+dy*dy
+        if score<best { end=j; best=score }
+    }
+    RunDrag { path:move path,wire:w.clone(),end }
+}
+
+priv fn moved_run(grab:RunDrag,anchor:Pt,pt:Pt) -> Wire {
+    let w=grab.wire
+    let r=grab.path
+    let j=grab.end
+    if j==0 || j>=r.count { return w.clone() }
+    let p=r.points[j-1]
+    let q=r.points[j]
+    let vertical=p.x==q.x
+    let delta=snap(if vertical { pt.x-anchor.x } else { pt.y-anchor.y })
+    if delta==0.0 { return w.clone() }
+    let next=snap(if vertical { p.x+delta } else { p.y+delta })
+    let first=j==1
+    let last=j+1==r.count
+    if r.count==4 && !first && !last && vertical && next!=0.0 && w.manual.is_none() {
+        return Wire { bend:next,..w.clone() }
+    }
+    // Dragging a terminal run leaves a short lead on the pin. Dragging a
+    // straight wire needs leads at both ends, hence three new offsets.
+    let extra=(if first { 2u64 } else { 0u64 })+(if last { 2u64 } else { 0u64 })
+    if r.count+extra>12 { return w.clone() }
+    let count=r.count+extra-3
+    let d=Vec.filled<f64>(count,0.0)
+    let at:u64=0
+    let u=if vertical { p.y } else { p.x }
+    let v=if vertical { q.y } else { q.x }
+    let step=std.num.clamp((v-u)/3.0,-GRID,GRID)
+    if first { d[at]=u+step; at+=1 }
+    for k in 1..r.count {
+        if k==j { d[at]=next; at+=1 }
+        else if k!=1 && k+1!=r.count {
+            let b=r.points[k]
+            d[at]=if b.x==r.points[k-1].x { b.x } else { b.y }
+            at+=1
+        }
+    }
+    if last { d[at]=v-step }
+    let m=ManualRoute {vertical:r.points[0].x==r.points[1].x,offsets:move d}
+    Wire { bend:0.0,manual:.Some(move m),..w.clone() }
+}
+
+priv fn drag_run(mut a:Studio,pt:Pt) {
+    let w=moved_run(a.grab,a.anchor,pt)
+    if a.p.sheets[a.sheet].wires[a.wire]==w { return }
+    if !a.drag_edit { a.checkpoint(); a.drag_edit=true }
+    a.p.sheets[a.sheet].wires[a.wire]=move w
+    cache_selected(mut a)
+}

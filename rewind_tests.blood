@@ -1,0 +1,78 @@
+namespace loom
+
+test "rewind leaves project history alone and drops the future on reset or a new drive" {
+    let p = sim_board([
+        sim_component("clock", 1, 0), sim_component("input", 8, 42), sim_component("register", 8, 3),
+    ], [sim_link(1, 2, 0), sim_link(0, 2, 1)])
+    let a = fresh(move p)
+    a.act("Step")
+    a.act("Step")
+    a.act("Step back")
+    assert rewind_count(a, false) == 1 && rewind_count(a, true) == 1
+    assert a.undo.is_empty() && !a.dirty && signal(a.sim, 2, 0) == sim_word(42)
+    a.act("Reset")
+    assert rewind_count(a, false) == 0 && rewind_count(a, true) == 0
+    a.act("Step")
+    a.act("Step back")
+    assert signal(a.sim, 2, 0) == sim_word(3)
+    a.p.sheets[0].parts[1].value = 24
+    a.live()
+    assert rewind_count(a, true) == 0
+    a.act("Step")
+    assert signal(a.sim, 2, 0) == sim_word(24)
+}
+
+test "rewind resamples new watch lanes, moves the trace end and trips breakpoints on replay" {
+    let a = fresh(example(4))
+    for _ in 0..5 { a.advance() }
+    a.choose("Watch", 1)
+    a.watch.armed = 0
+    a.watch.level = 2
+    a.watch.cursor = TraceCursor { anchor: 4, second: 1 }
+    a.playing = true
+    for _ in 0..3 { a.act("Step back") }
+    assert !a.playing && !a.watch.hit && a.sim.ticks == 2 && a.traces.len() == 3
+    assert a.watch.cursor.anchor == 1 && a.watch.cursor.second == NONE
+    assert a.traces[2][0] == sim_word(1)
+    a.act("Run")
+    a.advance()
+    assert !a.playing && a.watch.hit && a.sim.ticks == 3 && a.traces[3][0] == sim_word(2)
+    assert rewind_count(a, true) == 2
+    a.act("Step forward")
+    assert a.sim.ticks == 4 && rewind_count(a, true) == 1
+    a.act("Step back")
+    a.selected = [1]
+    a.act("Right")
+    assert rewind_count(a, false) == 0 && rewind_count(a, true) == 0
+    assert a.sim.ticks == 3 && a.undo.len() == 1
+}
+
+test "rewind follows the root clock inside a live chip and invalidates on drive changes" {
+    let a = fresh(sim_history_fixture())
+    for _ in 0..14 { a.advance() }
+    a.inspect_chip(2)
+    assert a.sheet == 1 && a.root_sheet() == 0
+    live_control(mut a, .Act("Step back"))
+    live_control(mut a, .Act("Step back"))
+    assert sim_matches_fresh(a.p, a.sim, 12)
+    assert a.observed(4, 0, true) == signal(a.sim, 2, 0)
+    live_control(mut a, .Act("Step"))
+    assert sim_matches_fresh(a.p, a.sim, 13)
+    a.leave_chip()
+    a.live()
+    assert rewind_count(a, true) == 0 && rewind_count(a, false) == 0
+}
+
+test "rewind can outlast the trace window and the current watch selection" {
+    let a = fresh(example(4))
+    for _ in 0..154 { a.advance() }
+    assert a.traces.len() == 128 && a.watch.cursor.origin == 27
+    for _ in 0..128 { a.act("Step back") }
+    assert a.traces.len() == 1 && a.watch.cursor.origin == 26
+    assert a.traces[0][1] == signal(a.sim, 1, 0)
+    for _ in 0..5 { a.advance() }
+    a.choose("Watch", 1)
+    a.choose("Trace clear", 0)
+    a.act("Step back")
+    assert a.sim.ticks == 30 && a.traces.len() == 1 && a.traces[0][1] == signal(a.sim, 1, 0)
+}

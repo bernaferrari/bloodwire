@@ -74,7 +74,7 @@ pub fn extract(mut p: Project, sheet: u64, selected: Vec<u64>, name: str) -> str
     for w in p.sheets[sheet].wires {
         if w.src >= count || w.dst >= count { return "Repair broken wires first" }
         if inside[w.src] == inside[w.dst] {
-            let local = Wire { src: ids[w.src], dst: ids[w.dst], ..w }
+            let local = Wire { src: ids[w.src], dst: ids[w.dst], ..w.clone() }
             if inside[w.src] { child.wires.push(local) } else { parent.wires.push(local) }
         } else {
             let src = p.sheets[sheet].parts[w.src]
@@ -82,7 +82,7 @@ pub fn extract(mut p: Project, sheet: u64, selected: Vec<u64>, name: str) -> str
             if w.pin >= outputs(p, src) || w.slot >= inputs(p, dst) { return "Repair broken pins first" }
             if width(p, src, true, w.pin) != width(p, dst, false, w.slot) { return "Match wire widths first" }
             let key = Boundary { src: w.src, pin: w.pin }
-            if !nets.contains(key) || dst.kind == "output" { nets.insert(key, w) }
+            if !nets.contains(key) || dst.kind == "output" { nets.insert(key, w.clone()) }
         }
     }
     if nets.is_empty() { return "Connect the selection to an input or output first" }

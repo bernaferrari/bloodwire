@@ -28,13 +28,23 @@ pub struct Part {
     pub clock_phase: u64 = 0
 }
 
-@derive(std.Json, Copy, Eq)
+// The first segment follows its source. Each offset gives the fixed
+// coordinate of a subsequent interior segment on alternating axes.
+@derive(std.Json, Eq)
+pub struct ManualRoute {
+    pub vertical: bool = false
+    pub offsets: Vec<f64> = []
+}
+
+@derive(std.Json, Eq)
 pub struct Wire {
     pub src: u64
     pub pin: u64 = 0
     pub dst: u64
     pub slot: u64 = 0
     pub bend: f64 = 0.0
+    @std.Json(omit_empty)
+    pub manual: Option<ManualRoute> = .None
 }
 
 @derive(std.Json)

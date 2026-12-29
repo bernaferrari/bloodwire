@@ -1,0 +1,208 @@
+namespace loom
+
+priv fn explain_value(s:Signal,bits:u64) -> str {
+    if !s.known || bits==1 { return formatted(s,10) }
+    "0x${std.text.fmt_hex_u64_upper(s.value,(bits+3)/4)}"
+}
+
+priv fn explain_binary(s:Signal,bits:u64) -> str {
+    let value=""
+    for i in 0..bits {
+        if i!=0 && i%4==0 { value=" $value" }
+        value="${bit_glyph(s,i)}$value"
+    }
+    value
+}
+
+// Give direct observers the same calculation as the gate behind them.
+// Never project one driver's calculation onto a shared or unresolved wire.
+priv fn explain_equation(a:Studio,pt:Port) -> str {
+    if a.sim.invalid || !explain_read(a.sim,pt).known { return "" }
+    let target=pt
+    let node=a.sim.nodes[pt.id]
+    if !pt.out || lab_sink(a.p.sheets[node.sheet].parts[node.part].kind) {
+        if a.why.rows.len()!=1 { return "" }
+        target=a.why.rows[0].driver
+    }
+    if !target.out || target.id>=a.sim.nodes.len() { return "" }
+    let gate=a.sim.nodes[target.id]
+    let part=a.p.sheets[gate.sheet].parts[gate.part]
+    if part.bits!=1 || gate.ins.len()>10 { return "" }
+    let op=match part.kind {
+        "and" | "nand" => " ∧ "
+        "or" | "nor" => " ∨ "
+        "xor" | "xnor" => " ⊕ "
+        "not" => ""
+        _ => return ""
+    }
+    let terms:Vec<str>=[]
+    for x in gate.ins {
+        if !x.known { return "" }
+        terms.push(formatted(x,10))
+    }
+    let value=std.text.join(terms,op)
+    let inverted=part.kind is "nand" | "nor" | "xnor"
+    let term=if inverted { "¬($value)" } else if part.kind=="not" { "¬$value" } else { value }
+    "${kind_title(part.kind)}    $term = ${explain_read(a.sim,target).value}"
+}
+
+priv fn explain_gate(k:str,bits:u64,ins:Vec<Signal>,result:Signal) -> str {
+    let all=k is "and" | "nand"
+    let any=k is "or" | "nor"
+    let inverted=k is "nand" | "nor" | "xnor"
+    if bits==1 {
+        let high=0u64
+        let low=0u64
+        for x in ins {
+            if x.known {
+                if x.value==0 { low+=1 } else { high+=1 }
+            }
+        }
+        if !result.known {
+            if all { return "No input is low, and at least one input is unknown or floating." }
+            if any { return "No input is high, and at least one input is unknown or floating." }
+            return "Parity depends on every input. An unknown or floating bit leaves it undecided."
+        }
+        let y=result.value
+        if all && low>0 { return "At least one input is low. That fixes the ${kind_title(k)} result at $y." }
+        if any && high>0 { return "At least one input is high. That fixes the ${kind_title(k)} result at $y." }
+        if all { return "All $high inputs are high, so ${kind_title(k)} gives $y." }
+        if any { return "All $low inputs are low, so ${kind_title(k)} gives $y." }
+        let parity=if high%2==0 { "even" } else { "odd" }
+        return "The high count is $high out of ${ins.len()}. That’s $parity, so ${kind_title(k)} gives $y."
+    }
+    if all { return if inverted { "Each bit is 0 only when every input has a 1 at that position." } else { "Each bit is 1 only when every input has a 1 at that position." } }
+    if any { return if inverted { "Each bit is 1 only when every input has a 0 at that position." } else { "A 1 on any input sets that bit in the result." } }
+    if inverted { "Each result bit checks for an even count of 1s at that position." }
+    else { "Each result bit checks for an odd count of 1s at that position." }
+}
+
+priv fn explain_fault(a:Studio,pt:Port) -> str {
+    let node=a.sim.nodes[pt.id]
+    let k=a.p.sheets[node.sheet].parts[node.part].kind
+    for r in a.why.rows {
+        if !node.ins[r.slot].fault { continue }
+        let d=node.drivers[r.slot]
+        if d.mismatch { return "The connected pins have different widths. Match their data bits." }
+        if d.next!=NONE {
+            let high=0u64
+            let low=0u64
+            loop {
+                let s=a.sim.nodes[d.node].outs[d.pin]
+                if !s.floating && !s.fault {
+                    high|=s.value
+                    low|=~(s.value | sim_unknown(s))
+                }
+                if d.next>=a.sim.extra.len() { break }
+                d=a.sim.extra[d.next]
+            }
+            if high & low!=0 { return "Drivers disagree on the same wire. Enable just one source at a time." }
+        }
+        return "An upstream signal has a fault. Follow the marked driver to find its cause."
+    }
+    if k=="div" && node.ins[1].known && node.ins[1].value==0 { return "Division by zero. Give input B a nonzero value." }
+    if k=="encoder" { return "Multiple inputs are high. Use a priority encoder to choose the highest." }
+    if node.sequential { return "The stored state contains a fault. Check the data at the last clock edge." }
+    "Follow the marked signal upstream to locate the fault."
+}
+
+priv fn explain_reason(a:Studio,pt:Port) -> str {
+    let node=a.sim.nodes[pt.id]
+    let n=a.p.sheets[node.sheet].parts[node.part]
+    let k=n.kind
+    let v=explain_read(a.sim,pt)
+    if a.sim.invalid { return "Feedback did not settle. These values may still be changing." }
+    if v.fault { return explain_fault(a,pt) }
+    if !pt.out {
+        if a.why.rows.len()>1 {
+            if v.floating { return "Every driver is at high impedance, so this shared wire floats." }
+            if !v.known { return "An unknown bit on a connected driver leaves the shared signal uncertain." }
+            return "The active drivers agree. High-impedance drivers leave this wire alone."
+        }
+        if k=="chip" { return "The parent circuit supplies this input to the selected chip instance." }
+        if v.floating { return "No active driver supplies a value to this pin. The wire floats." }
+        return "This input takes its value from the driver below."
+    }
+    let x=if node.ins.is_empty() { sim_z() } else { node.ins[0] }
+    let y=if node.ins.len()<2 { sim_z() } else { node.ins[1] }
+    let pin=pt.pin
+    if k is "and" | "nand" | "or" | "nor" | "xor" | "xnor" { return explain_gate(k,n.bits,node.ins,v) }
+    if k is "tristate" | "nmos" | "pmos" | "cmos" | "invtri" {
+        let on=y.known && y.value==if k=="pmos" { 0 } else { 1 }
+        if k=="cmos" && node.ins[2].known && node.ins[2].value==0 { on=true }
+        if !on && (!y.known || (k=="cmos" && !node.ins[2].known)) { return "An uncertain control leaves conduction unresolved." }
+        if !on { return "The switch is off. Its high-impedance output releases the wire." }
+        return if k=="invtri" { "Enable is high, so the driver inverts the data bits." } else { "The switch conducts, passing the data input through to this output." }
+    }
+    if k=="mux" {
+        let sel=node.ins[sim_ports(n)]
+        if !sel.known { return "Select is uncertain. Only bits shared by every possible selection survive." }
+        if sel.value>=sim_ports(n) { return "The selector is beyond the last data input. The result defaults to zero." }
+        return "S = ${sel.value} selects input ${pin_name(a.p,n,false,sel.value)}. The other data inputs are ignored."
+    }
+    if k is "demux" | "decoder" {
+        let sel=if k=="decoder" { x } else { y }
+        if (pin & ~sim_unknown(sel))!=sel.value { return "The selector excludes Y$pin, so this output is zero." }
+        if !sel.known { return "The selector is uncertain. This output could be selected or held at zero." }
+        if k=="decoder" { return "The decoded index is $pin. Only Y$pin is high." }
+        return "S = $pin routes the data to Y$pin and clears the other outputs."
+    }
+    if k=="chip" { return "The output pin inside this chip instance supplies the result below." }
+    if k=="tunnel" && !n.label.is_empty() { return "Tunnels with this name share a signal within the same circuit instance." }
+    if k is "pullup" | "pulldown" {
+        return if x.floating { "The input floats. The pull resistor supplies the default level." } else { "A connected signal takes precedence over the pull resistor." }
+    }
+    if k=="dlatch" {
+        if !y.known { return "Enable is uncertain. Only bits shared by D and the held state survive." }
+        if y.value==0 { return "Enable is low. The latch holds the last stored value." }
+        return "Enable is high. The latch follows D."
+    }
+    if k is "ram" | "rom" {
+        if !x.known { return "The address is unresolved, so there is no definite word to read." }
+        return "The data comes from memory address ${x.value}. Reads follow the address."
+    }
+    if k is "odd" | "even" | "popcount" && x.known {
+        let ones=x.value.popcount()
+        if k=="popcount" { return "Counting the set bits of A gives $ones." }
+        return "A contains $ones set bits. The output tests whether that count is $k."
+    }
+    if v.floating {
+        if !node.drivers.is_empty() && node.drivers[0].node==NONE { return "The input is unconnected, so there is no driver for this signal." }
+        return "The upstream driver is at high impedance. This signal floats."
+    }
+    match k {
+        "input" => if node.ins.is_empty() { "This input is set on the board. Change it to try another value." } else { "This input comes from the matching pin on the parent chip." }
+        "clock" => "Tick ${a.sim.ticks}  ·  ${n.clock_low} low, ${n.clock_high} high, phase ${n.clock_phase}."
+        "ground" => "Ground drives a zero on every bit."
+        "power" => "Power drives a one on every bit."
+        "button" => "A momentary button drives its pressed level while held."
+        "constant" => "This source always drives its configured value."
+        "not" => "NOT flips each known bit. Unknown bits remain unknown."
+        "neg" => "Subtract A from zero and keep the low ${n.bits} bits."
+        "reverse" => "Reverse the order of the ${n.bits} input bits."
+        "splitter" => "Read bit $pin of input A, counting from zero at the right."
+        "join" => "Input 0 supplies the least significant bit. Higher pins fill the word to the left."
+        "slice" => "Take ${sim_bus_width(n)} bits starting at bit ${std.num.min(n.value,63u64)} of A. Missing high bits are zero."
+        "zeroext" => "Keep the low bits of A and fill additional high bits with zeros."
+        "signext" => "Keep the low bits of A and copy the sign bit into additional high bits."
+        "bitselect" => if y.known { "N selects bit ${y.value} of A, counting from the right." } else { "N is uncertain. The selected bit is unknown." }
+        "encoder" | "priority" => if pin==1 { "Valid is high when at least one input is high." } else { "Return the highest active index. Valid indicates whether a choice exists." }
+        "add" => if pin==1 { "Cout indicates that A + B + Cin exceeds ${n.bits} bits." } else { "Add A + B + Cin and keep the low ${n.bits} bits. An open Cin counts as zero." }
+        "sub" => if pin==1 { "Bout indicates a borrow from subtracting B and Bin from A." } else { "Compute A − B − Bin in ${n.bits} bits. An open Bin counts as zero." }
+        "mult" => if pin==1 { "Hi takes the upper ${n.bits} bits of A × B." } else { "Lo takes the lower ${n.bits} bits of A × B." }
+        "div" => if pin==1 { "Rem is the remainder after dividing A by B." } else { "Quot gives the whole number of times B fits into A." }
+        "compare" => "Test A ${pin_name(a.p,n,true,pin)} B as unsigned integers. True gives 1."
+        "shift" | "rotate" => "${kind_title(k)} A by N places toward the ${if pin==0 { "left" } else { "right" }}."
+        "ashr" => "Shift right by N and fill the vacated bits with the sign bit."
+        "barrel" => "Op selects the shift or rotation. N sets the number of places."
+        "counter" => "Count one per rising edge. Overflow wraps back to zero."
+        "random" => "Each rising edge advances the seeded sequence by one word."
+        "shiftreg" => if pin==1 { "MSB reads the top bit of the stored word." } else { "Each rising edge shifts the stored word left and inserts In as bit 0." }
+        "dff" | "register" => "Q stores D on the rising edge. The current D may already have changed."
+        "tff" => "On each rising edge, T toggles the corresponding bits of Q."
+        "jkff" => "At a rising edge, J sets and K clears. Both high toggle the bit."
+        "srff" => "At a rising edge, S sets and R clears. Both high make the bit unknown."
+        "buffer" => "The buffer repeats the input. Floating bits become unknown."
+        _ => if !v.known { "The driver has unresolved bits. Follow the input to find out why." } else { "This component reads the signal from its input without changing it." }
+    }
+}

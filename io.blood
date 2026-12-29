@@ -102,7 +102,7 @@ pub fn io_validate(p: Project) -> str {
     }
     for c in p.sheets {
         for w in c.wires {
-            if w.src >= c.parts.len() || w.dst >= c.parts.len() || !io_coordinate(w.bend) {
+            if w.src >= c.parts.len() || w.dst >= c.parts.len() || !valid_route(w) {
                 return "Invalid wire endpoints in ${c.name}."
             }
             if w.pin >= outputs(p, c.parts[w.src]) || w.slot >= inputs(p, c.parts[w.dst]) {
