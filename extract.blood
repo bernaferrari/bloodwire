@@ -39,7 +39,7 @@ pub fn extract(mut p: Project, sheet: u64, selected: Vec<u64>, name: str) -> str
         inside[i] = !terminal_part(p.sheets[sheet].parts[i].kind)
     }
     let child = Circuit { name: move title }
-    let parent = Circuit { name: p.sheets[sheet].name.clone() }
+    let parent = Circuit { name: p.sheets[sheet].name.clone(), chip_title:p.sheets[sheet].chip_title.clone(), chip_color:p.sheets[sheet].chip_color }
     let ids: Vec<u64> = []
     let tunnels: Map<str, bool> = Map.new()
     let left = 1.0e12

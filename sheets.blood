@@ -1,0 +1,138 @@
+namespace loom
+
+// Chip IDs are indices in the project. Use the same permutation for chip
+// instances, the active tab and the editor clipboard, including nested chips.
+priv fn sheet_index(id: u64, from: u64, to: u64) -> u64 {
+    if id == from { return to }
+    if from < id && id <= to { return id - 1 }
+    if to <= id && id < from { return id + 1 }
+    id
+}
+
+priv fn sheet_uses(p: Project) -> Vec<u64> {
+    let uses = Vec.filled<u64>(p.sheets.len(),0)
+    for c in p.sheets {
+        for n in c.parts {
+            if n.kind == "chip" && n.chip < uses.len() { uses[n.chip] += 1 }
+        }
+    }
+    move uses
+}
+
+priv fn sheet_copy_name(p: Project, i: u64) -> str {
+    let original = p.sheets[i].name
+    let names = Set.new<str>()
+    for c in p.sheets { let _ = names.insert(c.name.clone()) }
+    let number: u64 = 1
+    loop {
+        let suffix = if number == 1 { " copy" } else { " copy $number" }
+        let end = original.floor_char_boundary(std.num.min(original.len(),128 - suffix.len()))
+        let candidate = "${original[0..end]}$suffix"
+        if !names.contains(candidate) { return candidate }
+        number += 1
+    }
+}
+
+priv fn sheet_reorder(mut a: Studio, from: u64, to: u64) {
+    a.checkpoint()
+    if to == NONE {
+        let _ = a.p.sheets.remove(from) ?? return
+    } else {
+        let at = from
+        while at != to {
+            let next = if at > to { at - 1 } else { at + 1 }
+            a.p.sheets.swap(at,next)
+            at = next
+        }
+    }
+    for c in mut a.p.sheets {
+        for n in mut c.parts {
+            if n.kind == "chip" { n.chip = sheet_index(n.chip,from,to) }
+        }
+    }
+    let stale = false
+    for n in mut a.clipboard.parts {
+        if n.kind == "chip" {
+            n.chip = sheet_index(n.chip,from,to)
+            if n.chip == NONE { stale = true }
+        }
+    }
+    if stale { a.clipboard = Circuit { name:"" } }
+    let id = sheet_index(a.sheet,from,to)
+    if id == NONE { a.show_sheet(0) }
+    else {
+        a.sheet = id
+        a.halt()
+        a.clear_tool()
+        a.refresh()
+    }
+}
+
+priv fn sheet_action(mut a: Studio, key: str, i: u64) {
+    let count = a.p.sheets.len()
+    if i >= count { return }
+    a.draft = ""
+    a.problem = ""
+    match key {
+        "Sheet rename" => {
+            if i != a.sheet { a.show_sheet(i) }
+            a.dialog("Rename circuit",a.p.sheets[i].name.clone())
+        }
+        "Sheet copy" => {
+            if count >= 256 { a.problem = "A project can contain up to 256 circuits."; return }
+            let copy = a.p.sheets[i].clone()
+            copy.name = sheet_copy_name(a.p,i)
+            a.checkpoint()
+            a.p.sheets.push(move copy)
+            a.modal = ""
+            a.show_sheet(count)
+        }
+        "Sheet delete" => {
+            if i == 0 { a.problem = "Make another circuit main before deleting this one."; return }
+            if sheet_uses(a.p)[i] != 0 { a.problem = "Remove all instances of this chip first."; return }
+            sheet_reorder(mut a,i,NONE)
+            a.modal = ""
+            a.toast = "Circuit deleted · Undo to restore"
+        }
+        "Sheet up" => if i > 1 { sheet_reorder(mut a,i,i-1) }
+        "Sheet down" => if i > 0 && i+1 < count { sheet_reorder(mut a,i,i+1) }
+        "Sheet main" => if i != 0 {
+            if a.puzzle != 0 { a.problem = "End the puzzle before changing the main circuit."; return }
+            sheet_reorder(mut a,i,0)
+        }
+        _ => {}
+    }
+}
+
+priv fn sheets_menu(a: Studio, mut v: ui.View<Msg>) {
+    let uses = sheet_uses(a.p)
+    item(mut v,"add",MenuEntry {glyph:"plus",label:"New circuit"},.Act("New circuit"))
+    rule(mut v,"line",false)
+    if !a.problem.is_empty() { word(mut v,"warning",a.problem,12.0,BAD,ui.FACE_MEDIUM) }
+    for i in 0..a.p.sheets.len() {
+        let active = i == a.sheet
+        let name = short(mut v,a.p.sheets[i].name,188.0,13.0)
+        let info = if i == 0 { "Main circuit" } else if uses[i] == 1 { "1 instance" } else { "${uses[i]} instances" }
+        v.row("sheet$i",ui.Box {h:fixed(52.0),align:.Center,gap:2.0}) { mut v =>
+            v.col("open",ui.Box {w:.Fill,h:.Fill,justify:.Center,pad:ui.Insets.xy(9.0,0.0),gap:3.0,style:hot(mut v,active)}) { mut v =>
+                word(mut v,"name",name,13.0,if active { ACCENT } else { INK },ui.FACE_SEMIBOLD)
+                sub(mut v,"usage",if active { "$info  ·  Active" } else { info.clone() })
+            }
+            v.on_click(.Pick("Sheet",i))
+            v.describe_click_label("Open $name")
+            if a.draft == "delete$i" && i != 0 && uses[i] == 0 {
+                action(mut v,"cancel","Cancel",false,.Edit(""))
+                action(mut v,"confirm","Delete circuit",true,.Pick("Sheet delete",i))
+            } else {
+                icon(mut v,"rename","pencil","Rename $name",false,.Pick("Sheet rename",i))
+                icon(mut v,"copy","plus.square.on.square","Duplicate $name",false,.Pick("Sheet copy",i))
+                if i > 1 { icon(mut v,"up","arrow.up","Move $name up",false,.Pick("Sheet up",i)) }
+                if i != 0 && i+1 < uses.len() { icon(mut v,"down","arrow.down","Move $name down",false,.Pick("Sheet down",i)) }
+                if i != 0 && a.puzzle == 0 { icon(mut v,"main","house","Make $name the main circuit",false,.Pick("Sheet main",i)) }
+                if i != 0 && uses[i] == 0 { icon(mut v,"delete","trash","Delete $name",false,.Edit("delete$i")) }
+            }
+        }
+    }
+    rule(mut v,"bottom",false)
+    sub(mut v,"hint","The main circuit opens first. Only unused chips can be deleted.")
+}

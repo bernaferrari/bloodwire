@@ -83,7 +83,15 @@ pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, s
         path=choice ?? return
     }
     if (try std.sys.Fs.write_atomic(path,content)).is_err() { a.report(["Could not write the file. Check the destination and available space."]); return }
-    if native { a.file=path.clone(); a.dirty=false; a.recovery=false }
+    if native {
+        // Save As follows this document through edits in both directions.
+        // Revisions of other open projects keep their own destination.
+        for r in mut a.undo { if r.doc==a.doc { r.path=path.clone() } }
+        for r in mut a.redo { if r.doc==a.doc { r.path=path.clone() } }
+        a.file=path.clone()
+        a.dirty=false
+        a.recovery=false
+    }
     let leaf=std.path.file_name(path) ?? "file"
     a.toast=if native { "Saved $leaf" } else { "Exported $leaf" }
 }
@@ -91,6 +99,12 @@ pub fn Studio.export_file(mut a: Studio, action: str) needs { ui.desktop.Host, s
 pub fn Studio.file_request(mut a: Studio, folder: str) needs { ui.desktop.Host, std.sys.Fs } {
     let action=std.mem.replace(mut a.request,"")
     if action=="" { return }
+    if action=="Save and continue" {
+        a.export_file("Save")
+        if !a.dirty { a.switch_project() }
+        else { a.pending="" }
+        return
+    }
     if action=="Load hex" || action=="Save hex" { memory_io(mut a,action=="Load hex"); return }
     if action=="Restore" { a.read_file(recovery_path(folder),action); return }
     if action=="Open" || action=="Vectors" {
@@ -101,4 +115,30 @@ pub fn Studio.file_request(mut a: Studio, folder: str) needs { ui.desktop.Host, 
         return
     }
     a.export_file(action)
+}
+
+// Hold a destructive navigation request until an explicit choice. Canceling
+// a file picker or failing to save leaves the current project in place.
+pub fn Studio.navigate(mut a: Studio, key: str, index: u64) {
+    a.pending=key.clone()
+    a.pending_index=index
+    if a.dirty { a.dialog("Unsaved changes",""); return }
+    a.switch_project()
+}
+
+pub fn Studio.switch_project(mut a: Studio) {
+    let key=std.mem.replace(mut a.pending,"")
+    let i=a.pending_index
+    a.modal=""
+    match key {
+        "Open" | "Restore" => a.request=key.clone()
+        "New project" => a.replace_project(Project { sheets:[Circuit { name:"Main" }] })
+        "Puzzle" => {
+            a.replace_project(puzzle_start(i))
+            a.puzzle=i
+            a.inspector=true
+        }
+        "Example" => { a.replace_project(example(i)); a.toast="Example opened · Undo to return to your project" }
+        _ => {}
+    }
 }

@@ -1,0 +1,65 @@
+namespace loom
+
+priv fn sheets_fixture() -> Studio {
+    let p = example(1)
+    p.sheets.push(Circuit {name:"Spare"})
+    p.sheets.push(Circuit {name:"Wrapper",parts:[Part {kind:"chip",chip:0,x:0.0,y:0.0}]})
+    fresh(move p)
+}
+
+test "sheet duplication deep copies the circuit but shares its chip definitions" {
+    let a = sheets_fixture()
+    let original = write_project(a.p)
+    sheet_action(mut a,"Sheet copy",0)
+    assert a.sheet == 4 && a.p.sheets[4].name == "Full adder copy"
+    assert sheet_uses(a.p)[1] == 4 && io_validate(a.p) == ""
+    a.p.sheets[4].parts[0].label = "Changed"
+    assert a.p.sheets[0].parts[0].label != "Changed"
+    sheet_action(mut a,"Sheet copy",0)
+    assert a.p.sheets[5].name == "Full adder copy 2"
+    a.restore(false)
+    a.restore(false)
+    assert write_project(a.p) == original && a.sheet == 0
+}
+
+test "sheet deletion guards the main circuit and chip instances even outside the active tab" {
+    let a = sheets_fixture()
+    let original = write_project(a.p)
+    a.show_sheet(2)
+    sheet_action(mut a,"Sheet delete",0)
+    sheet_action(mut a,"Sheet delete",1)
+    sheet_action(mut a,"Sheet delete",44)
+    assert a.undo.is_empty() && write_project(a.p) == original
+    sheet_action(mut a,"Sheet delete",2)
+    assert a.sheet == 0 && a.p.sheets.len() == 3 && io_validate(a.p) == ""
+    a.restore(false)
+    assert a.sheet == 2 && write_project(a.p) == original
+}
+
+test "sheet order preserves nested references and active tab across deletion and promotion" {
+    let a = sheets_fixture()
+    a.show_sheet(1)
+    a.clipboard = Circuit {name:"",parts:[Part {kind:"chip",chip:1,x:0.0,y:0.0}]}
+    sheet_action(mut a,"Sheet up",1)
+    sheet_action(mut a,"Sheet down",0)
+    sheet_action(mut a,"Sheet down",3)
+    assert a.undo.is_empty()
+    sheet_action(mut a,"Sheet down",1)
+    assert a.sheet == 2 && a.clipboard.parts[0].chip == 2 && sheet_uses(a.p)[2] == 2
+    sheet_action(mut a,"Sheet delete",1)
+    assert a.sheet == 1 && a.clipboard.parts[0].chip == 1 && sheet_uses(a.p)[1] == 2
+    sheet_action(mut a,"Sheet main",2)
+    assert a.p.sheets[0].name == "Wrapper" && a.p.sheets[0].parts[0].chip == 1
+    assert a.sheet == 2 && a.clipboard.parts[0].chip == 2 && sheet_uses(a.p)[2] == 2
+    assert io_validate(a.p) == "" && a.p.sheets[2].name == "Half adder"
+    sheet_action(mut a,"Sheet up",2)
+    assert a.p.sheets[0].parts[0].chip == 2 && a.sheet == 1
+    assert io_validate(a.p) == "" && sheet_uses(a.p)[1] == 2
+}
+
+test "deleting a clipboard dependency cannot paste a different chip in its place" {
+    let a = sheets_fixture()
+    a.clipboard = Circuit {name:"",parts:[Part {kind:"chip",chip:2,x:0.0,y:0.0}]}
+    sheet_action(mut a,"Sheet delete",2)
+    assert a.clipboard.parts.is_empty()
+}

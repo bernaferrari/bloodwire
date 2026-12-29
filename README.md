@@ -28,7 +28,7 @@ blood build -o out/Bitloom
 ./out/Bitloom
 ```
 
-The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood checks. `pnpm build:mac` builds the binary, assembles `out/Bitloom.app` and verifies a local ad hoc signature. The bundle has no JavaScript runtime, web view, server or external simulator dependency. It has no distribution signature or notarization.
+The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood checks. `pnpm build:mac` builds the binary, assembles `out/Bitloom.app` and verifies a local ad hoc signature. Run `pnpm zip:mac` to package a fresh build as a ZIP. The bundle has no JavaScript runtime, web view, server or external simulator dependency. It has no distribution signature or notarization.
 
 ## Build on the grid
 
@@ -53,6 +53,20 @@ The pnpm scripts are optional build shortcuts. `pnpm lint` runs both Blood check
 
 The checkmark beside the simulation controls runs **Check circuit**. Select an issue to center its component. Pin values use green for high, blue-gray for low, X for unknown, Z for high impedance and ! for faults. Signal colors are paired with numeric values at the terminals.
 
+## Work with reusable chips
+
+Open **Examples → Full adder** and select either half adder. **Appearance** previews the pin names and widths. Give the chip an eight-character title such as `HA` and choose a color. Both instances and the exported schematic share the same style. The **Label** property names just the selected instance.
+
+Choose **Project → Circuits** or the list icon next to the tabs to duplicate, rename, reorder or delete a circuit. The house icon makes a circuit the first one to open. A chip must have zero instances before you can delete it. Undo restores a removed sheet and its connections.
+
+## From a truth table to a working chip
+
+Choose **Project → Build from truth table** to set an output for every combination of up to five inputs. Try the half adder and switch the `11` row on. Watch the expression simplify to `A | B`. Press Return to lay out the new circuit on a separate sheet.
+
+| Edit the first output of a circuit | Label and color a reusable chip |
+| --- | --- |
+| ![Truth table builder previewing the Sum output of a full adder](docs/images/builder.png) | ![Preview of a half adder chip with named pins and six accent colors](docs/images/chip.png) |
+
 ## From a formula to a working chip
 
 Choose **Formula**, enter `Vote = (A & B) | (B & C) | (A & C)` and press Return. The result opens on a new sheet. A reusable circuit becomes available at the bottom of the component library on sheets that can use it without recursion. Input and Output pins keep creation order. Each instance has independent memory.
@@ -72,6 +86,8 @@ Fix a carry line, build XOR from four NAND gates, count votes, select a channel 
 ## Files
 
 The chevron next to **Bitloom** opens the project menu. Use **⌘S** to save a native `.bitloom` design. **⌘O** also opens individual Forge projects and supported `.circ` circuit XML as copies. A failed import leaves the current design intact. Save and recovery writes use atomic replacement.
+
+Switching projects prompts you to save design edits. **Save as** keeps the new destination across undo and redo. Closing the window leaves recovery to the local copy.
 
 The editor keeps one local recovery copy after design edits. Choose **Recover last workspace** to open it as a copy. On macOS it lives in `~/Library/Application Support/Bitloom Blood/Recovery.bitloom`. A later editing session can replace it. Save named projects for permanent storage. Simulation history and live RAM writes are transient.
 
@@ -95,6 +111,6 @@ The editor keeps one local recovery copy after design edits. Choose **Recover la
 
 This is a separate native implementation of the circuit-design workflow. The application and its tests use Blood with the official Blood UI, desktop and data libraries. The macOS app icon was also generated in Blood. Its source is in [macos/icon](macos/icon).
 
-The existing MIT Bitloom project informed the workflows and interchange conventions. Development used original circuits and tests without consulting Logisim sources, binaries, assets or documentation. Full feature parity and external `.circ` compatibility have not been established. Import and export reject unsupported parts or attributes. There is no FPGA deployment flow, physical timing model, custom chip-face designer or HDL source editor. The web project's 3D board, processor courses, games, classroom tools and network collaboration remain in the original project.
+The existing MIT Bitloom project informed the workflows and interchange conventions. Development used original circuits and tests without consulting Logisim sources, binaries, assets or documentation. Full feature parity and external `.circ` compatibility have not been established. Import and export reject unsupported parts or attributes. There is no FPGA deployment flow, physical timing model, freeform chip drawing tool or HDL source editor. The web project's 3D board, processor courses, games, classroom tools and network collaboration remain in the original project.
 
 [MIT license](LICENSE) · [Blood license and notices](notices/blood/THIRD-PARTY-NOTICES.md)

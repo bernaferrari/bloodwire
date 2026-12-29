@@ -1,0 +1,127 @@
+namespace loom
+
+// Palette indices stay stable in project files. The print palette uses
+// matching hues with sufficient contrast on a white schematic.
+pub fn chip_ink(index: u64) -> u32 {
+    match index {
+        1 => 0x83cfff, 2 => 0x75e9c4, 3 => 0xffd36e,
+        4 => 0xffac82, 5 => 0xff9bc1, _ => LILAC,
+    }
+}
+pub fn chip_color_name(index: u64) -> str {
+    match index {
+        1 => "Sky", 2 => "Mint", 3 => "Gold", 4 => "Peach", 5 => "Rose", _ => "Lilac",
+    }
+}
+priv fn chip_print(index: u64) -> str {
+    match index {
+        1 => "#17679a", 2 => "#006951", 3 => "#835600",
+        4 => "#9a441e", 5 => "#9d305e", _ => "#69469b",
+    }
+}
+priv fn chip_code(title: str) -> str {
+    let trimmed = title.trim()
+    if trimmed.is_empty() { return "IC" }
+    let count: u64 = 0
+    for i in 0..trimmed.len() {
+        if trimmed.is_char_boundary(i) {
+            if count==8 { return trimmed[0..i].clone() }
+            count+=1
+        }
+    }
+    move trimmed
+}
+
+priv fn chip_lettering(mut v: ui.View<Msg>, id: str, pen: Pen, code: str, ink: u32) {
+    let w=v.measure_text(code,ui.Font.sized(14.0,ui.FACE_BOLD))
+    let room=if pen.turn%2==0 { 60.0f32 } else { 52.0f32 }
+    let size=14.0*pen.z*std.num.min(1.0f32,room/std.num.max(1.0f32,w))
+    caption(mut v,id,pen.x,pen.y,code,size,ink,ui.FACE_BOLD)
+}
+
+priv fn chip_preview(a: Studio, mut v: ui.View<Msg>, chip: Part) {
+    let ink=chip_ink(a.chip_color)
+    let ni=inputs(a.p,chip)
+    let no=outputs(a.p,chip)
+    let rows=std.num.min(4u64,std.num.max(2u64,std.num.max(ni,no)))
+    let h=rows.to_f32()*32.0
+    let scale=std.num.min(1.39f32,94.0/h)
+    let pen=Pen { x:232.0,y:56.0,z:scale }
+    let code=chip_code(a.draft)
+    v.stack("preview",ui.Box { h:fixed(112.0),style:card(mut v,CANVAS,10.0,HAIR) }) { mut v =>
+        v.canvas("drawing",ui.Size { w:464.0,h:112.0 }) { mut c,_ =>
+            chip_body(mut c,pen,h,ink)
+            for out in [false,true] {
+                let n=std.num.min(4u64,if out { no } else { ni })
+                for j in 0..n {
+                    let y=(2.0*j.to_f32()+1.0-n.to_f32())*16.0
+                    board_pin(mut c,pen,y,36.0,out,width(a.p,chip,out,j)>1,ink,false)
+                }
+            }
+        }
+        chip_lettering(mut v,"legend",pen,code,ink)
+        for out in [false,true] {
+            let count=if out { no } else { ni }
+            let n=std.num.min(4u64,count)
+            for j in 0..n {
+                let y=pen.y+(2.0*j.to_f32()+1.0-n.to_f32())*16.0*scale
+                let name=if count>4 && j==3 { "+${count-3} more" } else { pin_name(a.p,chip,out,j) }
+                let bits=width(a.p,chip,out,j)
+                let label=if bits>1 && !(count>4 && j==3) { "$name  ·  $bits b" } else { name.clone() }
+                let shown=short(mut v,label,122.0,12.0)
+                let half=v.measure_text(shown,ui.Font.sized(12.0,ui.FACE_SEMIBOLD))*0.5
+                let dx=48.0*scale+13.0+half
+                caption(mut v,"pin$out$j",if out { pen.x+dx } else { pen.x-dx },y,shown,12.0,SOFT,ui.FACE_SEMIBOLD)
+            }
+        }
+    }
+}
+
+priv fn chip_swatches(a: Studio,mut v: ui.View<Msg>) {
+    v.row("colors",ui.Box { h:fixed(47.0),gap:8.0 }) { mut v =>
+        for j in 0..6u64 {
+            let ink=chip_ink(j)
+            let chosen=a.chip_color==j
+            let label=chip_color_name(j)
+            let style=v.style(ui.Style {
+                radius:8.0, bg:.Some(tint(ink,if chosen { 0.15 } else { 0.045 })),
+                border:.Some(color(if chosen { ink } else { HAIR })),border_w:if chosen { 1.5 } else { 1.0 },
+                hover_bg:.Some(tint(ink,0.18)),
+            })
+            v.col("color$j",ui.Box { h:.Fill,align:.Center,justify:.Center,gap:3.0,style }) { mut v =>
+                v.canvas("swatch",ui.Size { w:20.0,h:18.0 }) { mut c,_ =>
+                    dot(mut c,ui.canvas.Pt.new(10.0,9.0),8.0,color(ink))
+                    if chosen {
+                        line(mut c,6.5,9.0,9.0,11.5,stroke(CANVAS,1.8))
+                        line(mut c,9.0,11.5,13.5,6.5,stroke(CANVAS,1.8))
+                    }
+                }
+                word(mut v,"name",label,11.5,if chosen { ink } else { SOFT },ui.FACE_SEMIBOLD)
+            }
+            v.on_click(.Pick("Chip color",j))
+            v.describe_click_label(if chosen { "$label, selected" } else { label })
+        }
+    }
+}
+
+priv fn chip_style(a: Studio,mut v: ui.View<Msg>) {
+    if a.selected.len()!=1 || a.selected[0]>=a.p.sheets[a.sheet].parts.len() { return }
+    let chip=a.p.sheets[a.sheet].parts[a.selected[0]]
+    if chip.kind!="chip" || chip.chip>=a.p.sheets.len() { return }
+    chip_preview(a,mut v,chip)
+    v.row("titleLabel",ui.Box { h:fixed(16.0),align:.Center }) { mut v =>
+        text(mut v,"prompt","Symbol title",INK)
+        spring(mut v)
+        sub(mut v,"limit","Optional  ·  8 characters")
+    }
+    field(mut v,"value","IC",a.draft,false)
+    text(mut v,"colorLabel","Accent color",INK)
+    chip_swatches(a,mut v)
+    let name=short(mut v,a.p.sheets[chip.chip].name,242.0,12.0)
+    if a.problem=="" { sub(mut v,"scope","Applies to every instance of $name.") }
+    else { word(mut v,"error",short(mut v,a.problem,452.0,12.0),12.0,BAD,ui.FACE_MEDIUM) }
+    v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0,justify:.End }) { mut v =>
+        action(mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(mut v,"apply","Apply",true,.Act("Apply"))
+    }
+}

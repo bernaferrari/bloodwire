@@ -158,3 +158,12 @@ priv fn board_pin(mut c: ui.canvas.Ctx, p: Pen, dy: f32, reach_pt: f32, out: boo
     dot(mut c,pt,if highlight { r+1.8 } else { r },color(ink))
     dot(mut c,pt,r*0.50,color(CANVAS))
 }
+
+// An orientation mark follows the physical package even while its title
+// stays upright. Keep the shape and pin coordinates independent of style.
+priv fn chip_body(mut c: ui.canvas.Ctx,p: Pen,h: f32,ink: u32) {
+    let y=h*0.5-2.0
+    c.line(p.at(0.0,-y+3.0),p.at(0.0,y-3.0),ui.canvas.StrokeStyle { width:69.0*p.z, ink:tint(ink,0.095) })
+    frame(mut c,p,72.0,h-4.0,8.0,stroke(ink,2.1*p.z))
+    dot(mut c,p.at(-27.0,-y+9.0),2.45*p.z,color(ink))
+}

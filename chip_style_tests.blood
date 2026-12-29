@@ -1,0 +1,70 @@
+namespace loom
+
+test "chip appearance defaults safely for legacy projects and unrecognized colors" {
+    let old=read_project(r#"{"sheets":[{"name":"Logic","parts":[],"wires":[]}],"version":1}"#)
+    assert old.error==""
+    let sheet=old.project.sheets[0]
+    assert sheet.chip_title=="" && sheet.chip_color==0
+    assert chip_code(sheet.chip_title)=="IC"
+    assert chip_ink(std.u64.MAX)==chip_ink(0)
+    assert chip_code("  åäëöüéáîô ")=="åäëöüéáî"
+    for j in 0..6 {
+        for i in 0..j {
+            assert chip_ink(i)!=chip_ink(j)
+            assert chip_print(i)!=chip_print(j)
+            assert chip_color_name(i)!=chip_color_name(j)
+        }
+    }
+}
+
+test "chip appearance applies to both copies, round trips, escapes SVG, and supports undo" {
+    let a=fresh(example(1))
+    let sum=signal(a.sim,6,0)
+    let carry=signal(a.sim,7,0)
+    a.selected=[3]
+    a.act("Chip appearance")
+    a.choose("Chip color",2)
+    a.draft="A&B"
+    a.commit_dialog()
+    assert a.modal==""
+    assert a.p.sheets[1].chip_color==2 && a.p.sheets[1].chip_title=="A&B"
+    assert signal(a.sim,6,0)==sum && signal(a.sim,7,0)==carry
+    let loaded=read_project(write_project(a.p))
+    assert loaded.error==""
+    let svg=schematic_svg(loaded.project,0,a.sim)
+    assert svg.split(">A&amp;B</text>").len()==3
+    assert svg.contains(chip_print(2))
+    a.selected=[4]
+    a.act("Chip appearance")
+    assert a.chip_color==2 && a.draft=="A&B"
+    a.choose("Chip color",3)
+    a.act("Escape")
+    assert a.p.sheets[1].chip_color==2
+    a.restore(false)
+    assert a.p.sheets[1].chip_color==0 && a.p.sheets[1].chip_title==""
+    a.restore(true)
+    assert a.p.sheets[1].chip_color==2
+}
+
+test "chip appearance swatches and apply work through a compact native scene" {
+    let t=scene_session(example(1),1024.0,660.0)
+    t.app.selected=[3]
+    t.app.act("Chip appearance")
+    t.scene.invalidate()
+    let _=t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+    let dlg=ui.key("root").child("overlay").child("dialog")
+    let bounds=t.scene.rect_of(dlg) ?? ui.Rect.zero()
+    let color_id=dlg.child("colors").child("color4")
+    let apply=dlg.child("buttons").child("apply")
+    for id in [color_id,apply] {
+        let r=t.scene.rect_of(id) ?? ui.Rect.zero()
+        assert r.w>0.0 && r.y+r.h <= bounds.y+bounds.h
+        let x=r.x+r.w*0.5
+        let y=r.y+r.h*0.5
+        t.scene.input_with(mut t.app,.Down { x,y },draw,update)
+        t.scene.input_with(mut t.app,.Up { x,y },draw,update)
+        let _=t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
+    }
+    assert t.app.modal==""
+    assert t.app.p.sheets[1].chip_color==4
+}

@@ -1,0 +1,197 @@
+namespace loom
+
+@derive(Copy)
+priv struct TableBuilder {
+    n: u64 = 2
+    high: u64 = 0
+}
+
+priv fn table_seed(t: Table) -> Option<TableBuilder> {
+    let n = t.nin
+    if t.error != "" || n < 1 || n > 5 || t.widths.len() <= n || t.rows.len() != (1u64 << n) { return .None }
+    for j in 0..=n { if t.widths[j] != 1 { return .None } }
+    let high: u64 = 0
+    for i in 0..t.rows.len() {
+        if t.rows[i].len() <= n { return .None }
+        let bit = t.rows[i][n]
+        if !bit.known || bit.floating || bit.fault || bit.value > 1 { return .None }
+        high |= bit.value << i
+    }
+    .Some(TableBuilder { n, high })
+}
+
+priv fn table_open(mut a: Studio) {
+    a.halt()
+    a.builder = table_seed(a.table) ?? TableBuilder {}
+    a.dialog("Build from table","")
+}
+
+// Append new inputs at the low end. Dropping one keeps its zero slice.
+priv fn table_resize(b: TableBuilder, n: u64) -> TableBuilder {
+    let high: u64 = 0
+    for i in 0..(1u64 << n) {
+        let old = if n > b.n { i >> (n - b.n) } else { i << (b.n - n) }
+        high |= ((b.high >> old) & 1) << i
+    }
+    TableBuilder { n, high }
+}
+
+priv fn builder_formula(b: TableBuilder) -> str {
+    let t = Table { nin:b.n }
+    let names = ["A","B","C","D","E"]
+    for j in 0..b.n { t.headers.push(names[j].clone()) }
+    t.headers.push("Y")
+    for i in 0..(1u64 << b.n) {
+        let row = Vec.filled<Signal>(b.n + 1,Signal {})
+        row[b.n].value = (b.high >> i) & 1
+        t.rows.push(move row)
+    }
+    minimized(t,b.n)
+}
+
+// Keep the entire input interface, even if simplification drops a variable.
+// Share inverted signals and use the editor's multi-input gates for each term.
+priv fn builder_circuit(b: TableBuilder) -> Circuit {
+    let formula = builder_formula(b)
+    let names = ["A","B","C","D","E"]
+    let c = Circuit { name:"Logic" }
+    for i in 0..b.n {
+        let y = (2.0*i.to_f64()+1.0-b.n.to_f64())*96.0
+        c.parts.push(Part { kind:"input",label:names[i].clone(),x:0.0,y })
+    }
+    let inv = Vec.filled<u64>(b.n,NONE)
+    for i in 0..b.n {
+        if formula.contains("!${names[i]}") {
+            inv[i] = c.parts.len()
+            let y = c.parts[i].y + 80.0
+            c.parts.push(Part { kind:"not",x:192.0,y })
+            c.wires.push(Wire { src:i,dst:inv[i] })
+        }
+    }
+    let sources: Vec<u64> = []
+    let terms = formula.split(" | ")
+    for k in 0..terms.len() {
+        let literals = terms[k].split(" & ")
+        let pins: Vec<u64> = []
+        for literal in literals {
+            for j in 0..b.n {
+                if literal == names[j] { pins.push(j) }
+                if literal == "!${names[j]}" { pins.push(inv[j]) }
+            }
+        }
+        if pins.is_empty() {
+            sources.push(c.parts.len())
+            c.parts.push(Part { kind:if formula=="1" { "power" } else { "ground" },x:240.0,y:0.0 })
+        } else if pins.len()==1 {
+            sources.push(pins[0])
+        } else {
+            let y = (2.0*k.to_f64()+1.0-terms.len().to_f64())*96.0
+            let dst = c.parts.len()
+            sources.push(dst)
+            c.parts.push(Part { kind:"and",ports:pins.len(),x:512.0,y })
+            for j in 0..pins.len() {
+                c.wires.push(Wire { src:pins[j],dst,slot:j,bend:288.0+16.0*pins[j].to_f64() })
+            }
+        }
+    }
+    let x = if c.parts.len() > b.n && c.parts[c.parts.len()-1].kind=="and" { 784.0 } else { 496.0 }
+    while sources.len() > 1 {
+        let next: Vec<u64> = []
+        let groups = (sources.len()+7)/8
+        for g in 0..groups {
+            let start = g*sources.len()/groups
+            let end = (g+1)*sources.len()/groups
+            let y = (c.parts[sources[start]].y+c.parts[sources[end-1]].y)/2.0
+            let dst = c.parts.len()
+            next.push(dst)
+            c.parts.push(Part { kind:"or",ports:end-start,x,y })
+            for j in start..end {
+                c.wires.push(Wire { src:sources[j],dst,slot:j-start,bend:x-192.0+16.0*(j-start).to_f64() })
+            }
+        }
+        x += 256.0
+        sources = move next
+    }
+    let src = sources[0]
+    let dst = c.parts.len()
+    let y = c.parts[src].y
+    let out = c.parts[src].x+256.0
+    c.parts.push(Part { kind:"output",label:"Y",x:out,y })
+    c.wires.push(Wire { src,dst })
+    move c
+}
+
+priv fn table_edit(mut a: Studio, i: u64) {
+    if a.modal != "Build from table" { return }
+    let count = 1u64 << a.builder.n
+    if i < count { a.builder.high ^= 1 << i }
+    else if i >= 41 && i <= 45 { a.builder = table_resize(a.builder,i-40) }
+    else if i == 51 { a.builder.high ^= (1u64 << count)-1 }
+    else if i == 52 { a.builder.high = 0 }
+    else if i == 53 { a.builder = table_seed(a.table) ?? TableBuilder {} }
+    else if i == 50 {
+        if a.p.sheets.len() >= 256 { a.problem = "This project already has 256 circuits."; return }
+        let c = builder_circuit(a.builder)
+        let j: u64 = 1
+        loop {
+            let used = for s in a.p.sheets { if s.name == c.name { break true } } else { false }
+            if !used { break }
+            j += 1
+            c.name = "Logic $j"
+        }
+        a.checkpoint()
+        let index = a.p.sheets.len()
+        a.p.sheets.push(move c)
+        a.modal = ""
+        a.show_sheet(index)
+        a.toast = "Built a new circuit from $count rows"
+    }
+}
+
+priv fn table_builder(a: Studio, mut v: ui.View<Msg>) {
+    let b = a.builder
+    let count = 1u64 << b.n
+    let caption = "ABCDE"
+    v.row("controls",ui.Box { h:fixed(32.0),align:.Center,gap:5.0 }) { mut v =>
+        text(mut v,"label","Inputs",SOFT)
+        for n in 1..=5u64 { action(mut v,"n$n","$n",b.n==n,.Pick("Table edit",40+n)) }
+        spring(mut v)
+        action(mut v,"invert","Invert",false,.Pick("Table edit",51))
+        action(mut v,"clear","Clear",false,.Pick("Table edit",52))
+    }
+    sub(mut v,"help","Click any row to toggle Y. ${b.high.popcount()} of $count rows are high.")
+    v.scroll("table",ui.Box { h:.Fill }) { mut v =>
+        v.row("grid",ui.Box { gap:6.0 }) { mut v =>
+            for g in 0..((count+7)/8) {
+                v.col("group$g",ui.Box { w:.Fill,gap:3.0,pad:ui.Insets.all(5.0),style:card(mut v,CANVAS,9.0,HAIR) }) { mut v =>
+                    v.row("head",ui.Box { h:fixed(23.0),align:.Center,pad:ui.Insets.xy(7.0,0.0) }) { mut v =>
+                        word(mut v,"names",caption[0..b.n],12.0,MUTED,ui.FACE_MONO)
+                        spring(mut v)
+                        word(mut v,"result","Y",13.0,CYAN,ui.FACE_SEMIBOLD)
+                    }
+                    for i in (g*8)..std.num.min(count,g*8+8) {
+                        let on = ((b.high >> i) & 1) == 1
+                        let code = ""
+                        for k in 0..b.n { code.push("${(i>>(b.n-1-k))&1}") }
+                        let st = v.style(ui.Style { bg:.Some(if on { tint(HIGH,0.12) } else { color(PANEL) }),hover_bg:.Some(color(HAIR)),radius:5.0 })
+                        v.row("bit$i",ui.Box { h:fixed(28.0),align:.Center,style:st,pad:ui.Insets.xy(7.0,0.0) }) { mut v =>
+                            word(mut v,"bits",code,12.0,SOFT,ui.FACE_MONO)
+                            spring(mut v)
+                            word(mut v,"value",if on { "1" } else { "0" },14.0,if on { HIGH } else { MUTED },ui.FACE_MONO)
+                        }
+                        v.on_click(.Pick("Table edit",i))
+                        v.describe_click_label("Toggle Y for $code")
+                    }
+                }
+            }
+        }
+    }
+    if a.problem != "" { text(mut v,"error",a.problem,BAD) }
+    else { text(mut v,"preview",short(mut v,"Y = ${builder_formula(b)}",416.0,13.0),CYAN) }
+    v.row("buttons",ui.Box { h:fixed(34.0),gap:8.0,align:.Center }) { mut v =>
+        if table_seed(a.table) is .Some(_) { action(mut v,"load","Use current",false,.Pick("Table edit",53)) }
+        spring(mut v)
+        action(mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(mut v,"build","Build circuit",true,.Pick("Table edit",50))
+    }
+}

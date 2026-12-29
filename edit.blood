@@ -186,7 +186,7 @@ pub fn Studio.release_buttons(mut a: Studio) {
 }
 
 priv fn subset(c: Circuit, keep: Vec<u64>, invert: bool) -> (Circuit, Vec<u64>) {
-    let out = Circuit { name: c.name.clone() }
+    let out = Circuit { name: c.name.clone(), chip_title:c.chip_title.clone(), chip_color:c.chip_color }
     let ids: Vec<u64> = []
     for i in 0..c.parts.len() {
         if keep.contains(i) != invert {
@@ -200,6 +200,14 @@ priv fn subset(c: Circuit, keep: Vec<u64>, invert: bool) -> (Circuit, Vec<u64>) 
         }
     }
     (move out,move ids)
+}
+
+// A copied chip refers to a definition by index. Structural edits may
+// invalidate either that index or the pin numbers on the copied wires.
+pub fn Studio.clear_chip_copy(mut a: Studio) {
+    for n in a.clipboard.parts {
+        if n.kind=="chip" { a.clipboard=Circuit { name:"" }; return }
+    }
 }
 
 pub fn Studio.copy_parts(mut a: Studio) {
@@ -258,6 +266,7 @@ pub fn Studio.remove_parts(mut a: Studio) {
             if k=="input" { ins.push(if ids[j]==NONE { NONE } else { i }); if ids[j]!=NONE { i+=1 } }
             if k=="output" { outs.push(if ids[j]==NONE { NONE } else { o }); if ids[j]!=NONE { o+=1 } }
         }
+        if i!=ins.len() || o!=outs.len() { a.clear_chip_copy() }
         for c in mut a.p.sheets {
             let next: Vec<Wire> = []
             for w in c.wires {

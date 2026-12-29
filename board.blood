@@ -313,7 +313,8 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
     let wide_end=n.bits>1 && (n.kind=="input" || n.kind=="output")
     v.canvas("part$i",size) { mut c,_ =>
         if on { frame(mut c,pen,111.0,h+16.0,9.0,stroke(ACCENT,1.6)) }
-        if wide_end { bus_terminal(mut c,pen,s,n.kind=="output") }
+        if n.kind=="chip" { chip_body(mut c,pen,h,chip_ink(a.p.sheets[n.chip].chip_color)) }
+        else if wide_end { bus_terminal(mut c,pen,s,n.kind=="output") }
         else { paint_body(mut c,pen,n.kind,h,s) }
         if n.kind!="chip" || inputs(a.p,n)+outputs(a.p,n)<=64 {
             pin_group(a,mut c,n,i,pen,false,inputs(a.p,n),0)
@@ -337,7 +338,10 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
     let value=formatted(s,a.radix)
     let label=if n.label!="" { n.label.clone() } else if k=="chip" { a.p.sheets[n.chip].name.clone() } else { kind_title(k) }
     let ty=if n.turn%2==0 { h*0.5 } else { 46.0f32 }
-    if wide_end {
+    if k=="chip" {
+        let sheet=a.p.sheets[n.chip]
+        chip_lettering(mut v,"code$i",pen,chip_code(sheet.chip_title),chip_ink(sheet.chip_color))
+    } else if wide_end {
         let size_pt=if value.len()<=3 { 16.0f32 } else { 12.0f32 }
         let width_pt=if n.turn%2==0 { 55.0f32 } else { 34.0f32 }
         let ink=if k=="output" && s.known && s.value!=0 { CANVAS } else if s.known && s.value==0 { SOFT } else { ink_for(s) }
@@ -351,8 +355,8 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part) {
         caption(mut v,"note$i",x,y,label,16.0*z,ACCENT,ui.FACE_SEMIBOLD)
         return
     } else if !logic_gate(k) && k!="led" && k!="rgb" && k!="matrix" && k!="hex" && k!="seven" && k!="clock" {
-        let code=match k { "chip" => "IC", "splitter" => "SPLIT", "priority" => "PRI", "decoder" => "DEC", "encoder" => "ENC", "popcount" => "COUNT", "shiftreg" => "SREG", "pulldown" => "PULL 0", "pullup" => "PULL 1", "tristate" => "3-STATE", "reverse" => "REV", "compare" => "CMP", "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel" => value.clone(), _ => std.text.ascii_upper_str(k) }
-        caption(mut v,"code$i",x,y,short(mut v,code,61.0*z,13.0*z),13.0*z,if k=="chip" { LILAC } else { INK },ui.FACE_SEMIBOLD)
+        let code=match k { "splitter" => "SPLIT", "priority" => "PRI", "decoder" => "DEC", "encoder" => "ENC", "popcount" => "COUNT", "shiftreg" => "SREG", "pulldown" => "PULL 0", "pullup" => "PULL 1", "tristate" => "3-STATE", "reverse" => "REV", "compare" => "CMP", "probe" | "constant" | "power" | "ground" | "counter" | "register" | "ram" | "rom" | "random" | "tunnel" => value.clone(), _ => std.text.ascii_upper_str(k) }
+        caption(mut v,"code$i",x,y,short(mut v,code,61.0*z,13.0*z),13.0*z,INK,ui.FACE_SEMIBOLD)
     }
     let name=if wide_end { "$label  ·  ${n.bits}b" } else { label.clone() }
     let size_pt=if logic_gate(k) { 12.0*z } else { 14.0*z }
@@ -448,7 +452,13 @@ priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
                     let n=default_part(a.tool,a.mouse)
                     let at=a.screen(Pt { x:n.x,y:n.y })
                     c.set_alpha(0.64)
-                    paint_body(mut c,Pen { x:at.x.to_f32(),y:at.y.to_f32(),z:a.scale.to_f32() },a.tool,body_height(a.p,n).to_f32(),Signal {})
+                    let pen=Pen { x:at.x.to_f32(),y:at.y.to_f32(),z:a.scale.to_f32() }
+                    if a.tool=="chip" && a.ic<a.p.sheets.len() {
+                        n.chip=a.ic
+                        chip_body(mut c,pen,body_height(a.p,n).to_f32(),chip_ink(a.p.sheets[a.ic].chip_color))
+                    } else {
+                        paint_body(mut c,pen,a.tool,body_height(a.p,n).to_f32(),Signal {})
+                    }
                 }
             }
         }

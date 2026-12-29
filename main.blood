@@ -33,6 +33,12 @@ pub fn main() -> u8 {
         a.h=size.h.to_f64()
         a.fit()
         if mode=="Trace" { a.pane=1; for _ in 0..16u64 { a.advance() } }
+        else if mode=="Build from table" { a.act(mode) }
+        else if mode=="Chip appearance" {
+            for j in 0..a.p.sheets[0].parts.len() {
+                if a.p.sheets[0].parts[j].kind=="chip" { a.selected=[j]; a.act(mode); break }
+            }
+        }
         else if mode=="Puzzle" { a.choose("Puzzle",2) }
         else if mode=="Map" { a.pane=2 }
         else if mode=="Memory viewer" {

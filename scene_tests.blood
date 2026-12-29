@@ -262,3 +262,60 @@ test "scene palette drags a gate directly into a snapped position" {
     assert t.app.p.sheets[0].parts[6].x == 304.0 && t.app.p.sheets[0].parts[6].y == 352.0
     assert t.app.tool == ""
 }
+
+priv fn StudioSession.dialog_click(mut t:StudioSession, path:str) {
+    let root=ui.key("root").child("overlay").child("dialog")
+    let id=root
+    for key in path.split("/") { id=id.child(key) }
+    let box=t.scene.rect_of(root) ?? ui.Rect.zero()
+    let r=t.scene.rect_of(id) ?? ui.Rect.zero()
+    assert r.w>0.0 && r.h>0.0
+    assert r.x>=box.x && r.y>=box.y && r.x+r.w<=box.x+box.w && r.y+r.h<=box.y+box.h
+    t.click(r.x+r.w*0.5,r.y+r.h*0.5)
+}
+
+test "compact scene builds a new circuit from edited output rows and returns with undo" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.press("body/rightpanel/scroll/body/titlebar/build")
+    assert t.app.modal=="Build from table" && t.app.builder.high==6
+    t.dialog_click("table/grid/group0/bit3")
+    assert t.app.builder.high==14
+    t.dialog_click("controls/n5")
+    assert t.app.builder.n==5
+    t.dialog_click("table/grid/group3/bit31")
+    assert t.app.builder.high==0x7fffff00
+    t.dialog_click("buttons/build")
+    assert t.app.sheet==1 && t.app.modal==""
+    assert t.app.table.rows.len()==32
+    assert t.app.table.rows[31][5].value==0
+    t.press("bar/edit/undo")
+    assert t.app.sheet==0 && t.app.p.sheets.len()==1
+}
+
+test "compact scene allows cancel before switching from a modified project" {
+    let t=scene_session(example(0),1024.0,660.0)
+    t.press("body/library/list/groups/addand")
+    t.world_click(304.0,352.0)
+    t.send(.Key { key:.Char { ch:'n' },mods:ui.Mods { cmd:true } })
+    assert t.app.modal=="Unsaved changes"
+    t.dialog_click("actions/cancel")
+    assert t.app.dirty && t.app.p.sheets[0].parts.len()==7
+    t.send(.Key { key:.Char { ch:'n' },mods:ui.Mods { cmd:true } })
+    t.dialog_click("actions/discard")
+    assert t.app.modal=="" && t.app.p.sheets[0].parts.is_empty()
+    t.press("bar/edit/undo")
+    assert t.app.p.sheets[0].parts.len()==7
+}
+
+test "circuits list duplicates a chip and asks before deleting an unused sheet" {
+    let t=scene_session(example(1),1024.0,660.0)
+    t.press("body/center/tabs/more")
+    t.dialog_click("choices/content/sheet1/copy")
+    assert t.app.sheet==2 && t.app.p.sheets.len()==3
+    t.press("body/center/tabs/more")
+    t.dialog_click("choices/content/sheet2/delete")
+    assert t.app.p.sheets.len()==3
+    t.dialog_click("choices/content/sheet2/confirm")
+    assert t.app.p.sheets.len()==2 && t.app.sheet==0
+    assert io_validate(t.app.p)==""
+}

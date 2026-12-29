@@ -59,6 +59,7 @@ pub fn io_validate(p: Project) -> str {
     let library = kinds()
     for c in p.sheets {
         if c.name.len() > 1024 || c.parts.len() > 50000 || c.wires.len() > 100000 { return "Circuit exceeds size limits." }
+        if c.chip_color>=6 || std.text.char_count(c.chip_title)>8 { return "Invalid chip appearance in ${c.name}." }
         for a in c.parts {
             if a.kind == "chip" {
                 if a.chip >= p.sheets.len() { return "${c.name} references a missing chip." }

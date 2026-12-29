@@ -21,7 +21,11 @@ priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
     let memory=k=="ram" || k=="rom"
     heading(mut v,"title",kind_title(k))
     property(mut v,"label","Label",if n.label=="" { "Add label" } else { n.label },ACCENT,.Act("Label"))
-    if k=="chip" { property(mut v,"open","Edit circuit",a.p.sheets[n.chip].name,LILAC,.Pick("Sheet",n.chip)) }
+    if k=="chip" {
+        let chip=a.p.sheets[n.chip]
+        property(mut v,"open","Edit circuit",chip.name,LILAC,.Pick("Sheet",n.chip))
+        property(mut v,"style","Appearance",chip_color_name(chip.chip_color),chip_ink(chip.chip_color),.Act("Chip appearance"))
+    }
     if k!="chip" && k!="clock" && k!="text" {
         property(mut v,"bits","Data bits","${n.bits}",ACCENT,.Act("Data bits"))
     }
@@ -81,6 +85,7 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
     v.row("titlebar",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
         heading(mut v,"title","Truth table")
         spring(mut v)
+        icon(mut v,"build","pencil.and.list.clipboard","Build from truth table",false,.Act("Build from table"))
         if !t.rows.is_empty() { icon(mut v,"export","square.and.arrow.up","Save table as CSV",false,.Act("CSV")) }
     }
     if t.rows.is_empty() {

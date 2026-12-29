@@ -38,6 +38,17 @@ The **Operand** and **Use XOR** ROMs share the three-bit address from PC. A zero
 
 Try changing the operand at address 0 to two. After the fourth rising edge the adder wraps to zero. Follow the **ACC** tunnels to find how the next instruction gets its first operand.
 
+## Build gates from a truth table
+
+Open **Project → Build from truth table**. In Half adder, the starting column is Sum. Click `11` to make the output high whenever either input is high. The preview reduces to `A | B`. Press Enter or **Build circuit** to create a new sheet. Undo removes that sheet and returns to the original.
+
+For a majority voter, select three inputs, click **Clear**, then turn on `011`, `101`, `110` and `111`. The resulting circuit shares signals and combines three pairs of votes with a single OR gate.
+
+- The builder copies the first output when the source has one to five single-bit inputs and a fully known single-bit first output. Otherwise it starts with two inputs and a low output.
+- Inputs are named A through E in table order, with A on the left. Adding an input duplicates each row for both new values. Removing it keeps the rows where it was zero.
+- **Invert** flips every output. **Use current** reloads the source column. Escape discards edits.
+- The reduced expression uses a sum of products. The generated sheet retains all chosen inputs, including any that never affect Y. A constant function connects Y to power or ground.
+
 ## Build gates from a formula
 
 Enter a single Boolean expression. The output name defaults to `Y`. Each identifier becomes one input, even if it appears in more than one place. Identical terms with the same operand order share a gate.

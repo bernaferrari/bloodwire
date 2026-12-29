@@ -9,7 +9,7 @@ pub struct Pt { x: f64 = 0.0, y: f64 = 0.0 }
 pub struct Port { id: u64 = NONE, out: bool = false, pin: u64 = 0 }
 @derive(Copy, Eq)
 priv enum Drag { Idle, Move, Pan, Box, Route, Bend, Button }
-priv struct Revision { project: Project, sheet: u64, path: str, puzzle: u64 }
+priv struct Revision { project: Project, sheet: u64, path: str, puzzle: u64, doc: u64 }
 pub struct Studio {
     p: Project
     puzzle: u64 = 0
@@ -46,6 +46,12 @@ pub struct Studio {
     pane: u64 = 0
     page: u64 = 0
     file: str = ""
+    doc: u64 = 0
+    serial: u64 = 0
+    pending: str = ""
+    pending_index: u64 = 0
+    chip_color: u64 = 0
+    builder: TableBuilder = TableBuilder {}
     request: str = ""
     dirty: bool = false
     recovery: bool = false
@@ -129,7 +135,7 @@ pub fn Studio.show_sheet(mut a: Studio, i: u64) {
 
 pub fn Studio.checkpoint(mut a: Studio) {
     if a.undo.len() >= 64 { let _ = a.undo.remove(0) ?? return }
-    a.undo.push(Revision { project: a.p.clone(), sheet: a.sheet, puzzle:a.puzzle, path: a.file.clone() })
+    a.undo.push(Revision { project: a.p.clone(), sheet: a.sheet, puzzle:a.puzzle, doc:a.doc, path: a.file.clone() })
     a.redo.clear()
     a.dirty = true
     a.recovery = true
@@ -137,12 +143,16 @@ pub fn Studio.checkpoint(mut a: Studio) {
 
 pub fn Studio.restore(mut a: Studio, redo: bool) {
     let r = if redo { a.redo.pop() ?? return } else { a.undo.pop() ?? return }
-    let other = Revision { project: move a.p, sheet: a.sheet, puzzle:a.puzzle, path: move a.file }
+    let switched = a.doc!=r.doc
+    if switched { a.clipboard = Circuit { name:"" } }
+    else { a.clear_chip_copy() }
+    let other = Revision { project: move a.p, sheet: a.sheet, puzzle:a.puzzle, doc:a.doc, path: move a.file }
     if redo { a.undo.push(move other) } else { a.redo.push(move other) }
+    a.doc = r.doc
     a.p = move r.project
     a.file = move r.path
     a.puzzle = r.puzzle
-    let change = a.sheet != r.sheet
+    let change = switched || a.sheet != r.sheet
     let old = a.center
     let scale = a.scale
     a.show_sheet(r.sheet)
@@ -153,6 +163,10 @@ pub fn Studio.restore(mut a: Studio, redo: bool) {
 
 pub fn Studio.replace_project(mut a: Studio, move p: Project) {
     a.checkpoint()
+    a.serial+=1
+    a.doc=a.serial
+    a.dirty=false
+    a.recovery=false
     a.p = move p
     a.puzzle = 0
     a.file = ""

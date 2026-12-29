@@ -28,6 +28,8 @@ pub struct Circuit {
     pub name: str
     pub parts: Vec<Part> = []
     pub wires: Vec<Wire> = []
+    pub chip_color: u64 = 0
+    pub chip_title: str = ""
 }
 
 @derive(std.Json)

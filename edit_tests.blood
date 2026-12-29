@@ -37,3 +37,16 @@ test "connect from a pin by dragging then toggle a switch" {
     a.pointer(mouse_event(.Up { button: .Left },center))
     assert a.p.sheets[0].parts[0].value==1
 }
+
+test "deleting a chip interface invalidates copied pin references and keeps parent wires valid" {
+    let a=fresh(example(1))
+    a.act("All")
+    a.copy_parts()
+    a.show_sheet(1)
+    a.selected=[0]
+    a.remove_parts()
+    assert a.clipboard.parts.is_empty()
+    assert io_validate(a.p)==""
+    a.restore(false)
+    assert write_project(a.p)==write_project(example(1))
+}

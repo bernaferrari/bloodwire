@@ -73,3 +73,66 @@ test "recovery is an independent atomic copy" {
         assert write_project(b.p)==write_project(a.p)
     }
 }
+test "Save As keeps the new target across undo and redo without touching other documents" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        a.file="/original.bitloom"
+        let original=write_project(a.p)
+        std.sys.write_text(a.file,original)?
+        a.selected=[0]
+        a.act("Right")
+        a.act("Right")
+        a.act("Undo")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/copy.bitloom"))
+        a.act("Save as")
+        a.file_request("/state")
+        assert a.file=="/copy.bitloom" && !a.dirty
+        a.act("Redo")
+        assert a.file=="/copy.bitloom"
+        a.act("Save")
+        a.file_request("/state")
+        assert std.sys.Fs.read_text("/original.bitloom")?==original
+        assert std.sys.Fs.read_text("/copy.bitloom")?==write_project(a.p)
+        a.act("Undo")
+        a.act("Undo")
+        assert a.file=="/copy.bitloom"
+        a.act("New project")
+        a.act("Discard changes")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/blank.bitloom"))
+        a.act("Save as")
+        a.file_request("/state")
+        a.act("Undo")
+        assert a.file=="/copy.bitloom"
+        a.act("Redo")
+        assert a.file=="/blank.bitloom"
+    }
+}
+
+test "switching projects protects unsaved work if saving is canceled" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        a.selected=[0]
+        a.act("Right")
+        let design=write_project(a.p)
+        for k in ["Open","Restore","New project"] {
+            a.act(k)
+            assert a.modal=="Unsaved changes" && a.request==""
+            a.act("Escape")
+            assert a.pending=="" && a.dirty && write_project(a.p)==design
+        }
+        a.choose("Example",2)
+        assert a.modal=="Unsaved changes"
+        a.act("Save and continue")
+        a.file_request("/state")
+        assert a.pending=="" && a.dirty && write_project(a.p)==design
+        a.choose("Puzzle",3)
+        assert a.modal=="Unsaved changes" && a.puzzle==0
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/before.bitloom"))
+        a.act("Save and continue")
+        a.file_request("/state")
+        assert std.sys.Fs.read_text("/before.bitloom")?==design
+        assert a.puzzle==3 && a.file=="" && !a.dirty && !a.recovery
+        a.act("Undo")
+        assert a.file=="/before.bitloom" && write_project(a.p)==design
+    }
+}

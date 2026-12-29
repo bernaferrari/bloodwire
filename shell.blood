@@ -164,7 +164,7 @@ priv fn tabs(a: Studio,mut v: ui.View<Msg>,w: f32) {
             v.describe_click_label(a.p.sheets[i].name)
         }
         icon(mut v,"new","plus","Add circuit",false,.Act("New circuit"))
-        if many { icon(mut v,"more","list.bullet","All circuits",false,.Act("Circuits")) }
+        if many || a.p.sheets.len()>1 { icon(mut v,"more","list.bullet","Manage circuits",false,.Act("Circuits")) }
         spring(mut v)
         icon(mut v,"minus","minus","Zoom out",false,.Act("Zoom out"))
         word(mut v,"scale","${std.f64.round(a.scale*100.0).to_u64()}%",12.0,SOFT,ui.FACE_MEDIUM)

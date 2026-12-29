@@ -8,6 +8,7 @@ priv fn file_menu(a: Studio,mut v: ui.View<Msg>) {
     item(mut v,"recover",MenuEntry { glyph:"clock.arrow.circlepath", label:"Recover last workspace" },.Act("Restore"))
     rule(mut v,"mid",false)
     item(mut v,"formula",MenuEntry { glyph:"function", label:"Build from formula" },.Act("Formula"))
+    item(mut v,"builder",MenuEntry { glyph:"tablecells", label:"Build from truth table" },.Act("Build from table"))
     item(mut v,"sheets",MenuEntry { glyph:"square.stack", label:"Circuits", hint:"${a.p.sheets.len()}" },.Act("Circuits"))
     item(mut v,"grid",MenuEntry { glyph:"grid", label:"Snap grid", hint:if a.grid { "Hide dots" } else { "Show dots" } },.Act("Grid"))
     rule(mut v,"export",false)
@@ -49,15 +50,28 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
     v.row("overlay",ui.Box { h:.Fill,align:.Center,justify:.Center,style:glass }) { mut v =>
         v.key(.Escape,ui.Mods {},.Act("Escape"))
         if edit { v.key(.Enter,ui.Mods {},.Act("Apply")) }
+        if k=="Build from table" { v.key(.Enter,ui.Mods {},.Pick("Table edit",50)) }
+        if k=="Unsaved changes" { v.key(.Enter,ui.Mods {},.Act("Save and continue")) }
         let card_style=v.style(ui.Style { bg:.Some(color(PANEL)),border:.Some(color(EDGE)),border_w:1.0,radius:16.0,shadow_blur:42.0,shadow_alpha:0.45,shadow_dy:12.0,clip_children:true })
-        let h=if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
+        let h=if k=="Chip appearance" { 416.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
         v.col("dialog",ui.Box { w:fixed(w),h:fixed(h),pad:ui.Insets.all(18.0),gap:10.0,style:card_style }) { mut v =>
             v.row("title",ui.Box { h:fixed(34.0),align:.Center }) { mut v =>
                 word(mut v,"heading",if k=="Help" { "Controls" } else if k=="File" { "Project" } else { k },18.0,INK,ui.FACE_BOLD)
                 spring(mut v)
                 icon(mut v,"close","xmark","Close",false,.Act("Escape"))
             }
-            if edit {
+            if k=="Build from table" { table_builder(a,mut v) }
+            else if k=="Chip appearance" { chip_style(a,mut v) }
+            else if k=="Unsaved changes" {
+                text(mut v,"prompt","Save this project before switching?",SOFT)
+                sub(mut v,"name",short(mut v,a.p.sheets[0].name,405.0,12.0))
+                v.row("actions",ui.Box { h:fixed(36.0),gap:8.0,align:.Center }) { mut v =>
+                    action(mut v,"discard","Don’t save",false,.Act("Discard changes"))
+                    spring(mut v)
+                    action(mut v,"cancel","Cancel",false,.Act("Escape"))
+                    action(mut v,"save","Save",true,.Act("Save and continue"))
+                }
+            } else if edit {
                 sub(mut v,"help",explain(k))
                 field(mut v,"value","Enter a value",a.draft,false)
                 word(mut v,"error",short(mut v,a.problem,w-40.0,12.0),12.0,BAD,ui.FACE_MEDIUM)
@@ -86,10 +100,7 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
                                 item(mut v,"ex$i",MenuEntry { glyph:if i==8 { "cpu" } else if i==5 { "heart" } else if i==3 || i==7 { "memorychip" } else { "point.3.connected.trianglepath.dotted" }, label:names[i].clone(), hint:captions[i].clone() },.Pick("Example",i))
                             }
                         } else if k=="Circuits" {
-                            item(mut v,"add",MenuEntry { glyph:"plus", label:"New circuit" },.Act("New circuit"))
-                            for i in 0..a.p.sheets.len() {
-                                item(mut v,"sheet$i",MenuEntry { glyph:"cpu", label:short(mut v,a.p.sheets[i].name,230.0,13.0), hint:if i==a.sheet { "Active" } else { "" } },.Pick("Sheet",i))
-                            }
+                            sheets_menu(a,mut v)
                         } else {
                             for i in 0..a.info.len() {
                                 v.text_box("line$i",a.info[i],.Fill,.Hug,v.style(ui.Style { font:ui.Font.sized(13.0,ui.FACE_MEDIUM),color:.Some(color(if i==0 { ACCENT } else { SOFT })),pad:ui.Insets.xy(0.0,5.0) }))

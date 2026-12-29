@@ -4,7 +4,7 @@ Use **Save** for work you will edit again. **Open project or import** reads nati
 
 | Format | What travels with it |
 | --- | --- |
-| `.bitloom` | The native JSON design, including every sheet, chip instance, port, wire bend, label, width, initial value and memory image |
+| `.bitloom` | The native JSON design, including every sheet, shared chip title and color, chip instance, port, wire bend, label, width, initial value and memory image |
 | `.forge.json` | Read-only migration of supported projects from the Bitloom web editor |
 | `.circ` | Interchange of supported schematic components, labels and electrical connections |
 | `.v` | A hierarchical Verilog-2005 simulation model with named module ports |

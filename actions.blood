@@ -40,7 +40,7 @@ pub fn Studio.dialog(mut a: Studio, title: str, initial: str) {
     a.clear_tool()
 }
 priv fn editable(k: str) -> bool {
-    match k { "New circuit" | "Rename circuit" | "Create chip" | "Formula" | "Value" | "Memory" | "Label" | "Ports" | "Data bits" | "Go to address" | "Edit word" => true, _ => false }
+    match k { "Chip appearance" | "New circuit" | "Rename circuit" | "Create chip" | "Formula" | "Value" | "Memory" | "Label" | "Ports" | "Data bits" | "Go to address" | "Edit word" => true, _ => false }
 }
 priv fn number(s: str) -> Option<u64> {
     if s.starts_with("0x") || s.starts_with("0X") { return (try std.num.parse_u64_radix(s[2..s.len()],16)).ok() }
@@ -52,7 +52,25 @@ pub fn Studio.commit_dialog(mut a: Studio) {
     let k=a.modal.clone()
     let s=a.draft.trim()
     if !editable(k) { a.modal=""; return }
+    if k=="Chip appearance" {
+        if std.text.char_count(s)>8 { a.problem="Keep the title to eight characters."; return }
+        if a.selected.len()!=1 { return }
+        let n=a.p.sheets[a.sheet].parts[a.selected[0]]
+        if n.kind!="chip" { return }
+        let j=n.chip
+        if s!=a.p.sheets[j].chip_title || a.chip_color!=a.p.sheets[j].chip_color {
+            a.checkpoint()
+            a.p.sheets[j].chip_title=s.clone()
+            a.p.sheets[j].chip_color=a.chip_color
+        }
+        a.modal=""
+        return
+    }
     if s=="" && k!="Label" && k!="Memory" { a.problem="Enter a value to continue."; return }
+    if (k=="New circuit" || k=="Create chip" || k=="Formula") && a.p.sheets.len()>=256 {
+        a.problem="A project can contain up to 256 circuits."
+        return
+    }
     if k=="New circuit" || k=="Rename circuit" || k=="Create chip" {
         if s.len()>128 { a.problem="Use at most 128 bytes for the circuit name."; return }
         for j in 0..a.p.sheets.len() {
@@ -153,12 +171,10 @@ pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
         }
         "Row" => { a.halt(); a.apply_row(i) }
         "Pane" => a.pane=i
-        "Puzzle" => {
-            a.replace_project(puzzle_start(i))
-            a.puzzle=i
-            a.inspector=true
-        }
-        "Example" => { a.replace_project(example(i)); a.toast="Example opened · Undo to return to your project" }
+        "Table edit" => table_edit(mut a,i)
+        "Chip color" => if i<6 { a.chip_color=i }
+        "Sheet copy" | "Sheet delete" | "Sheet up" | "Sheet down" | "Sheet main" | "Sheet rename" => sheet_action(mut a,key,i)
+        "Example" | "Puzzle" => a.navigate(key,i)
         "Sheet" => {
             if i==a.sheet && a.modal=="" { a.dialog("Rename circuit",a.p.sheets[i].name.clone()) }
             else { a.modal=""; a.show_sheet(i) }
@@ -200,7 +216,7 @@ pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
 pub fn Studio.act(mut a: Studio,k: str) {
     match k {
         "Escape" => {
-            if a.modal!="" { a.modal=""; return }
+            if a.modal!="" { a.pending=""; a.modal=""; return }
             a.release_buttons()
             a.clear_tool()
             a.deselect()
@@ -211,8 +227,17 @@ pub fn Studio.act(mut a: Studio,k: str) {
         "Hint" => { a.info=[challenge(a.puzzle).help.clone()]; a.dialog("Hint","") }
         "Trace older" | "Trace newer" => trace_page(mut a,k=="Trace older")
         "Apply" => a.commit_dialog()
-        "New project" => a.replace_project(Project { sheets:[Circuit { name:"Main" }] })
-        "Save" | "Save as" | "Open" | "CSV" | "VCD" | "Vectors" | "Verilog" | "Circuit XML" | "SVG" | "Restore" => { a.modal=""; a.request=k.clone() }
+        "Build from table" => table_open(mut a)
+        "Chip appearance" => if a.selected.len()==1 {
+            let n=a.p.sheets[a.sheet].parts[a.selected[0]]
+            if n.kind=="chip" {
+                a.chip_color=a.p.sheets[n.chip].chip_color
+                a.dialog(k,a.p.sheets[n.chip].chip_title.clone())
+            }
+        }
+        "Open" | "Restore" | "New project" => a.navigate(k,0)
+        "Discard changes" => a.switch_project()
+        "Save" | "Save as" | "Save and continue" | "CSV" | "VCD" | "Vectors" | "Verilog" | "Circuit XML" | "SVG" => { a.modal=""; a.request=k.clone() }
         "Memory viewer" => if a.selected.len()==1 {
             let val=incoming(a.sim,a.selected[0],0)
             a.address=if val.known { val.value } else { 0 }

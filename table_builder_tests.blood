@@ -1,0 +1,54 @@
+namespace loom
+
+test "table builder reproduces constants, eliminated inputs, random masks and parity" {
+    let masks = [0u64, 0xffffffff, 0xaaaa5555, 0x96696996, 0xda3287a3, 0x80, 0x16, 0x4000]
+    for n in 1..=5u64 {
+        for mask in masks {
+            let b = TableBuilder { n, high:mask & ((1u64 << (1u64 << n))-1) }
+            let c = builder_circuit(b)
+            for part in c.parts { assert part.ports <= 8 }
+            let t = truth(Project { sheets:[move c] },0)
+            assert t.error == ""
+            assert t.nin == n
+            assert t.headers[n] == "Y"
+            let result = table_seed(t) ?? TableBuilder { n:0 }
+            assert result.n == n
+            assert result.high == b.high
+        }
+    }
+}
+
+test "table builder edits first output, extends and reduces inputs, creates and undoes a new sheet" {
+    let a = fresh(example(0))
+    table_open(mut a)
+    assert a.builder.high == 6
+    table_edit(mut a,43)
+    assert a.builder.high == 60
+    table_edit(mut a,42)
+    assert a.builder.high == 6
+    table_edit(mut a,51)
+    assert a.builder.high == 9
+    table_edit(mut a,52)
+    assert a.builder.high == 0
+    table_edit(mut a,53)
+    table_edit(mut a,3)
+    assert a.builder.high == 14
+    table_edit(mut a,50)
+    assert a.sheet == 1 && a.modal == ""
+    assert kmap_ones(a.table,2) == 14
+    table_open(mut a)
+    table_edit(mut a,50)
+    assert a.p.sheets[2].name == "Logic 2"
+    a.restore(false)
+    a.restore(false)
+    assert a.p.sheets.len() == 1 && a.sheet == 0
+    assert kmap_ones(a.table,2) == 6
+}
+
+test "table builder declines sequential, bus and unknown source tables" {
+    assert table_seed(truth(example(3),0)) is .None
+    assert table_seed(truth(example(2),0)) is .None
+    let t = truth(example(0),0)
+    t.rows[0][t.nin].known = false
+    assert table_seed(t) is .None
+}
