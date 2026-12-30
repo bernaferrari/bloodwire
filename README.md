@@ -1,28 +1,27 @@
 # Bloodwire
 
-Bloodwire is a native digital circuit editor and simulator for Apple silicon Macs, written in [Blood](https://github.com/anomalyco/blood). Wire gates on a canvas, turn a truth table into a chip, or step through a CPU one clock edge at a time.
+Bloodwire is a native digital circuit editor and simulator written in [Blood](https://github.com/anomalyco/blood). Wire gates on a canvas, turn a truth table into a chip, or step through a CPU one clock edge at a time.
 
-[Build on macOS](#build-on-macos) · [Editor guide](docs/Editor.md) · [Screenshot gallery](docs/Gallery.md) · [Command line](docs/CLI.md) · [Benchmarks](#simulation-benchmarks)
+[Get started](#get-started) · [Editor guide](docs/Editor.md) · [Screenshot gallery](docs/Gallery.md) · [Command line](docs/CLI.md) · [Benchmarks](#simulation-benchmarks)
 
 ![Bloodwire’s half adder with A high and B low. The red wire lights Sum and the truth table highlights the matching row.](docs/images/editor.png)
 
 **Try the first circuit.** Click **B** to turn both inputs on. Sum goes dark and Carry lights up. Read Carry followed by Sum and you get `10`, binary for two. Click **Play all rows** to see all four input combinations.
 
-## Build on macOS
+## Get started
 
-Use macOS 15 or later, Clang 16 or later and the [Blood launcher](https://github.com/anomalyco/blood). From the repository root, run
+Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and Clang 16 or later for your platform. From the repository root, run
 
 ```sh
-blood toolchain install 0.0.26
 blood pkg fetch
 blood run
 ```
 
-For a Finder app, run `pnpm build:mac` and open `out/Bloodwire.app`. The build uses a local ad hoc signature and has no notarization. Save designs as `.bloodwire` files with **⌘S**.
+Choose **Project → Save** to keep your design as a `.bloodwire` file. To check a circuit without opening the editor, run `blood run -- --check --example 8`.
 
 ## Explore the examples
 
-Open **Examples** and highlight **Pixel heart**. Press **Space** to step through four frames stored in a ROM, then **Return** to open the circuit. The [lab notes](docs/Examples.md) give you an experiment for each of the 15 examples.
+Open **Examples** and highlight **Pixel heart**. Press **Space** to step through four frames stored in a ROM, then **Enter** to open the circuit. The [lab notes](docs/Examples.md) give you an experiment for each of the 15 examples.
 
 | Preview a circuit before opening it | Choose a waveform under **Project → Color theme** |
 | --- | --- |
@@ -40,7 +39,7 @@ Click the wire from **A** to **XOR**. The inspector lists both gates that read A
 
 ## Turn a table into a chip
 
-Choose **Project → Build from truth table** and edit the output bits. Bloodwire simplifies the expressions and lays out the gates on a new sheet. Press **⌘G** to package a selection as a reusable chip. In **Full adder**, two instances of the same half adder work together.
+Choose **Project → Build from truth table** and edit the output bits. Bloodwire simplifies the expressions and lays out the gates on a new sheet. Select the parts you want to reuse and click **Create chip**. In **Full adder**, two instances of the same half adder work together.
 
 | Edit the full adder’s eight input combinations | Customize a chip’s symbol and color |
 | --- | --- |
@@ -48,15 +47,17 @@ Choose **Project → Build from truth table** and edit the output bits. Bloodwir
 
 ## Rewind Tiny CPU
 
-Open **Tiny CPU** and press **S** to advance one tick. The **Run** clock drives the program counter and the two **CLK** labels carry the same pulse. The **ACC** labels feed the register value back into the next calculation. After four rising edges the display reads `F`. The next instruction XORs it with `F` and clears it to zero.
+Open **Examples → Tiny CPU** and press **S** to advance one tick. **ACC** is short for **accumulator**. The register just to the right of the ALU holds the four-bit result. The **Value** display shows that number in hexadecimal.
+
+**Why does ACC appear three times?** The other two **ACC** boxes are [tunnels](docs/Examples.md#reprogram-tiny-cpu), the two ends of a hidden wire. Click the wire going into **Value** to highlight the whole path, including the branches on the left that feed the adder and XOR gate. The two **CLK** boxes carry the clock signal the same way.
 
 ![Tiny CPU after sixteen clock transitions with the program counter, operand and accumulator waveforms beside the circuit](docs/images/trace.png)
 
-Press **⇧S** to step back or **Shift-click** a waveform to restore that sample. Pin two samples to compare values, then [replay from either sample](docs/Rewind.md).
+Watch the first four rising edges. The CPU adds `1`, `2`, `4` and `8`, so the display goes from `0` to `1`, `3`, `7` and `F`. The fifth instruction computes `F XOR F`, bringing the display back to `0`. Press **Shift+S** to step back one tick or **Shift-click** a waveform to [restore a recorded sample](docs/Rewind.md).
 
 ## Diagnose a failure
 
-Press **⌘B** in the half adder. Change the first expected Sum to `1` and run the cases. The [test bench](docs/TestBench.md) flags the mismatch and **Replay case 1** puts the failing inputs on the board. To inspect when each gate changes, open [Gate timing](docs/Timing.md).
+In the half adder, open **Project → Test bench**. Change the first expected Sum to `1` and run the cases. The [test bench](docs/TestBench.md) flags the mismatch and **Replay case 1** puts the failing inputs on the board. To inspect when each gate changes, open [Gate timing](docs/Timing.md).
 
 | Compare expected and observed values | Follow changes through gates in simulated time |
 | --- | --- |
@@ -72,7 +73,7 @@ The [Verilog](docs/HDL.md) and [VHDL](docs/VHDL.md) importers turn supported com
 
 ## Simulation benchmarks
 
-On an Apple M2 Max, the native engine at [`1af97ae`](https://github.com/bernaferrari/bloodwire/commit/1af97ae94adc36c989cdb9b27d20f52725be44ae) ran 16,384 clock edges per circuit. All 1,130,565 output values matched in each trial.
+The native engine at [`1af97ae`](https://github.com/bernaferrari/bloodwire/commit/1af97ae94adc36c989cdb9b27d20f52725be44ae) ran 16,384 clock edges per circuit. All 1,130,565 output values matched in each trial.
 
 | Circuit | Native Blood | Logisim-evolution 4.1.0 | Speedup |
 | --- | ---: | ---: | ---: |
@@ -84,17 +85,16 @@ These historical medians cover simulation only. Results varied across runs on a 
 
 ## Working on Bloodwire
 
-The [editor and simulator](src/), [tests](tests/) and [benchmarks](benches/) share one Blood package. Start at [main.blood](src/main.blood). The [macOS icon](macos/icon/) and [film](promo/film/) are separate Blood packages.
+The [editor and simulator](src/), [tests](tests/) and [benchmarks](benches/) share one Blood package. Start at [main.blood](src/main.blood). The [app icon](macos/icon/) and [film](promo/film/) are separate Blood packages.
 
 ```sh
 blood test
-pnpm lint
-pnpm build
-./out/Bloodwire --check --example 8
-./out/Bloodwire --trace 16 --example 8
+blood check
+blood lint
+blood run -- --trace 16 --example 8
 ```
 
-Run `pnpm screenshots` to rebuild the editor and refresh the [gallery](docs/Gallery.md). See [validation](docs/Validation.md) for the test scope and known limits.
+With pnpm and Bash installed, run `pnpm screenshots` to rebuild the editor and refresh the [gallery](docs/Gallery.md). See [validation](docs/Validation.md) for the test scope and known limits.
 
 [Shortcuts](docs/Editor.md#build-on-the-grid) · [Files and recovery](docs/Files.md) · [Supported formats](docs/Exchange.md) · [Memory editor](docs/Memory.md) · [Command-line reference](docs/CLI.md)
 

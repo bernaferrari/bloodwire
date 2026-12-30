@@ -6,7 +6,7 @@
 
 ## Try it
 
-After [building Bloodwire](../README.md#build-on-macos), open **Bloodwire.app** from the local `out` folder or run `blood run` from the repository root. The first circuit is a working half adder. New projects use `.bloodwire`.
+Follow [Get started](../README.md#get-started) to launch the editor with `blood run`. The first circuit is a working half adder. New projects use `.bloodwire`.
 
 1. Click **B**. Both inputs are now high. Sum switches off and Carry lights up. Reading Carry then Sum gives binary `10`.
 2. Click **Play all rows** or choose any row yourself. **Map** shows the same inputs in Gray order. Select a high cell to see a group and its simplified term.
@@ -99,7 +99,9 @@ Choose **Formula**, enter `Vote = (A & B) | (B & C) | (A & C)` and press Return.
 
 ## Debug a clocked circuit
 
-In **Tiny CPU**, the **Run** clock drives the program counter and both **CLK** labels carry the same pulse. The **ACC** labels feed the register’s value back to the arithmetic gates. The hexadecimal display shows that value.
+In **Tiny CPU**, follow the wire out of the **ALU** to the four-bit **ACC** register. This is the accumulator. Its output splits in two. One branch drives the hexadecimal **Value** display. The other reaches a tunnel marked **ACC**. The matching tunnel on the left sends the same value to the adder and XOR gate.
+
+Click the wire to **Value** to highlight both sides of the tunnel. The **CLK** tunnels work the same way, carrying the **Run** clock to the register while the same clock advances the program counter. See [the instruction table](Examples.md#reprogram-tiny-cpu) to follow each update.
 
 Open **Tiny CPU**, press **S** several times, then press **⇧S**. Watch the register values and waveform move back together. Press **S** to replay one tick. Changing a switch starts a new history from the restored state. [Rewind and replay](Rewind.md) covers the limits of the history buffer and how RAM writes are restored.
 

@@ -14,7 +14,7 @@ Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights 
 | Pixel heart | Step the clock through eight transitions. | Four 64-bit words in ROM draw a heartbeat. Bits 0 to 7 form the top row, starting on the left. |
 | Color wheel | Watch the lamp for eight rising clock edges. | Bits 0, 1 and 2 control red, green and blue. A value of 3 mixes red and green. |
 | Memory bench | Set Write high with Address = 0 and Data = 7. Step until Pulse rises. Turn Write off. | The display changes from A to 7. Address 1 still holds B. |
-| Tiny CPU | Follow PC and ACC through sixteen clock transitions. | Eight instructions run in a loop. The register captures the ALU result on the same edge that advances the program counter. |
+| Tiny CPU | Follow the program counter (PC) and accumulator (ACC) through sixteen clock transitions. | Eight instructions run in a loop. The register captures the ALU result on the same edge that advances the program counter. |
 | Rolling die | Pause the clock, then step twice. | A lookup table advances through six faces. The sequence repeats deterministically. |
 | Parity check | Compare Word = 7 with Word = 15. | Three set bits give odd parity. Four set bits give even parity. |
 | Majority vote | Toggle any two inputs high. | Each pair feeds one AND gate. A three-input OR combines the votes. |
@@ -25,6 +25,19 @@ Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights 
 The example clocks change level once per step. Two steps cover one rising edge and one falling edge. Select the clock to set low and high durations or an initial phase. Select a register, counter or RAM to change which [clock edge](Engine.md) it responds to.
 
 ### Reprogram Tiny CPU
+
+The **accumulator** is the four-bit register labeled **ACC** between the ALU and the display. It holds the result of the last instruction. The two other boxes marked **ACC** are a pair of tunnels. Together they route the register output back to the adder and XOR gate.
+
+```mermaid
+flowchart LR
+    ROM["Operand"] --> ALU["Add or XOR"]
+    ALU -->|Next result| ACC["ACC register"]
+    CLK["Run clock"] -->|Rising edge| ACC
+    ACC --> HEX["Value display"]
+    ACC -->|Stored result via ACC tunnels| ALU
+```
+
+Try pausing after six ticks. The display reads `7` and the next operand is `8`. The adder has already computed `F`, but the register still holds `7`. Press **S** once. On that rising edge the register stores `F` and the display updates.
 
 The **Operand** and **Use XOR** ROMs share the three-bit address from PC. A zero in Use XOR selects addition modulo 16. A one selects bitwise XOR. Both operations combine the current accumulator with the four-bit operand.
 
@@ -39,7 +52,7 @@ The **Operand** and **Use XOR** ROMs share the three-bit address from PC. A zero
 | 6 | XOR | A | F |
 | 7 | XOR | F | 0 |
 
-Try changing the operand at address 0 to two. After the fourth rising edge the adder wraps to zero. Follow the **ACC** tunnels to find how the next instruction gets its first operand.
+Try changing the operand at address 0 to two. After the fourth rising edge the adder wraps to zero. Click the wire to **Value** to highlight the feedback path through both **ACC** tunnels.
 
 ## Build gates from a truth table
 
