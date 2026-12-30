@@ -5,9 +5,9 @@ cd "$root"
 mkdir -p out/film/shots
 work=$(mktemp -d "$root/out/film/capture.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-cp ./*.blood package.lock "$work/"
+cp -R package.blood package.lock src "$work/"
 # Advance the unmodified simulator in a disposable copy of the native editor.
-python3 - "$work/main.blood" <<'PY'
+python3 - "$work/src/main.blood" <<'PY'
 from pathlib import Path
 import sys
 main = Path(sys.argv[1])

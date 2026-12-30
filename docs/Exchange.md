@@ -80,4 +80,4 @@ For a quick syntax check with Icarus Verilog installed, export **Full adder** to
 iverilog -g2005 -Wall -s top -tnull adder.v
 ```
 
-A functional check should exercise all eight input combinations. With A, B and Cin held high, Sum and Cout should both be 1. The native I/O suite runs with `blood test io_tests.blood io_lower_tests.blood` and covers invalid input, legacy project migration, XML geometry, bus ordering, memory images, stable round trips and HDL generation.
+A functional check should exercise all eight input combinations. With A, B and Cin held high, Sum and Cout should both be 1. The native I/O suite runs with `blood test tests/io_tests.blood tests/io_lower_tests.blood` and covers invalid input, legacy project migration, XML geometry, bus ordering, memory images, stable round trips and HDL generation.

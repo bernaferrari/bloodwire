@@ -108,7 +108,7 @@ The implementation bounds the expanded circuit to 100,000 nodes, 1,000,000 combi
 
 ## Measuring the engine
 
-The fixtures in [sim_bench.blood](../sim_bench.blood) use the editor’s actual parts, wires, graph compiler and event queue. The Blood benchmark runner builds optimized native code. Timings exclude fixture construction, rendering, truth tables and file access.
+The fixtures in [sim_bench.blood](../benches/sim_bench.blood) use the editor’s actual parts, wires, graph compiler and event queue. The Blood benchmark runner builds optimized native code. Timings exclude fixture construction, rendering, truth tables and file access.
 
 | Workload | One measured iteration |
 | --- | --- |
@@ -144,12 +144,12 @@ work=$(mktemp -d)
 mkdir "$work/previous" "$work/current"
 for version in previous current; do
   echo 'Package { name: "loom", toolchain: "0.0.26" }' > "$work/$version/package.blood"
-  cp model.blood sim_bench.blood "$work/$version/"
+  cp src/model.blood benches/sim_bench.blood "$work/$version/"
 done
 for file in sim.blood sim_logic.blood sim_parts.blood sim_parts_tests.blood sim_tests.blood; do
   git show "32acdbf:$file" > "$work/previous/$file"
 done
-cp sim*.blood "$work/current/"
+cp src/sim*.blood tests/sim*_tests.blood "$work/current/"
 for version in previous current current previous previous current; do
   echo "$version"
   (cd "$work/$version" && blood bench -k sim_ --samples 16 --warmup-ms 200 --min-ms 200)
@@ -160,7 +160,7 @@ done
 
 The editor builds a spatial index of component bodies and notes for each routing pass. It keeps simple paths when they are clear. A blocked straight run first tries both sides of the obstruction. More complicated routes use a bounded search with a cost for turns. If the search cannot find a detour, the original path remains visible and editable. Manual bends take priority. The canvas, picking, connection preview and SVG exporter use the same obstacle rules.
 
-[The routing fixture](../route_bench.blood) has 512 wires and 1,152 parts. A buffer blocks the direct path of 128 wires. Each iteration builds the index and computes every route. It excludes fixture construction, drawing and simulation.
+[The routing fixture](../benches/route_bench.blood) has 512 wires and 1,152 parts. A buffer blocks the direct path of 128 wires. Each iteration builds the index and computes every route. It excludes fixture construction, drawing and simulation.
 
 ```sh
 blood bench -k route_sheet --samples 18 --warmup-ms 300 --min-ms 300
