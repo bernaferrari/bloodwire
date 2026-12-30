@@ -6,6 +6,7 @@
     "test": "blood test",
     "start": "blood run",
     "build": "mkdir -p out && blood build -o out/Bloodwire",
+    "screenshots": "pnpm build && bash docs/screenshots.sh",
     "build:mac": "pnpm build && pnpm bundle:mac",
     "bundle:mac": "pnpm icon && mkdir -p out/Bloodwire.app/Contents/MacOS out/Bloodwire.app/Contents/Resources && cp out/Bloodwire out/Bloodwire.app/Contents/MacOS/Bloodwire.next && mv -f out/Bloodwire.app/Contents/MacOS/Bloodwire.next out/Bloodwire.app/Contents/MacOS/Bloodwire && cp macos/Info.plist out/Bloodwire.app/Contents && cp out/Bloodwire.icns LICENSE out/Bloodwire.app/Contents/Resources && cp -R notices out/Bloodwire.app/Contents/Resources/ && codesign --force --sign - out/Bloodwire.app && codesign --verify --strict out/Bloodwire.app",
     "zip:mac": "pnpm build:mac && ditto -c -k --keepParent out/Bloodwire.app out/Bloodwire-macOS-$(uname -m).zip",

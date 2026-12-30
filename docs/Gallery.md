@@ -1,67 +1,65 @@
-# Earlier editor screenshots
+# Bloodwire screenshot gallery
 
-These screenshots show the 0.5 series. Bloodwire 0.6 has a new toolbar, icon and color themes. The [current guide](../README.md) covers the controls.
+These screenshots come from the native editor. Click a screenshot to see it at full size. Run `pnpm screenshots` from the repository root to rebuild the app and [capture these views](screenshots.sh).
 
-## Half adder
+[README](../README.md) · [Editor guide](Editor.md) · [Examples](Examples.md) · [Command line](CLI.md)
 
-![The half adder with A high, B low, Sum high and Carry low. The matching truth table row is highlighted.](images/editor.png)
+## Start with a working circuit
 
-## Try it
+![Half adder in the Blood theme, with Sum lit and Carry off](images/editor.png)
 
-![The Examples browser showing a working pixel heart and its clock](images/examples.png)
-
-## Follow a signal
-
-| Insert a gate on one branch | Find every pin on the signal |
+| Step the Pixel heart clock in Examples | Preview the five color themes |
 | --- | --- |
-| ![Quick add lists compatible gates and the pins that will connect](images/quick.png) | ![A drives both XOR and AND, with each branch highlighted](images/network.png) |
+| ![Pixel heart example and its clock controls](images/examples.png) | ![Color theme picker with Violet selected](images/themes.png) |
 
-![Two control wires crossing a bundle of four data bits in Parity monitor](images/tunnels.png)
+## Wire and inspect
 
-## Follow a signal
-
-![The signal debugger shows the current value, the reason for it and the pins that drive it](images/explain.png)
-
-## Edit a bus
-
-![The four-bit ALU with an editable row of bits and signed and unsigned readouts for A](images/bus.png)
-
-## Change a gate and test it
-
-| Replace a gate in place | Compare expected and observed outputs |
+| Insert a gate on a branch | Find every pin on the same signal |
 | --- | --- |
-| ![Compatible replacement gates and pin names](images/replacement.png) | ![A deliberately incorrect Sum expectation flagged on the first row](images/bench.png) |
+| ![Quick add filtered to parts compatible with a one-bit wire](images/quick.png) | ![Two highlighted branches from A to XOR and AND](images/network.png) |
+| **Trace Sum to its driver** | **Replace XOR while keeping its wires** |
+| ![Explain signal shows why Sum is high](images/explain.png) | ![Compatible replacement gates and pin names](images/replacement.png) |
 
-## Work with reusable chips
+In **Parity monitor**, two horizontal control wires pass under the data bus. Click a tunnel entrance to inspect the signal. A filled dot marks a connection.
 
-![Inspecting one of the two half adders while driving the parent full adder](images/live.png)
+![Four data lines cross two controls in Parity monitor](images/tunnels.png)
 
-## From a truth table to a working chip
+## Combine gates into chips
 
-| Edit the first output of a circuit | Label and color a reusable chip |
+| Generate gates from a truth table | Design a shared chip symbol |
 | --- | --- |
-| ![Truth table builder previewing the Sum output of a full adder](images/builder.png) | ![Preview of a half adder chip with named pins and six accent colors](images/chip.png) |
+| ![Three-input table with simplified expressions for both outputs](images/builder.png) | ![Half adder chip preview and six accent colors](images/chip.png) |
+| **Group cells on a Karnaugh map** | **Inspect one half adder inside a full adder** |
+| ![Full adder with maps of Sum and Cout](images/map.png) | ![Live chip view with the parent circuit inputs on the right](images/live.png) |
 
-## From a formula to a working chip
+## Work with buses
 
-| Inspect a Boolean function | Follow an eight-instruction program |
+Open **Four-bit ALU** and click A. The bit editor shows the signed and unsigned interpretations of the same four bits. Toggle **Use XOR** to switch the display from `5 + 3 = 8` to `5 XOR 3 = 6`.
+
+![Four-bit ALU with input A selected and the adder driving the display](images/bus.png)
+
+## Debug a circuit
+
+| Replay a failing test | Compare gate delays |
 | --- | --- |
-| ![Karnaugh map of the sum and carry functions of a full adder](images/map.png) | ![Tiny CPU timing trace with program counter, operand and accumulator buses](images/trace.png) |
+| ![Test bench flags the first Sum expectation](images/bench.png) | ![Gate timing for a half adder](images/timing.png) |
+| **Follow a CPU trace** | **Navigate a zoomed-in circuit** |
+| ![Tiny CPU with sixteen clock transitions](images/trace.png) | ![Overview in the lower right marks the visible area of Tiny CPU](images/overview.png) |
+| **Return to a recorded tick** | **Compare live RAM with its startup image** |
+| ![Tiny CPU restored to tick ten with later samples still visible](images/replay.png) | ![Memory viewer with hexadecimal words, range controls and search](images/memory.png) |
 
-## Debug a clocked circuit
+## Try a wiring puzzle
 
-![The overview locates a zoomed-in region of the Tiny CPU circuit](images/overview.png)
+Build XOR from four NAND gates. **Try row** applies a failing test input. The truth table updates as you connect each gate.
 
-| Replay from an earlier tick | Inspect memory |
+![Four NANDs puzzle with open pins and four input combinations](images/puzzle.png)
+
+## Connect to text and hardware
+
+| Send text through a ROM | Build a voter from VHDL |
 | --- | --- |
-| ![Trace retains future samples while the board shows tick 10](images/replay.png) | ![The memory editor shows startup and live words and the range controls](images/memory.png) |
+| ![Keyboard and terminal showing the uppercase output HELLO, BLOODWIRE!](images/terminal.png) | ![HDL editor with a VHDL voting circuit](images/vhdl.png) |
 
-## Work with bytes and hardware
+The [FPGA export](FPGA.md) panel assigns each input and output to a physical board pin. This example maps a full adder to three switches and two LEDs on a Basys 3.
 
-| Follow a pulse through gates | Connect a circuit to a board |
-| --- | --- |
-| ![Gate timing for a half adder](images/timing.png) | ![Physical pin mapping for a full adder](images/fpga.png) |
-
-## Five wiring puzzles
-
-![Four NANDs puzzle with open pins on the schematic and a four-row test panel](images/puzzle.png)
+![FPGA export with pin assignments for A, B, Cin, Sum and Cout](images/fpga.png)
