@@ -20,13 +20,13 @@ Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights 
 | Majority vote | Toggle any two inputs high. | Each pair feeds one AND gate. A three-input OR combines the votes. |
 | Temperature alarm | Compare D and 2, then switch the comparator to unsigned. | Signed D is −3, below 2. Unsigned D is 13, above 2. |
 | Both clock edges | Press S twice. | The upper counter advances on the first step. The lower one advances on the second. |
-| Parity monitor | Flip **Parity bit**, then try changing **Data**. | With **Enabled** on, **Error** lights when the parity bit differs from the XOR of the four data bits. The two control wires pass underneath all four data lines. |
+| Parity monitor | Flip **Parity bit**, then try changing **Data**. | With **Enabled** on, **Error** lights when the parity bit differs from the XOR of the four data bits. Each control wire bridges all four data lines. |
 
 The example clocks change level once per step. Two steps cover one rising edge and one falling edge. Select the clock to set low and high durations or an initial phase. Select a register, counter or RAM to change which [clock edge](Engine.md) it responds to.
 
 ### Reprogram Tiny CPU
 
-The **accumulator** is the four-bit register labeled **ACC** between the ALU and the display. It holds the result of the last instruction. The two other boxes marked **ACC** are a pair of tunnels. Together they route the register output back to the adder and XOR gate.
+The **accumulator** is the four-bit register labeled **ACC** between the ALU and the display. It holds the result of the last instruction. The wire across the top carries that result back to the adder and XOR gate. The bottom wire connects the **Run** clock to the register.
 
 ```mermaid
 flowchart LR
@@ -34,7 +34,7 @@ flowchart LR
     ALU -->|Next result| ACC["ACC register"]
     CLK["Run clock"] -->|Rising edge| ACC
     ACC --> HEX["Value display"]
-    ACC -->|Stored result via ACC tunnels| ALU
+    ACC -->|Feedback wire| ALU
 ```
 
 Try pausing after six ticks. The display reads `7` and the next operand is `8`. The adder has already computed `F`, but the register still holds `7`. Press **S** once. On that rising edge the register stores `F` and the display updates.
@@ -52,7 +52,7 @@ The **Operand** and **Use XOR** ROMs share the three-bit address from PC. A zero
 | 6 | XOR | A | F |
 | 7 | XOR | F | 0 |
 
-Try changing the operand at address 0 to two. After the fourth rising edge the adder wraps to zero. Click the wire to **Value** to highlight the feedback path through both **ACC** tunnels.
+Try changing the operand at address 0 to two. After the fourth rising edge the adder wraps to zero. Click the wire to **Value** to highlight the entire feedback path.
 
 ## Build gates from a truth table
 

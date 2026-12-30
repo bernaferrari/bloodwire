@@ -765,11 +765,11 @@ test "truth table opens at the live pattern and locate returns there without cha
     assert t.app.current_row()==210 && t.app.page==26 && t.app.traces.len()==before && !t.app.dirty
 }
 
-test "tunnel hover illuminates the endpoints on a compact native scene and follows a click" {
+test "bridge hover illuminates the endpoints on a compact native scene and follows a click" {
     let t=scene_session(example(14),1024.0,660.0)
     let root=t.rect("body/center/board")
-    let tunnels=tunnel_plan(board_nets(t.app),t.app.scale)
-    let b=tunnels[6][0]
+    let bridges=bridge_plan(board_nets(t.app),t.app.scale)
+    let b=bridges[6][0]
     let x=root.x+(b.center.x-b.radius).to_f32()
     let y=root.y+b.center.y.to_f32()
     t.send(.Move {x,y})

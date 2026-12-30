@@ -89,27 +89,26 @@ priv fn result(mut s: str, t: f64) {
     end(mut s)
 }
 
-// These two pairs of named tunnels carry signals across the board.
-// Use the same coordinate space as the moving 840 × 507.5 editor capture.
+// Animate direction markers along the real wires in the 840 × 507.5 capture.
 priv fn cpu_links(mut s: str,t: f64,cx: f64,z: f64) {
     let clock="#85d5ff"
     let feedback="#ffacb5"
-    let shift=0.0-t*42.0
     let opacity=ease(t,0.24,0.55)
+    let phase=(t*0.75)%1.0
+    let x=211.0+phase*293.0
+    let back=585.0-phase*231.0
     s.push("<g transform='translate(${cx-401.0*z} ${528.0-269.0*z}) scale($z)' opacity='$opacity'>")
     s.push("<g fill='none' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>")
-    s.push("<path stroke='$clock' d='M167.5 277 V253 H179'/>")
-    s.push("<path stroke='$feedback' d='M633 326 V337 H621'/>")
-    s.push("<g stroke-dasharray='5 6' stroke-dashoffset='$shift'>")
-    s.push("<path stroke='$clock' d='M251 381.8 H460'/>")
-    s.push("<path stroke='$feedback' d='M651 226.5 H656 Q663 226.5 663 219.5 V129 Q663 121 655 121 H277 Q269 121 269 129 V153 Q269 161 277 161 H287'/>")
+    s.push("<path stroke='$clock' d='M167.5 288 V264 H179'/>")
+    s.push("<path stroke='$feedback' d='M633 336 V348 H621'/>")
+    s.push("<g opacity='${std.num.min(1.0,std.num.min(phase,1.0-phase)*10.0)}'>")
+    s.push("<path stroke='$clock' transform='translate($x 394.5)' d='M-7 -5 L0 0 L-7 5 M2 -5 L9 0 L2 5'/>")
+    s.push("<path stroke='$feedback' transform='translate($back 155.7)' d='M7 -5 L0 0 L7 5 M-2 -5 L-9 0 L-2 5'/>")
     end(mut s)
-    s.push("<path stroke='$clock' d='M346 376 L354 381.8 L346 387.6 M357 376 L365 381.8 L357 387.6'/>")
-    s.push("<path stroke='$feedback' d='M478 115 L470 121 L478 127 M467 115 L459 121 L467 127'/>")
     end(mut s)
-    font(mut s,200.0,244.0,13.0,"CLOCK INPUT",clock,"middle",true)
-    font(mut s,618.0,356.0,13.0,"OUTPUT",feedback,"middle",true)
-    font(mut s,469.0,106.0,13.0,"ACCUMULATOR FEEDBACK",feedback,"middle",true)
+    font(mut s,200.0,255.0,13.0,"CLOCK INPUT",clock,"middle",true)
+    font(mut s,618.0,367.0,13.0,"OUTPUT",feedback,"middle",true)
+    font(mut s,469.0,137.0,13.0,"ACCUMULATOR FEEDBACK",feedback,"middle",true)
     end(mut s)
 }
 
@@ -219,9 +218,9 @@ test "checked values include the reset row" {
     assert film(18.5).contains("8-8.png")
 }
 
-test "Tiny CPU identifies the source and both named links at eighteen seconds" {
+test "Tiny CPU identifies the source and visible feedback loop at eighteen seconds" {
     let shot=film(18.0)
     assert shot.contains("CLOCK INPUT") && shot.contains("OUTPUT")
-    assert shot.contains("ACCUMULATOR FEEDBACK") && shot.contains("stroke-dashoffset")
+    assert shot.contains("ACCUMULATOR FEEDBACK") && !shot.contains("stroke-dashoffset")
     assert !film(21.0).contains("CLOCK INPUT")
 }

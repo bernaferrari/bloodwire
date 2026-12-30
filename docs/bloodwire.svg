@@ -23,8 +23,9 @@
   </g>
   <text x="189" y="171" fill="#fff7f5" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="700" font-size="68" letter-spacing="-3">Bloodwire</text>
   <g fill="none" stroke-linejoin="round" stroke-linecap="round">
-    <path d="M593 213 H720 V197 M720 177 V107 Q720 101 726 101 H797 M720 213 H780 M855 200 H1032" stroke="#939ab1" stroke-width="3"/>
-    <path d="M593 77 H797 M671 77 V181 Q671 187 677 187 H780 M855 89 H1032" stroke="#ff6272" stroke-width="4"/>
+    <path d="M593 213 H720 V107 Q720 101 726 101 H797 M720 213 H780 M855 200 H1032" stroke="#939ab1" stroke-width="3"/>
+    <path d="M710 187 C713 187 717 180 720 180 C723 180 727 187 730 187" stroke="#100e11" stroke-width="10"/>
+    <path d="M593 77 H797 M671 77 V181 Q671 187 677 187 H710 C713 187 717 180 720 180 C723 180 727 187 730 187 H780 M855 89 H1032" stroke="#ff6272" stroke-width="4"/>
     <circle cx="671" cy="77" r="5.5" fill="#ff6272"/><circle cx="720" cy="213" r="5" fill="#939ab1"/>
     <g stroke="#fff7f5" stroke-width="3">
       <path d="M773 59 Q808 89 773 119" fill="none"/>

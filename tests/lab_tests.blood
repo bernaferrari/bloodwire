@@ -67,14 +67,24 @@ test "lab parity enumerates all four bits of a bus" {
 
 test "lab CPU executes an eight-instruction program in a loop" {
     let p = example(8)
+    let c=p.sheets[0]
+    for part in c.parts { assert part.kind!="tunnel" }
+    let net=net_focus(c,13)
+    assert net.mask[3] && net.mask[6] && net.mask[13] && !net.mask[12]
+    assert c.parts[4].kind=="register" && c.parts[4].label=="ACC"
+    assert c.parts[8].kind=="hex" && c.wires[12].src==0 && c.wires[12].dst==4
+    for i in [3u64,6u64] {
+        let route=wire_route(p,c,c.wires[i])
+        assert route.count==6 && route.points[2].y< -100.0 && route.points[2].x>route.points[3].x
+    }
     let s = Sim {}
     settle(p, 0, mut s)
     let program: Vec<u64> = [1, 3, 7, 15, 0, 5, 15, 0]
     for i in 0..16 {
         tick(p, 0, mut s)
-        assert signal(s, 10, 0) == Signal { value: program[i % 8] }
+        assert signal(s, 8, 0) == Signal { value: program[i % 8] }
         tick(p, 0, mut s)
-        assert signal(s, 10, 0) == Signal { value: program[i % 8] }
+        assert signal(s, 8, 0) == Signal { value: program[i % 8] }
     }
 }
 

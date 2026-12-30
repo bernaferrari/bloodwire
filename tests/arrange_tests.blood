@@ -17,8 +17,12 @@ test "arranging every example preserves ports, indexed wiring and simulation wit
             }
         }
         for j in 0..c.wires.len() {
-            let w=c.wires[j].clone()
-            assert Wire { bend:p.sheets[0].wires[j].bend,..w }==p.sheets[0].wires[j]
+            let original=p.sheets[0].wires[j]
+            let w=c.wires[j]
+            // Tidy recomputes the routes. Undo below restores the exact bends.
+            assert w.manual.is_none()
+            assert w.src==original.src && w.pin==original.pin
+            assert w.dst==original.dst && w.slot==original.slot
         }
         assert io_validate(a.p)==""
         a.act("Undo")

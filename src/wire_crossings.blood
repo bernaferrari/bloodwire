@@ -3,11 +3,12 @@ namespace loom
 // Decorations are measured in the drawing's coordinate system (screen points
 // on the canvas, sheet units for print). The electrical route stays rectilinear.
 @derive(Copy)
-priv struct WireTunnel {
+priv struct WireBridge {
     segment:u64
     center:Pt
     radius:f64
     half_span:f64=0.0
+    height:f64=6.0
 }
 
 @derive(Copy)
@@ -19,15 +20,19 @@ priv struct CrossPost {
     wide:bool
 }
 
-// The lips bow toward the incoming leads. Their centers sit exactly at
-// the cut ends, independent of the number of lanes inside the tunnel.
-priv fn tunnel_lip(b:WireTunnel,right:bool,z:f64) -> [Pt;3] {
-    let dir=if right { -1.0 } else { 1.0 }
-    let x=b.center.x-dir*b.radius
+// Both renderers use the same two cubic shoulders. The horizontal middle
+// stretches over bundled lanes without increasing the height of the arch.
+priv fn bridge_profile(b:WireBridge) -> [Pt;8] {
+    let x=b.center.x
     let y=b.center.y
-    let h=std.num.clamp(4.5*z,3.0,6.0)
-    let dx=dir*h*0.46
-    [Pt {x:x+dx,y:y-h},Pt {x:x-dx,y},Pt {x:x+dx,y:y+h}]
+    let top=y-b.height
+    let step=(b.radius-b.half_span)/3.0
+    let left=x-b.radius
+    let right=x+b.radius
+    let a=x-b.half_span
+    let z=x+b.half_span
+    [Pt {x:left,y},Pt {x:left+step,y},Pt {x:a-step,y:top},Pt {x:a,y:top},
+     Pt {x:z,y:top},Pt {x:z+step,y:top},Pt {x:right-step,y},Pt {x:right,y}]
 }
 
 priv fn first_post(posts:Vec<CrossPost>,x:f64) -> u64 {
@@ -42,10 +47,10 @@ priv fn first_post(posts:Vec<CrossPost>,x:f64) -> u64 {
 
 // A single bounded route fits in one Blood canvas, even with a halo,
 // clearance, and 12 bends. Very dense runs keep the usual insulating gap.
-priv const MAX_TUNNELS:u64=48
-priv const TUNNEL_MIN_SCALE:f64=0.32
+priv const MAX_BRIDGES:u64=48
+priv const BRIDGE_MIN_SCALE:f64=0.32
 
-// Adjacent lanes share one pair of entrances. The clearance at either
+// Adjacent lanes share a bridge. The clearance at either
 // side depends on the zoom and the width of the thickest conductor.
 @derive(Copy)
 priv struct CrossingGroup {
@@ -54,32 +59,32 @@ priv struct CrossingGroup {
     room:f64
     wide:bool
 }
-priv fn finish_crossing(g:CrossingGroup,limit:f64,j:u64,y:f64,z:f64,mut tunnels:Vec<WireTunnel>) {
+priv fn finish_crossing(g:CrossingGroup,limit:f64,j:u64,y:f64,z:f64,mut bridges:Vec<WireBridge>) {
     let room=std.num.min(g.room,limit-g.last)-7.5*z
     let margin=std.num.min(room,if g.wide { 10.0*z } else { 8.75*z })
-    if margin<5.5*z || tunnels.len()>=MAX_TUNNELS { return }
+    if margin<5.5*z || bridges.len()>=MAX_BRIDGES { return }
     let half_span=(g.last-g.first)*0.5
-    tunnels.push(WireTunnel {segment:j,center:Pt {x:g.first+half_span,y},radius:half_span+margin,half_span})
+    bridges.push(WireBridge {segment:j,center:Pt {x:g.first+half_span,y},radius:half_span+margin,half_span,height:6.0*z})
 }
 
-priv fn scan_crossings(n:DrawNet,j:u64,posts:Vec<CrossPost>,z:f64,pitch:f64,mut work:u64,mut tunnels:Vec<WireTunnel>) {
+priv fn scan_crossings(n:DrawNet,j:u64,posts:Vec<CrossPost>,z:f64,pitch:f64,mut work:u64,mut bridges:Vec<WireBridge>) {
     let a=n.path.points[j-1]
     let b=n.path.points[j]
     if a.y!=b.y || (a.x-b.x).abs()<22.0*z { return }
     let left=std.num.min(a.x,b.x)
     let right=std.num.max(a.x,b.x)
-    let start=tunnels.len()
+    let start=bridges.len()
     let i=first_post(posts,left)
     let boundary=left
     let group=CrossingGroup {first:left,last:left,room:0.0,wide:false}
     let open=false
-    while i<posts.len() && posts[i].x<=right && tunnels.len()<MAX_TUNNELS {
+    while i<posts.len() && posts[i].x<=right && bridges.len()<MAX_BRIDGES {
         let x=posts[i].x
         let crosses=false
         let blocked=false
         let wide=n.bits>1
         // A shared vertical trunk may appear once per destination. A touch,
-        // a turn or a real tap here vetoes a tunnel at this position.
+        // a turn or a real tap here vetoes a bridge at this position.
         while i<posts.len() && posts[i].x==x {
             if work==0 { return }
             work-=1
@@ -92,7 +97,7 @@ priv fn scan_crossings(n:DrawNet,j:u64,posts:Vec<CrossPost>,z:f64,pitch:f64,mut 
         }
         if !crosses { continue }
         if open && (blocked || x-group.last>pitch) {
-            finish_crossing(group,x,j,a.y,z,mut tunnels)
+            finish_crossing(group,x,j,a.y,z,mut bridges)
             open=false
         }
         if blocked { boundary=x; continue }
@@ -104,23 +109,23 @@ priv fn scan_crossings(n:DrawNet,j:u64,posts:Vec<CrossPost>,z:f64,pitch:f64,mut 
             group.wide=group.wide || wide
         }
     }
-    if open { finish_crossing(group,right,j,a.y,z,mut tunnels) }
+    if open { finish_crossing(group,right,j,a.y,z,mut bridges) }
     if a.x>b.x {
-        let end=tunnels.len()
+        let end=bridges.len()
         for k in 0..(end-start)/2 {
-            let saved=tunnels[start+k]
-            tunnels[start+k]=tunnels[end-1-k]
-            tunnels[end-1-k]=saved
+            let saved=bridges[start+k]
+            bridges[start+k]=bridges[end-1-k]
+            bridges[end-1-k]=saved
         }
     }
 }
 
-priv fn tunnel_plan(nets:Vec<DrawNet>,scale:f64) -> Vec<Vec<WireTunnel>> {
-    let plan=Vec.filled<Vec<WireTunnel>>(nets.len(),[])
-    if scale<TUNNEL_MIN_SCALE || nets.len()<2 { return move plan }
+priv fn bridge_plan(nets:Vec<DrawNet>,scale:f64) -> Vec<Vec<WireBridge>> {
+    let plan=Vec.filled<Vec<WireBridge>>(nets.len(),[])
+    if scale<BRIDGE_MIN_SCALE || nets.len()<2 { return move plan }
     let posts:Vec<CrossPost>=[]
     let z=std.num.clamp(scale,0.55,1.4)
-    let pitch=std.num.max(25.0*z,GRID*2.0*scale)+0.001
+    let pitch=std.num.max(30.0*z,GRID*3.0*scale)+0.001
     for n in nets {
         for j in 1..n.path.count {
             let a=n.path.points[j-1]
@@ -144,18 +149,20 @@ priv fn tunnel_plan(nets:Vec<DrawNet>,scale:f64) -> Vec<Vec<WireTunnel>> {
     move plan
 }
 
-// A click on a continuous vertical lane follows it. Either mouth or the
-// dotted span between lanes picks the horizontal signal. Branches and
-// insertion still require one unambiguous driver at the contact point.
-priv fn tunnel_pick(nets:Vec<DrawNet>,plan:Vec<Vec<WireTunnel>>,point:Pt,fallback:u64) -> u64 {
+// The profile uses linear x spacing, so smoothstep gives the exact y at x.
+// A click on the raised conductor follows it, and the original intersection
+// still selects the vertical wire. The electrical routes stay unchanged.
+priv fn bridge_pick(nets:Vec<DrawNet>,plan:Vec<Vec<WireBridge>>,point:Pt,fallback:u64) -> u64 {
     for i in 0..nets.len() {
         for b in plan[i] {
             let dx=(point.x-b.center.x).abs()
-            let dy=(point.y-b.center.y).abs()
-            if dx>b.radius+2.0 || dy>6.0 { continue }
-            if (dx-b.radius).abs()<=2.0 { return i }
+            let dy=b.center.y-point.y
+            if dx>b.radius+2.0 || dy< -6.0 || dy>b.height+6.0 { continue }
+            let t=std.num.clamp((b.radius-dx)/(b.radius-b.half_span),0.0,1.0)
+            let distance=(dy-b.height*t*t*(3.0-2.0*t)).abs()
+            if distance<=1.5 { return i }
             let lane=NONE
-            let distance=6.001
+            let nearest=6.001
             for m in 0..nets.len() {
                 let path=nets[m].path
                 for k in 1..path.count {
@@ -163,14 +170,14 @@ priv fn tunnel_pick(nets:Vec<DrawNet>,plan:Vec<Vec<WireTunnel>>,point:Pt,fallbac
                     let q=path.points[k]
                     if p.x!=q.x || (p.x-b.center.x).abs()>b.half_span+0.001 { continue }
                     let d=(p.x-point.x).abs()
-                    if d<distance && between(b.center.y,p.y,q.y,0.0) {
+                    if d<nearest && between(point.y,p.y,q.y,0.0) {
                         lane=m
-                        distance=d
+                        nearest=d
                     }
                 }
             }
-            if lane==NONE || distance>std.num.max(dy,2.5) { return i }
-            return lane
+            if lane!=NONE && nearest<=distance { return lane }
+            if distance<=6.0 || dy.abs()<=6.0 { return i }
         }
     }
     fallback
@@ -178,23 +185,21 @@ priv fn tunnel_pick(nets:Vec<DrawNet>,plan:Vec<Vec<WireTunnel>>,point:Pt,fallbac
 
 // Use the already prepared screen paths. A pointer move needs neither
 // a second obstacle index nor another pass through off-screen wires.
-priv fn wire_under_cursor(a:Studio,nets:Vec<DrawNet>,plan:Vec<Vec<WireTunnel>>) -> u64 {
+priv fn wire_under_cursor(a:Studio,nets:Vec<DrawNet>,plan:Vec<Vec<WireBridge>>) -> u64 {
     let .Some(pt)=a.pointer_at else { return NONE }
     if a.wire!=NONE || a.drag!=.Idle || a.hand || a.link.id!=NONE || a.hover.id!=NONE ||
        a.tool!="" || a.modal!="" || in_map(a,pt) || a.scale<0.3 { return NONE }
-    let first=NONE
+    let hit=bridge_pick(nets,plan,pt,NONE)
+    if hit!=NONE { return hit }
     for i in 0..nets.len() {
         let path=nets[i].path
         for j in 1..path.count {
             let p=path.points[j-1]
             let q=path.points[j]
-            if !between(pt.x,p.x,q.x,6.0) || !between(pt.y,p.y,q.y,6.0) { continue }
-            if first!=NONE { return tunnel_pick(nets,plan,pt,first) }
-            first=i
-            break
+            if between(pt.x,p.x,q.x,6.0) && between(pt.y,p.y,q.y,6.0) { return i }
         }
     }
-    first
+    NONE
 }
 priv fn signal_hint(a:Studio,n:DrawNet) -> str {
     let c=a.p.sheets[a.sheet]

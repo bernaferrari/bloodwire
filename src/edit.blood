@@ -191,7 +191,7 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
             a.deselect()
             let line=a.find_wire(pt)
             if clicks>1 && line!=NONE && !unique_branch(a,pt,line) {
-                // The two levels of a tunnel can be closer than the window's
+                // The two levels of a bridge can be closer than the window's
                 // double-click tolerance. Changing levels only selects a wire.
                 if prior_wire!=NONE && line!=prior_wire {
                     select_wire(mut a,line)

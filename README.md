@@ -33,6 +33,8 @@ Blood is the default red theme. The editor remembers your choice across projects
 
 Click the wire from **A** to **XOR**. The inspector lists both gates that read A. Select **Sum** and press **E** to [trace its value](docs/Signals.md) back through XOR to the inputs.
 
+A filled dot joins wires. A curved bridge lets one signal cross another without connecting. In [Parity monitor](docs/Gallery.md#wire-and-inspect), each control wire crosses four data lines in one long bridge.
+
 | One input drives two gates | Why Sum is high |
 | --- | --- |
 | ![The selected branch to XOR is gold and the other branch to AND is mint](docs/images/network.png) | ![Explain signal shows the XOR calculation for Sum and links to its driver](docs/images/explain.png) |
@@ -49,9 +51,9 @@ Choose **Project → Build from truth table** and edit the output bits. Bloodwir
 
 Open **Examples → Tiny CPU** and press **S** to advance one tick. **ACC** is short for **accumulator**. The register just to the right of the ALU holds the four-bit result. The **Value** display shows that number in hexadecimal.
 
-**Why does ACC appear three times?** The other two **ACC** boxes are [tunnels](docs/Examples.md#reprogram-tiny-cpu), the two ends of a hidden wire. Click the wire going into **Value** to highlight the whole path, including the branches on the left that feed the adder and XOR gate. The two **CLK** boxes carry the clock signal the same way.
+Click the wire to **Value**. The highlighted path loops across the top of the board, carrying the stored result back to the adder and XOR gate for the [next instruction](docs/Examples.md#reprogram-tiny-cpu). The **Run** clock drives the program counter and follows the bottom wire to **ACC**.
 
-![Tiny CPU after sixteen clock transitions with the program counter, operand and accumulator waveforms beside the circuit](docs/images/trace.png)
+![Tiny CPU with the accumulator feedback wire across the top, the clock wire along the bottom and sixteen ticks in Trace](docs/images/trace.png)
 
 Watch the first four rising edges. The CPU adds `1`, `2`, `4` and `8`, so the display goes from `0` to `1`, `3`, `7` and `F`. The fifth instruction computes `F XOR F`, bringing the display back to `0`. Press **Shift+S** to step back one tick or **Shift-click** a waveform to [restore a recorded sample](docs/Rewind.md).
 

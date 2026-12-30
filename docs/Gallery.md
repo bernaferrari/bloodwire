@@ -20,9 +20,9 @@ These screenshots come from the native editor. Click a screenshot to see it at f
 | **Trace Sum to its driver** | **Replace XOR while keeping its wires** |
 | ![Explain signal shows why Sum is high](images/explain.png) | ![Compatible replacement gates and pin names](images/replacement.png) |
 
-In **Parity monitor**, two horizontal control wires pass under the data bus. Click a tunnel entrance to inspect the signal. A filled dot marks a connection.
+In **Parity monitor**, each horizontal control wire bridges all four data lines. Click the raised wire to inspect the control signal or a vertical wire below it to inspect one data bit.
 
-![Four data lines cross two controls in Parity monitor](images/tunnels.png)
+![Two long bridges carry Enabled and Parity bit over four data lines](images/bridges.png)
 
 ## Combine gates into chips
 

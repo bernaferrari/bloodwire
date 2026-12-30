@@ -315,19 +315,29 @@ priv fn between(x: f64, l: f64, r: f64, d: f64) -> bool {
     std.num.min(l,r)-d <= x && x <= std.num.max(l,r)+d
 }
 pub fn Studio.find_wire(a: Studio, pt: Pt) -> u64 {
-    let wires = a.p.sheets[a.sheet].wires
-    let tol = 6.0/a.scale
+    // Broad phase on cached electrical routes. Only build the crossing plan
+    // near a horizontal run that could have risen into the hit area.
     let index=route_fallback(a)
     let first=NONE
-    for i in 0..wires.len() {
-        if !wire_hit(a,i,pt,tol,index) { continue }
-        if first==NONE { first=i; continue }
-        if a.scale<TUNNEL_MIN_SCALE { return first }
-        // Only overlapping hit areas need the on-screen crossing geometry.
+    let tol=6.0/a.scale
+    let reach=tol+6.0*std.num.clamp(a.scale,0.55,1.4)/a.scale
+    let candidate=false
+    for i in 0..a.p.sheets[a.sheet].wires.len() {
+        if !route_near(a,i,pt,reach) { continue }
+        let path=route_at(a,i,index)
+        for j in 1..path.count {
+            let p=path.points[j-1]
+            let q=path.points[j]
+            if !between(pt.x,p.x,q.x,tol) { continue }
+            if p.y==q.y && pt.y>=p.y-reach && pt.y<=p.y+tol { candidate=true }
+            if first==NONE && between(pt.y,p.y,q.y,tol) { first=i }
+        }
+    }
+    if candidate && a.scale>=BRIDGE_MIN_SCALE {
         let nets=board_nets(a)
-        let plan=tunnel_plan(nets,a.scale)
-        let choice=tunnel_pick(nets,plan,a.screen(pt),NONE)
-        return if choice==NONE { first } else { nets[choice].wire }
+        let plan=bridge_plan(nets,a.scale)
+        let choice=bridge_pick(nets,plan,a.screen(pt),NONE)
+        if choice!=NONE { return nets[choice].wire }
     }
     first
 }

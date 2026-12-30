@@ -150,17 +150,17 @@ priv fn wire_length(p: Pt, q: Pt) -> f64 { (p.x-q.x).abs()+(p.y-q.y).abs() }
 
 priv fn canvas_point(p:Pt) -> ui.canvas.Pt { ui.canvas.Pt.new(p.x.to_f32(),p.y.to_f32()) }
 
-// Stop the horizontal lead at each tunnel entrance. Neither drawing order
-// nor selection can put a hidden run on top of a continuous one.
-priv fn paint_route(mut c:ui.canvas.Ctx,n:DrawNet,tunnels:Vec<WireTunnel>,corner:f64,st:ui.canvas.StrokeStyle) {
+// Reserve each span here. The bridge pass lays the continuous arch
+// over both wire layers, regardless of drawing order or selection.
+priv fn paint_route(mut c:ui.canvas.Ctx,n:DrawNet,bridges:Vec<WireBridge>,corner:f64,st:ui.canvas.StrokeStyle) {
     let r=n.path
     if r.count<2 { return }
     let head=canvas_point(r.points[0])
     let next=0u64
     for j in 1..r.count {
         let p=r.points[j]
-        while next<tunnels.len() && tunnels[next].segment==j {
-            let b=tunnels[next]
+        while next<bridges.len() && bridges[next].segment==j {
+            let b=bridges[next]
             let d=if p.x>r.points[j-1].x { b.radius } else { -b.radius }
             c.line(head,canvas_point(Pt {x:b.center.x-d,y:p.y}),st)
             head=canvas_point(Pt {x:b.center.x+d,y:p.y})
@@ -180,12 +180,12 @@ priv fn paint_route(mut c:ui.canvas.Ctx,n:DrawNet,tunnels:Vec<WireTunnel>,corner
     }
 }
 
-priv fn over_tunnel(tunnels:Vec<WireTunnel>,segment:u64,x:f32,pad:f64) -> bool {
-    for b in tunnels { if b.segment==segment && (b.center.x-x.to_f64()).abs()<b.radius+pad { return true } }
+priv fn over_bridge(bridges:Vec<WireBridge>,segment:u64,x:f32,pad:f64) -> bool {
+    for b in bridges { if b.segment==segment && (b.center.x-x.to_f64()).abs()<b.radius+pad { return true } }
     false
 }
 
-priv fn route_arrow(mut c: ui.canvas.Ctx, r: WireRoute, ink: u32,tunnels:Vec<WireTunnel>) {
+priv fn route_arrow(mut c: ui.canvas.Ctx, r: WireRoute, ink: u32,bridges:Vec<WireBridge>) {
     let j=r.count
     while j>1 {
         j-=1
@@ -198,7 +198,7 @@ priv fn route_arrow(mut c: ui.canvas.Ctx, r: WireRoute, ink: u32,tunnels:Vec<Wir
         let y=(b.y-a.y)/d
         let tx=(b.x-x*z).to_f32()
         let ty=(b.y-y*z).to_f32()
-        if over_tunnel(tunnels,j,tx,7.0) { continue }
+        if over_bridge(bridges,j,tx,7.0) { continue }
         for sign in [-1.0f32,1.0f32] {
             line(mut c,tx,ty,tx-x.to_f32()*6.0+y.to_f32()*sign*5.0,ty-y.to_f32()*6.0+x.to_f32()*sign*5.0,stroke(ink,2.5))
         }
@@ -296,21 +296,26 @@ priv fn wire_style(n:DrawNet,z:f32) -> ui.canvas.StrokeStyle {
     st
 }
 
-priv fn paint_mouths(scheme: Scheme, mut v:ui.View<Msg>,size:ui.Size,n:DrawNet,spans:Vec<WireTunnel>,i:u64,z:f32) {
-    let weight=std.num.clamp((if n.bits>1 { 2.5f32 } else { 2.0f32 })*z,1.4,3.4)
+priv fn paint_bridge(mut c:ui.canvas.Ctx,b:WireBridge,st:ui.canvas.StrokeStyle) {
+    let p=bridge_profile(b)
+    c.cubic_bezier(canvas_point(p[0]),canvas_point(p[1]),canvas_point(p[2]),canvas_point(p[3]),st)
+    if b.half_span>0.0 { c.line(canvas_point(p[3]),canvas_point(p[4]),st) }
+    c.cubic_bezier(canvas_point(p[4]),canvas_point(p[5]),canvas_point(p[6]),canvas_point(p[7]),st)
+}
+
+priv fn paint_bridges(scheme: Scheme, mut v:ui.View<Msg>,size:ui.Size,n:DrawNet,spans:Vec<WireBridge>,i:u64,z:f32) {
     let from=0u64
     while from<spans.len() {
-        let end=std.num.min(spans.len(),from+30)
-        v.canvas("mouth$i-$from",size) { mut c,_ =>
+        // At most three strokes per layer, three layers per bridge.
+        let end=std.num.min(spans.len(),from+24)
+        v.canvas("bridges$i-$from",size) { mut c,_ =>
+            // A round mask would cut gaps into the two straight leads.
+            let clear=ui.canvas.StrokeStyle {ink:color(scheme.canvas),width:wire_clearance(n,z),caps:0}
             for j in from..end {
                 let b=spans[j]
-                for right in [false,true] {
-                    let p=tunnel_lip(b,right,z.to_f64())
-                    let mid=canvas_point(Pt {x:b.center.x+if right { b.radius } else { -b.radius },y:b.center.y})
-                    c.quad_bezier(canvas_point(p[0]),canvas_point(p[1]),canvas_point(p[2]),stroke(scheme.canvas,weight+2.8))
-                    c.line(mid.translate(if right { 3.0 } else { -3.0 },0.0),mid,stroke(n.ink,wire_thickness(n,z)))
-                    c.quad_bezier(canvas_point(p[0]),canvas_point(p[1]),canvas_point(p[2]),stroke(n.ink,weight))
-                }
+                paint_bridge(mut c,b,clear)
+                if n.live || n.active { paint_bridge(mut c,b,wire_halo(n,z)) }
+                paint_bridge(mut c,b,wire_style(n,z))
             }
         }
         from=end
@@ -318,7 +323,7 @@ priv fn paint_mouths(scheme: Scheme, mut v:ui.View<Msg>,size:ui.Size,n:DrawNet,s
 }
 
 // A picked wire stays in front of its siblings even when several branches
-// share the exact same lead. Insulated tunnels are layered independently.
+// share the exact same lead. Insulated bridges are layered independently.
 priv fn stroke_order(nets:Vec<DrawNet>) -> Vec<u64> {
     let order=Vec.with_capacity<u64>(nets.len())
     for i in 0..nets.len() { if !nets[i].active { order.push(i) } }
@@ -333,8 +338,8 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
     if nets.is_empty() { return }
     let z=std.num.clamp(a.scale.to_f32(),0.55,2.0)
     let corner=7.5*std.num.clamp(a.scale,0.55,1.4)
-    let tunnels=tunnel_plan(nets,a.scale)
-    let pointed=wire_under_cursor(a,nets,tunnels)
+    let bridges=bridge_plan(nets,a.scale)
+    let pointed=wire_under_cursor(a,nets,bridges)
     if pointed!=NONE {
         let driver=nets[pointed].driver
         for i in 0..nets.len() {
@@ -346,17 +351,6 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
         if help=="" && a.toast=="" { help=signal_hint(a,nets[pointed]) }
     }
     let order=stroke_order(nets)
-    for i in order {
-        if tunnels[i].is_empty() { continue }
-        v.canvas("guide$i",size) { mut c,_ =>
-            let net=nets[i]
-            let st=ui.canvas.StrokeStyle {ink:tint(net.ink,if net.active { 0.8 } else { 0.46 }),width:std.num.max(1.15f32,wire_thickness(net,z)*0.58),caps:1|ui.CAP_DASH,dash_period:6.0,dash_duty:0.32}
-            for b in tunnels[i] {
-                let y=b.center.y.to_f32()
-                line(mut c,(b.center.x-b.radius).to_f32(),y,(b.center.x+b.radius).to_f32(),y,st)
-            }
-        }
-    }
     let from=0u64
     while from<order.len() {
         let end=from
@@ -364,7 +358,7 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
         while end<order.len() {
             let i=order[end]
             let n=nets[i]
-            let runs=2*std.num.max(2u64,n.path.count)-3+tunnels[i].len()
+            let runs=2*std.num.max(2u64,n.path.count)-3+bridges[i].len()
             let strokes=if n.live || n.active { runs*3 } else { runs*2 }
             if end>from && budget+strokes>248 { break }
             budget+=strokes
@@ -374,15 +368,15 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
             for j in from..end {
                 let i=order[j]
                 let net=nets[i]
-                paint_route(mut c,net,tunnels[i],corner,stroke(a.scheme.canvas,wire_clearance(net,z)))
-                if net.live || net.active { paint_route(mut c,net,tunnels[i],corner,wire_halo(net,z)) }
-                paint_route(mut c,net,tunnels[i],corner,wire_style(net,z))
+                paint_route(mut c,net,bridges[i],corner,stroke(a.scheme.canvas,wire_clearance(net,z)))
+                if net.live || net.active { paint_route(mut c,net,bridges[i],corner,wire_halo(net,z)) }
+                paint_route(mut c,net,bridges[i],corner,wire_style(net,z))
             }
         }
         from=end
     }
     for i in order {
-        if !tunnels[i].is_empty() { paint_mouths(a.scheme,mut v,size,nets[i],tunnels[i],i,z) }
+        if !bridges[i].is_empty() { paint_bridges(a.scheme,mut v,size,nets[i],bridges[i],i,z) }
     }
     // Keep branch dots, direction arrows and bus slashes above shared leads.
     from=0
@@ -391,10 +385,10 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
             for j in from..std.num.min(order.len(),from+48) {
                 let i=order[j]
                 let net=nets[i]
-                if net.active { route_arrow(mut c,net.path,net.ink,tunnels[i]) }
+                if net.active { route_arrow(mut c,net.path,net.ink,bridges[i]) }
                 if show_bus_mark(net,z) {
                     let pt=bus_location(net)
-                    if !over_tunnel(tunnels[i],1,pt.x,12.0) {
+                    if !over_bridge(bridges[i],1,pt.x,12.0) {
                         line(mut c,pt.x-3.0,pt.y+6.0,pt.x+3.0,pt.y-6.0,stroke(a.scheme.canvas,4.0))
                         line(mut c,pt.x-3.0,pt.y+6.0,pt.x+3.0,pt.y-6.0,stroke(net.ink,1.85))
                     }
@@ -420,7 +414,7 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
         let net=nets[i]
         if show_bus_mark(net,z) {
             let pt=bus_location(net)
-            if !over_tunnel(tunnels[i],1,pt.x,12.0) {
+            if !over_bridge(bridges[i],1,pt.x,12.0) {
                 caption(mut v,"bits$i",pt.x+5.0,pt.y-15.0,"${net.bits}",11.5,net.ink,ui.FACE_MONO)
             }
         }

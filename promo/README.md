@@ -1,6 +1,6 @@
 # Bloodwire benchmark film
 
-[The 32-second edit](film/cut.blood) shows three clocked circuits. The Tiny CPU shot at 0:18 follows the Run clock to the program counter and accumulator. The dashed paths show which pairs of named tunnels share a signal. The four-bit accumulator feeds both the hexadecimal display and the next calculation.
+[The 32-second edit](film/cut.blood) shows three clocked circuits. The Tiny CPU shot at 0:18 follows the Run clock to the program counter and accumulator. Blue arrows follow the clock wire along the bottom of the board. Red arrows follow the feedback wire across the top. The four-bit accumulator feeds both the hexadecimal display and the next calculation.
 
 ## What was measured
 

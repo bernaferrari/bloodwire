@@ -57,34 +57,31 @@ priv fn svg_crossing(vertical_first:bool) -> Project {
     ],wires:move wires}]}
 }
 
-test "SVG tunnels leave the vertical stroke intact in either wire order" {
+test "SVG bridges leave the vertical stroke intact in either wire order" {
     for reverse in [false,true] {
         let p=svg_crossing(reverse)
         let s=Sim {}
         settle(p,0,mut s)
         let svg=schematic_svg(p,0,s)
         let which=if reverse { "1" } else { "0" }
-        let layers=svg.split("<g id='tunnels-$which' data-bits='4'>")
+        let layers=svg.split("<g id='bridges-$which' data-bits='4'>")
         assert layers.len()==2
-        let bottom=layers[0].split("<g id='wire-0'")
-        assert bottom[0].contains("id='guide-$which'")
-        assert bottom[0].contains("stroke-dasharray='2 4' opacity='0.4'")
+        assert !svg.contains("id='guide-") && !svg.contains("opacity='0.4'")
         assert layers[0].contains("id='wire-0'") && layers[0].contains("id='wire-1'")
         assert layers[0].contains("M0 -160 V160")
         assert layers[0].contains("M-208 0 H") && !layers[0].contains("M-208 0 H208")
         assert !layers[0].contains("id='part-")
-        let tunnel=layers[1].split("</g>")[0]
-        assert tunnel.split(" Q").len()==5
-        assert tunnel.contains("M-13 0 H-10 M13 0 H10") && !tunnel.contains(" C")
-        assert tunnel.contains("stroke='#c31537' stroke-width='4.5'")
-        assert tunnel.contains("stroke='white' stroke-width='5'")
-        assert tunnel.contains("stroke='#c31537' stroke-width='2.5'")
+        let bridge=layers[1].split("</g>")[0]
+        assert bridge.split(" C").len()==5
+        assert bridge.contains("M-10 0 C") && bridge.contains("0 -6 C") && bridge.contains(" 10 0'")
+        assert bridge.contains("stroke='#c31537' stroke-width='4.5'")
+        assert bridge.contains("stroke='white' stroke-width='9' stroke-linecap='butt'")
         assert layers[1].contains(">4 b</text>") && layers[1].contains("id='part-0'")
         assert !svg.contains("r='4' fill=")
     }
 }
 
-test "SVG single-bit tunnels follow a low signal with slim lips" {
+test "SVG single-bit bridges follow a low signal at full wire width" {
     let p=svg_crossing(false)
     p.sheets[0].parts[0].bits=1
     p.sheets[0].parts[0].value=0
@@ -92,17 +89,17 @@ test "SVG single-bit tunnels follow a low signal with slim lips" {
     let s=Sim {}
     settle(p,0,mut s)
     let svg=schematic_svg(p,0,s)
-    let layers=svg.split("<g id='tunnels-0' data-bits='1'>")
+    let layers=svg.split("<g id='bridges-0' data-bits='1'>")
     assert layers.len()==2
-    let tunnel=layers[1].split("</g>")[0]
-    assert tunnel.contains("stroke='#536578' stroke-width='2'")
-    assert !tunnel.contains("stroke-dasharray")
+    let bridge=layers[1].split("</g>")[0]
+    assert bridge.contains("stroke='#536578' stroke-width='2.25'")
+    assert !bridge.contains("stroke-dasharray")
 }
 
-test "SVG carries a bus through one tunnel beneath three close vertical wires" {
+test "SVG carries a bus through one bridge over three close vertical wires" {
     let p=svg_crossing(false)
-    // Bring the width label close to the left lip, but more than
-    // 16pt from the center of the group. It should clear the whole tunnel.
+    // Bring the width label close to the left shoulder, but more than
+    // 16pt from the center of the group. It should clear the whole bridge.
     p.sheets[0].parts[0].x=-96.0
     for x in [-8.0f64,8.0] {
         let src=p.sheets[0].parts.len()
@@ -114,19 +111,16 @@ test "SVG carries a bus through one tunnel beneath three close vertical wires" {
     let s=Sim {}
     settle(p,0,mut s)
     let svg=schematic_svg(p,0,s)
-    let layers=svg.split("<g id='tunnels-0' data-bits='4'>")
+    let layers=svg.split("<g id='bridges-0' data-bits='4'>")
     assert layers.len()==2
     assert layers[0].contains("H-8 V96") && layers[0].contains("H8 V96")
     assert layers[0].contains("M0 -160 V160")
-    let guides=layers[0].split("<path id='guide-0' ")
-    assert guides.len()==2
-    let guide=guides[1].split("/>")[0]
-    assert guide.split(" H").len()==2 && guide.contains("stroke='#c31537'")
-    let tunnel=layers[1].split("</g>")[0]
-    // One pair of quadratic lips in each of the two strokes.
-    assert tunnel.split(" Q").len()==5
-    assert tunnel.contains("stroke='white' stroke-width='5'")
-    assert tunnel.contains("stroke='#c31537' stroke-width='2.5'")
+    let bridge=layers[1].split("</g>")[0]
+    assert bridge.split(" C").len()==5
+    assert bridge.contains("M-18 0 C") && bridge.contains("-8 -6 H8 C")
+    assert bridge.contains("stroke='white' stroke-width='9'")
+    assert bridge.contains("stroke='#c31537' stroke-width='4.5'")
+    assert !bridge.contains("stroke-dasharray")
     assert !svg.contains(">4 b</text>")
 }
 
@@ -135,32 +129,33 @@ test "SVG crossing gaps follow forward and reverse runs without shortcuts throug
     for point in [Pt {x:0.0,y:8.0},Pt {x:160.0,y:8.0},Pt {x:160.0,y:56.0},Pt {x:0.0,y:56.0}] {
         route_point(mut path,point)
     }
-    let tunnels:Vec<WireTunnel>=[
-        WireTunnel {segment:1,center:Pt {x:40.0,y:8.0},radius:5.0},
-        WireTunnel {segment:1,center:Pt {x:100.0,y:8.0},radius:5.0},
-        WireTunnel {segment:3,center:Pt {x:100.0,y:56.0},radius:8.0},
-        WireTunnel {segment:3,center:Pt {x:40.0,y:56.0},radius:6.0},
+    let bridges:Vec<WireBridge>=[
+        WireBridge {segment:1,center:Pt {x:40.0,y:8.0},radius:5.0},
+        WireBridge {segment:1,center:Pt {x:100.0,y:8.0},radius:5.0},
+        WireBridge {segment:3,center:Pt {x:100.0,y:56.0},radius:8.0},
+        WireBridge {segment:3,center:Pt {x:40.0,y:56.0},radius:6.0},
     ]
     assert svg_wire_path(path,[])=="M0 8 H160 V56 H0"
-    assert svg_wire_path(path,tunnels)=="M0 8 H35 M45 8 H95 M105 8 H160 V56 H108 M92 56 H46 M34 56 H0"
-    let lips=svg_tunnel_lips(tunnels)
-    assert lips.split(" Q").len()==9
-    assert svg_tunnel_guides(tunnels)=="M35 8 H45 M95 8 H105 M92 56 H108 M34 56 H46"
+    assert svg_wire_path(path,bridges)=="M0 8 H35 M45 8 H95 M105 8 H160 V56 H108 M92 56 H46 M34 56 H0"
+    let arches=svg_bridge_path(bridges)
+    assert arches.split(" C").len()==9 && arches.split("M").len()==5
+    assert arches.contains("M35 8 C") && arches.contains("M92 56 C")
+    assert svg_bridge_path([])==""
     let net=DrawNet {path:move path,driver:DriverPin {src:0,pin:0},bits:8,first:true,junction:.None}
     let label=""
-    svg_bus_label(mut label,net,tunnels,"#123456")
+    svg_bus_label(mut label,net,bridges,"#123456")
     assert label==""
     svg_bus_label(mut label,net,[],"#123456")
     assert label.contains(">8 b</text>")
 }
 
-test "SVG junction dots follow all wires and tunnels and precede symbols" {
+test "SVG junction dots follow all wires and bridges and precede symbols" {
     let p=example(0)
     let s=Sim {}
     settle(p,0,mut s)
     let svg=schematic_svg(p,0,s)
     let dot=svg.split("<circle cx='112' cy='0' r='4'")
     assert dot.len()>=2 && dot[0].contains("id='wire-5'")
-    assert !dot[0].contains("id='part-0'") && !dot[1].contains("id='tunnels-")
+    assert !dot[0].contains("id='part-0'") && !dot[1].contains("id='bridges-")
     assert svg.contains("<circle cx='192' cy='192' r='4'")
 }

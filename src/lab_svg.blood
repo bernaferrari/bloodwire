@@ -53,7 +53,7 @@ priv fn svg_name(p: Project, a: Part) -> str {
 
 // Keep all straight runs orthogonal. The plan follows source-to-sink
 // order, including horizontal segments that travel from right to left.
-priv fn svg_wire_path(route:WireRoute,tunnels:Vec<WireTunnel>) -> str {
+priv fn svg_wire_path(route:WireRoute,bridges:Vec<WireBridge>) -> str {
     if route.count==0 { return "" }
     let origin=route.points[0]
     let path="M${svg_number(origin.x)} ${svg_number(origin.y)}"
@@ -65,8 +65,8 @@ priv fn svg_wire_path(route:WireRoute,tunnels:Vec<WireTunnel>) -> str {
             path.push(" V${svg_number(pt.y)}")
             continue
         }
-        while at<tunnels.len() && tunnels[at].segment==j {
-            let b=tunnels[at]
+        while at<bridges.len() && bridges[at].segment==j {
+            let b=bridges[at]
             let dx=if pt.x>prev.x { b.radius } else { -b.radius }
             path.push(" H${svg_number(b.center.x-dx)} M${svg_number(b.center.x+dx)} ${svg_number(pt.y)}")
             at+=1
@@ -76,53 +76,34 @@ priv fn svg_wire_path(route:WireRoute,tunnels:Vec<WireTunnel>) -> str {
     move path
 }
 
-priv fn svg_tunnel_guides(tunnels:Vec<WireTunnel>) -> str {
+priv fn svg_bridge_path(bridges:Vec<WireBridge>) -> str {
     let path=""
-    for b in tunnels {
+    for b in bridges {
+        let p=bridge_profile(b)
         if !path.is_empty() { path.push(" ") }
-        path.push("M${svg_number(b.center.x-b.radius)} ${svg_number(b.center.y)} H${svg_number(b.center.x+b.radius)}")
-    }
-    move path
-}
-
-// Restore the last few points of each lead after clearing around the lips.
-// Keep the contact as wide as its wire, including on a multi-bit bus.
-priv fn svg_tunnel_leads(tunnels:Vec<WireTunnel>) -> str {
-    let path=""
-    for b in tunnels {
-        let left=b.center.x-b.radius
-        let right=b.center.x+b.radius
-        let y=svg_number(b.center.y)
-        if !path.is_empty() { path.push(" ") }
-        path.push("M${svg_number(left-3.0)} $y H${svg_number(left)} M${svg_number(right+3.0)} $y H${svg_number(right)}")
-    }
-    move path
-}
-
-priv fn svg_tunnel_lips(tunnels:Vec<WireTunnel>) -> str {
-    let path=""
-    for b in tunnels {
-        for right in [false,true] {
-            let lip=tunnel_lip(b,right,1.0)
-            if !path.is_empty() { path.push(" ") }
-            path.push("M${svg_number(lip[0].x)} ${svg_number(lip[0].y)}")
-            path.push(" Q${svg_number(lip[1].x)} ${svg_number(lip[1].y)}")
-            path.push(" ${svg_number(lip[2].x)} ${svg_number(lip[2].y)}")
+        path.push("M${svg_number(p[0].x)} ${svg_number(p[0].y)}")
+        for offset in [0u64,4u64] {
+            if offset==4 && b.half_span>0.0 { path.push(" H${svg_number(p[4].x)}") }
+            path.push(" C")
+            for j in offset+1..offset+4 {
+                if j>offset+1 { path.push(" ") }
+                path.push("${svg_number(p[j].x)} ${svg_number(p[j].y)}")
+            }
         }
     }
     move path
 }
 
-// The width label is centered 26pt from its driver. Leave the tunnel
+// The width label is centered 26pt from its driver. Leave the bridge
 // unobstructed when the first horizontal run crosses another signal there.
-priv fn svg_bus_label(mut doc:str,n:DrawNet,tunnels:Vec<WireTunnel>,ink:str) {
+priv fn svg_bus_label(mut doc:str,n:DrawNet,bridges:Vec<WireBridge>,ink:str) {
     if !n.first || n.bits<=1 || n.path.count<2 { return }
     let start=n.path.points[0]
     let end=n.path.points[1]
     let span=end.x-start.x
     if start.y!=end.y || span.abs()<54.0 { return }
     let x=start.x+if span>0.0 { 26.0 } else { -26.0 }
-    for b in tunnels {
+    for b in bridges {
         if b.segment!=1 { break }
         if (b.center.x-x).abs()<=b.radius+16.0 { return }
     }
@@ -134,34 +115,20 @@ priv fn svg_wire_ink(p:Project,c:Circuit,w:Wire,bits:u64,v:Signal) -> str {
     if bits==width(p,c.parts[w.dst],false,w.slot) { svg_ink(v) } else { "#9b2186" }
 }
 
-@derive(Copy, Eq)
-priv enum SvgLayer { Guide, Wire, Lips }
-
-priv fn svg_net(mut doc:str,p:Project,c:Circuit,s:Sim,n:DrawNet,tunnels:Vec<WireTunnel>,layer:SvgLayer) {
-    if n.path.count==0 || (layer!=.Wire && tunnels.is_empty()) { return }
+priv fn svg_net(mut doc:str,p:Project,c:Circuit,s:Sim,n:DrawNet,bridges:Vec<WireBridge>,raised:bool) {
+    if n.path.count==0 || (raised && bridges.is_empty()) { return }
     let index=n.wire
     let v=signal(s,n.driver.src,n.driver.pin)
     let bits=n.bits
     let ink=svg_wire_ink(p,c,c.wires[index],bits,v)
-    if layer==.Guide {
-        let path=svg_tunnel_guides(tunnels)
-        let thick=if bits>1 { "2" } else { "1.5" }
-        doc.push("<path id='guide-$index' d='$path' fill='none' stroke='$ink' stroke-width='$thick' stroke-dasharray='2 4' opacity='0.4'/>\n")
-        return
-    }
-    let lips=layer==.Lips
     let width=if bits>1 { "4.5" } else if v.known && v.value!=0 { "3" } else { "2.25" }
-    let thick=if lips { if bits>1 { "2.5" } else { "2" } } else { width }
-    let dash=if lips { "" } else if v.floating { " stroke-dasharray='2 5'" } else if !v.known { " stroke-dasharray='7 4'" } else { "" }
-    let clearance=if lips { "5" } else if bits>1 { "9" } else { "7" }
-    let path=if lips { svg_tunnel_lips(tunnels) } else { svg_wire_path(n.path,tunnels) }
-    let id=if lips { "tunnels" } else { "wire" }
+    let dash=if v.floating { " stroke-dasharray='2 5'" } else if !v.known { " stroke-dasharray='7 4'" } else { "" }
+    let clearance=if bits>1 { "9" } else { "7" }
+    let path=if raised { svg_bridge_path(bridges) } else { svg_wire_path(n.path,bridges) }
+    let id=if raised { "bridges" } else { "wire" }
     doc.push("<g id='$id-$index' data-bits='$bits'><title>$bits bit · ${svg_level(v,bits)}</title>")
-    doc.push("<path d='$path' fill='none' stroke='white' stroke-width='$clearance'/>")
-    if lips {
-        doc.push("<path d='${svg_tunnel_leads(tunnels)}' fill='none' stroke='$ink' stroke-width='$width'/>")
-    }
-    doc.push("<path d='$path' fill='none' stroke='$ink' stroke-width='$thick'$dash/>")
+    doc.push("<path d='$path' fill='none' stroke='white' stroke-width='$clearance' stroke-linecap='butt'/>")
+    doc.push("<path d='$path' fill='none' stroke='$ink' stroke-width='$width'$dash/>")
     doc.push("</g>\n")
 }
 
@@ -349,7 +316,7 @@ pub fn schematic_svg(p: Project, sheet: u64, s: Sim) -> str {
         nets.push(DrawNet {path:move path,driver,bits,wire:i})
     }
     mark_branches(mut nets)
-    let tunnels=tunnel_plan(nets,1.0)
+    let bridges=bridge_plan(nets,1.0)
     let dx = std.num.max(480.0, right - left + 64.0)
     let dy = bottom - top + 192.0
     let x = svg_number((dx - left - right) * 0.5)
@@ -369,17 +336,15 @@ pub fn schematic_svg(p: Project, sheet: u64, s: Sim) -> str {
     doc.push("<text x='28' y='36' font-size='20'>$title</text><text x='$edge' y='35' text-anchor='end' font-size='15'>Bloodwire</text>")
     doc.push("<path d='M28 56 H$edge M28 ${svg_number(dy - 50.0)} H$edge' stroke='#e0d6dc'/>")
     doc.push("<g transform='translate($x $y)' text-anchor='middle'>\n")
-    // A guide passes underneath every vertical wire, independent of
-    // file order. Tunnel lips and real junctions stay above the leads.
-    let layers:[SvgLayer;3]=[.Guide,.Wire,.Lips]
-    for layer in layers {
-        for i in 0..nets.len() { svg_net(mut doc,p,c,s,nets[i],tunnels[i],layer) }
+    // Bridges clear the wires beneath them. Real junctions stay on top.
+    for raised in [false,true] {
+        for i in 0..nets.len() { svg_net(mut doc,p,c,s,nets[i],bridges[i],raised) }
     }
     for i in 0..nets.len() {
         let n=nets[i]
         if n.path.count==0 || (n.junction.is_none() && (!n.first || n.bits<=1)) { continue }
         let ink=svg_wire_ink(p,c,c.wires[i],n.bits,signal(s,n.driver.src,n.driver.pin))
-        svg_bus_label(mut doc,n,tunnels[i],ink)
+        svg_bus_label(mut doc,n,bridges[i],ink)
         if n.junction is .Some(pt) {
             doc.push("<circle cx='${svg_number(pt.x)}' cy='${svg_number(pt.y)}' r='4' fill='$ink'/>")
         }

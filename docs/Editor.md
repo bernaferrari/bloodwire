@@ -61,9 +61,9 @@ The checkmark beside the simulation controls runs **Check circuit**. Select an i
 
 Click the wire from **A** to **XOR** in the half adder. The selected branch turns gold. The branch to **AND** turns blue, or mint in Ocean. The inspector lists the pins on both routes. Click any row to jump to that component, or **Watch signal** to follow the selected output in Trace. Matching named tunnels connect across the sheet. Separate pins of a splitter stay independent.
 
-Hover over a wire to follow its signal. The ends light up and the status bar identifies both pins, the width and the live value. A **filled dot** joins branches. Paired curves mark where a wire passes underneath another signal. Nearby parallel wires share one **tunnel**. A faint dotted line traces the hidden signal. At very small scales or near bends, a simple gap marks the crossing.
+Hover over a wire to follow its signal. The ends light up and the status bar identifies both pins, the width and the live value. A **filled dot** joins branches. A **bridge** carries one wire over another without connecting them. Nearby crossings share one longer bridge. At very small scales or near bends, a simple gap marks the crossing.
 
-Open **Examples → Parity monitor**. The two horizontal controls pass under all four data wires. Toggle **Parity bit** to clear **Error**. Click either tunnel entrance or the dotted line to inspect a control signal. Click a continuous vertical line to select that data bit.
+Open **Examples → Parity monitor**. Each horizontal control crosses all four data wires in one bridge. Click the raised section to inspect a control or click a vertical wire just below it to inspect a data bit. Toggle **Parity bit** to clear **Error**.
 
 Automatic wires detour around parts and notes when the router finds a clear path. Choose **Reset bends** to let the router take over again after a manual edit.
 
@@ -99,9 +99,9 @@ Choose **Formula**, enter `Vote = (A & B) | (B & C) | (A & C)` and press Return.
 
 ## Debug a clocked circuit
 
-In **Tiny CPU**, follow the wire out of the **ALU** to the four-bit **ACC** register. This is the accumulator. Its output splits in two. One branch drives the hexadecimal **Value** display. The other reaches a tunnel marked **ACC**. The matching tunnel on the left sends the same value to the adder and XOR gate.
+In **Tiny CPU**, follow the wire out of the **ALU** to the four-bit **ACC** register. This is the accumulator. Its output splits in two. One branch drives the hexadecimal **Value** display. The other loops across the top of the board to the adder and XOR gate.
 
-Click the wire to **Value** to highlight both sides of the tunnel. The **CLK** tunnels work the same way, carrying the **Run** clock to the register while the same clock advances the program counter. See [the instruction table](Examples.md#reprogram-tiny-cpu) to follow each update.
+Click the wire to **Value** to highlight both branches. Follow the bottom wire from **Run** to **ACC**. On each rising edge, the clock advances the program counter and the accumulator stores the result. See [the instruction table](Examples.md#reprogram-tiny-cpu) to follow each update.
 
 Open **Tiny CPU**, press **S** several times, then press **⇧S**. Watch the register values and waveform move back together. Press **S** to replay one tick. Changing a switch starts a new history from the restored state. [Rewind and replay](Rewind.md) covers the limits of the history buffer and how RAM writes are restored.
 

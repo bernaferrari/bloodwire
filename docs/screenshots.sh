@@ -15,7 +15,7 @@ capture examples    5  Blood  Examples --compact
 capture themes      0  Violet "Color theme" --compact
 capture quick       0  Blood  "Quick add" --compact
 capture network     0  Ocean  Signal --compact
-capture tunnels     14 Blood  ""
+capture bridges     14 Blood  ""
 capture explain     0  Ocean  "Explain signal" --compact
 capture bus         2  Mint   Part
 capture replacement 0  Copper "Replace component" --compact
