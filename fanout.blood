@@ -1,0 +1,100 @@
+namespace loom
+
+// Keep routes that share a prefix next to each other. Once the prefix
+// ends, sorting by the next vertex orders collinear runs by their reach.
+// Every fork then appears between two neighbors, even deep in a trunk.
+priv fn fanout_order(a: WireRoute, b: WireRoute) -> std.Ordering {
+    for j in 0..std.num.min(a.count,b.count) {
+        let p=a.points[j]
+        let q=b.points[j]
+        if p.x!=q.x { return if p.x<q.x { .Less } else { .Greater } }
+        if p.y!=q.y { return if p.y<q.y { .Less } else { .Greater } }
+    }
+    a.count.cmp(b.count)
+}
+
+@derive(Copy,Eq,Hash)
+priv struct FanoutPoint { x:u64, y:u64 }
+
+priv fn fanout_point(p:Pt) -> FanoutPoint {
+    // Exact coordinates work in either screen or world space. Canonicalize
+    // the two encodings of zero to match Pt equality.
+    FanoutPoint { x:if p.x==0.0 { 0 } else { std.f64.to_bits(p.x) },
+                  y:if p.y==0.0 { 0 } else { std.f64.to_bits(p.y) } }
+}
+
+priv fn fanout_elbow(path:WireRoute,j:u64) -> bool {
+    let p=path.points[j]
+    let a=path.points[j-1]
+    let b=path.points[j+1]
+    a!=p && b!=p && (a.x==p.x)!=(b.x==p.x)
+}
+
+priv fn fanout_pair(mut nets:Vec<DrawNet>,first:u64,last:u64) {
+    let .Some(point)=branch_at(nets[first].path,nets[last].path) else { return }
+    nets[last].junction=.Some(point)
+    for k in 0..2 {
+        let i=if k==0 { first } else { last }
+        for j in 1..nets[i].path.count-1 {
+            if nets[i].path.points[j]==point && fanout_elbow(nets[i].path,j) {
+                nets[i].square|=1u64<<j
+            }
+        }
+    }
+}
+
+priv fn fanout_group(mut nets:Vec<DrawNet>,mut ids:Vec<u64>) {
+    ids.sort_by { i,j => fanout_order(nets[i].path,nets[j].path) }
+    let dots=Set.new<FanoutPoint>()
+    // Assign each neighboring pair's dot to the route farther from the
+    // first wire in sorted order. This leaves the first wire free and
+    // gives every other wire room for one dot without reordering paint.
+    let past_first=false
+    for k in 1..ids.len() {
+        let left=ids[k-1]
+        let right=ids[k]
+        if nets[left].first { past_first=true }
+        let .Some(point)=branch_at(nets[left].path,nets[right].path) else { continue }
+        if dots.insert(fanout_point(point)) {
+            let owner=if past_first { right } else { left }
+            nets[owner].junction=.Some(point)
+        }
+    }
+    // Every copy of a shared elbow needs the same square bend, including
+    // copies that do not themselves own the junction marker.
+    for i in ids {
+        for j in 1..nets[i].path.count-1 {
+            if fanout_elbow(nets[i].path,j) && dots.contains(fanout_point(nets[i].path.points[j])) {
+                nets[i].square|=1u64<<j
+            }
+        }
+    }
+}
+
+priv fn mark_branches(mut nets:Vec<DrawNet>) {
+    let tails=Map.new<DriverPin,u64>()
+    let prev=Vec.filled<u64>(nets.len(),NONE)
+    for i in 0..nets.len() {
+        if nets[i].path.count<2 { continue }
+        let driver=nets[i].driver
+        prev[i]=tails.lookup(driver) ?? NONE
+        nets[i].first=prev[i]==NONE
+        nets[i].junction=.None
+        nets[i].square=0
+        tails.insert(driver,i)
+    }
+    let ids:Vec<u64>=[]
+    for driver in tails.keys_view() {
+        let last=tails.lookup(driver) ?? continue
+        let before=prev[last]
+        if before==NONE { continue }
+        if prev[before]==NONE {
+            fanout_pair(mut nets,before,last)
+            continue
+        }
+        ids.clear()
+        let i=last
+        while i!=NONE { ids.push(i); i=prev[i] }
+        fanout_group(mut nets,mut ids)
+    }
+}

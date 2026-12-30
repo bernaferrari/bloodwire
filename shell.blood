@@ -250,7 +250,7 @@ priv fn draw(a: Studio,mut v: ui.View<Msg>) {
                 v.col("center",ui.Box { w:fixed(size.w),h:.Fill }) { mut v =>
                     tabs(a,mut v,size.w,mut help)
                     rule(mut v,"top",false)
-                    board(a,mut v,size)
+                    board(a,mut v,size,mut help)
                 }
                 if a.inspector { rule(mut v,"right",true); inspector(a,mut v) }
             }

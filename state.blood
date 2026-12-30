@@ -41,6 +41,7 @@ pub struct Studio {
     anchor: Pt = Pt {}
     origin: Pt = Pt {}
     mouse: Pt = Pt {}
+    pointer_at:Option<Pt>=.None
     moved: bool = false
     drag_edit: bool = false
     grab: RunDrag = RunDrag {}
@@ -304,8 +305,8 @@ pub fn Studio.find_part(a: Studio, pt: Pt) -> u64 {
 priv fn unique_branch(a:Studio,pt:Pt,first:u64) -> bool {
     let c=a.p.sheets[a.sheet]
     let index=route_fallback(a)
-    for i in first+1..c.wires.len() {
-        if wire_hit(a,i,pt,6.0/a.scale,index) { return false }
+    for i in 0..c.wires.len() {
+        if i!=first && wire_hit(a,i,pt,6.0/a.scale,index) { return false }
     }
     true
 }
@@ -316,10 +317,18 @@ pub fn Studio.find_wire(a: Studio, pt: Pt) -> u64 {
     let wires = a.p.sheets[a.sheet].wires
     let tol = 6.0/a.scale
     let index=route_fallback(a)
+    let first=NONE
     for i in 0..wires.len() {
-        if wire_hit(a,i,pt,tol,index) { return i }
+        if !wire_hit(a,i,pt,tol,index) { continue }
+        if first==NONE { first=i; continue }
+        if a.scale<TUNNEL_MIN_SCALE { return first }
+        // Only overlapping hit areas need the on-screen crossing geometry.
+        let nets=board_nets(a)
+        let plan=tunnel_plan(nets,a.scale)
+        let choice=tunnel_pick(nets,plan,a.screen(pt),NONE)
+        return if choice==NONE { first } else { nets[choice].wire }
     }
-    NONE
+    first
 }
 pub fn Studio.apply_row(mut a: Studio, row: u64) {
     if row >= a.table.rows.len() { return }

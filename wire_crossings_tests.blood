@@ -1,0 +1,168 @@
+namespace loom
+
+priv fn tunnel_line(id:u64,p:Pt,q:Pt) -> DrawNet {
+    let path=WireRoute {}
+    route_point(mut path,p)
+    route_point(mut path,q)
+    DrawNet {path:move path,driver:DriverPin {src:id,pin:0},wire:id}
+}
+
+test "tunnel entrances stay symmetric around bundles and single conductors" {
+    for dir in [1.0f64,-1.0] {
+        let nets:Vec<DrawNet>=[tunnel_line(0,Pt {x:-200.0*dir},Pt {x:200.0*dir})]
+        for x in [120.0f64,0.0,-32.0,16.0,-16.0,16.0] {
+            nets.push(tunnel_line(nets.len(),Pt {x,y:64.0},Pt {x,y:-64.0}))
+        }
+        let plan=tunnel_plan(nets,1.0)
+        assert plan[0].len()==2
+        let multi=if dir>0.0 { 0u64 } else { 1u64 }
+        let bundle=plan[0][multi]
+        let solo=plan[0][1-multi]
+        assert bundle.half_span==24.0 && bundle.center.x== -8.0
+        assert solo.half_span==0.0 && solo.center.x==120.0
+        assert bundle.radius-bundle.half_span==solo.radius
+        let left=tunnel_lip(bundle,false,1.0)
+        let right=tunnel_lip(bundle,true,1.0)
+        assert left[0].y==right[0].y && left[2].y==right[2].y
+        assert left[0].x>left[1].x && right[0].x<right[1].x
+        for j in 0..3 { assert (left[j].x+right[j].x-2.0*bundle.center.x).abs()<0.001 }
+        for j in 1..nets.len() { assert plan[j].is_empty() }
+    }
+}
+
+test "tunnel elbows, pins and the driver's own tap stay clear of the openings" {
+    let nets:Vec<DrawNet>=[tunnel_line(0,Pt {x:-120.0},Pt {x:120.0})]
+    for x in [-114.0f64,-32.0,-16.0,0.0,16.0,32.0,76.0] {
+        nets.push(tunnel_line(if x==0.0 { 0 } else { 1 },Pt {x,y:if x==76.0 { -4.0 } else { -60.0 }},Pt {x,y:60.0}))
+    }
+    let plan=tunnel_plan(nets,1.0)
+    assert plan[0].len()==2
+    assert plan[0][0].center.x+plan[0][0].radius<0.0 && plan[0][1].center.x-plan[0][1].radius>0.0
+    assert plan[0][0].half_span==8.0 && plan[0][1].half_span==8.0
+    assert tunnel_plan(nets,0.25)[0].is_empty()
+}
+
+test "tunnel entrance and continuous wire can be selected in either wire order without accidental taps" {
+    for reverse in [false,true] {
+        let a=fresh(svg_crossing(reverse))
+        let h=if reverse { 1u64 } else { 0u64 }
+        for zoom in [0.54f64,1.0,1.5,3.5] {
+            a.scale=zoom
+            let plan=tunnel_plan(board_nets(a),a.scale)
+            assert plan[h].len()==1
+            let b=plan[h][0]
+            for sign in [-1.0f64,1.0] {
+                let mouth=a.world(Pt {x:b.center.x+sign*b.radius,y:b.center.y})
+                assert a.find_wire(mouth)==h
+            }
+            assert a.find_wire(Pt {})==1-h
+            assert !unique_branch(a,Pt {},1-h) && a.tap_wire(Pt {}).id==NONE
+            assert a.tap_wire(Pt {x:-96.0}).id==0
+        }
+    }
+}
+
+test "tunnel hover follows every lane in the parity monitor and clears without an edit" {
+    let a=fresh(example(14))
+    let before=write_project(a.p)
+    for scale in [0.5f64,1.0,1.4] {
+        a.scale=scale
+        let nets=board_nets(a)
+        let tunnels=tunnel_plan(nets,scale)
+        for id in [6u64,7u64] {
+            assert tunnels[id].len()==1
+            let b=tunnels[id][0]
+            assert (b.half_span-48.0*scale).abs()<0.001
+            for k in 0..4 {
+                let x=a.screen(Pt {x:48.0-k.to_f64()*32.0}).x
+                let top=Pt {x:x+if k==0 { -8.0*scale } else { 8.0*scale },y:b.center.y}
+                a.pointer(mouse_event(.Move,top))
+                assert wire_under_cursor(a,nets,tunnels)==id
+                assert a.find_wire(a.world(top))==id && signal_hint(a,nets[id]).contains("1 bit")
+                let under=Pt {x,y:b.center.y}
+                a.pointer(mouse_event(.Move,under))
+                assert wire_under_cursor(a,nets,tunnels)==k+1
+                assert a.find_wire(a.world(under))==k+1
+                assert a.tap_wire(a.world(under)).id==NONE
+            }
+        }
+        a.pointer(mouse_event(.Leave,Pt {}))
+        assert wire_under_cursor(a,nets,tunnels)==NONE
+    }
+    assert write_project(a.p)==before && a.undo.is_empty() && !a.dirty
+}
+
+test "tunnel preview agrees with the connected path and an active lead stays on top" {
+    let a=fresh(example(0))
+    let original=board_nets(a)
+    let plan=tunnel_plan(original,a.scale)
+    assert plan[2].len()==1 && plan[2][0].half_span==0.0
+    select_wire(mut a,0)
+    let order=stroke_order(board_nets(a))
+    assert order[order.len()-1]==0
+    a.deselect()
+    let w=a.p.sheets[0].wires.remove(2)?
+    a.refresh()
+    a.link=Port {id:w.src,pin:w.pin,out:true}
+    a.hover=Port {id:w.dst,pin:w.slot,out:false}
+    a.branch=w.bend
+    let preview=visible_wires(a,true)
+    let routed=tunnel_plan(preview,a.scale)
+    assert routed[5].len()==1 && routed[5][0].center==plan[2][0].center
+    assert routed[5][0].radius==plan[2][0].radius && preview[5].active
+}
+
+test "tunnel rendering bounds the stroke count on a heavily crossed selected bus" {
+    let nets:Vec<DrawNet>=[tunnel_line(0,Pt {x:0.0,y:100.0},Pt {x:4096.0,y:100.0})]
+    for i in 1..80 {
+        let x=i.to_f64()*48.0
+        nets.push(tunnel_line(i,Pt {x},Pt {x,y:200.0}))
+    }
+    nets[0].active=true
+    nets[0].live=true
+    nets[0].bits=8
+    let tunnels=tunnel_plan(nets,1.0)
+    assert tunnels[0].len()==MAX_TUNNELS
+    let c=ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,4200.0,220.0),0)
+    let n=nets[0]
+    for st in [stroke(CANVAS,wire_clearance(n,1.0)),wire_halo(n,1.0),wire_style(n,1.0)] {
+        paint_route(mut c,n,tunnels[0],7.5,st)
+    }
+    assert c.len()>0 && c.dropped()==0
+}
+
+test "tunnel parity monitor checks all words and both settings of each switch" {
+    let a=fresh(example(14))
+    assert a.table.rows.len()==64
+    for word in 0..16u64 {
+        let odd=(word^(word>>1)^(word>>2)^(word>>3))&1u64
+        for enable in 0..2u64 {
+            for check in 0..2u64 {
+                a.apply_row(word*4+enable*2+check)
+                assert signal(a.sim,7,0)==sim_word(enable&(odd^check))
+            }
+        }
+    }
+}
+
+test "tunnel span accommodates sixty-four neighboring traces on three independent levels" {
+    let nets:Vec<DrawNet>=[]
+    for k in 0..3u64 {
+        let y=k.to_f64()*32.0
+        nets.push(tunnel_line(k,Pt {x:-64.0,y},Pt {x:1088.0,y}))
+    }
+    for k in 0..64u64 {
+        let x=k.to_f64()*16.0
+        nets.push(tunnel_line(k+3,Pt {x,y:-64.0},Pt {x,y:128.0}))
+    }
+    let plan=tunnel_plan(nets,1.0)
+    for k in 0..3u64 {
+        assert plan[k].len()==1 && plan[k][0].half_span==504.0
+        let b=plan[k][0]
+        for i in 0..64u64 {
+            let x=i.to_f64()*16.0
+            assert tunnel_pick(nets,plan,Pt {x:x+8.0,y:b.center.y},NONE)==k
+            assert tunnel_pick(nets,plan,Pt {x,y:b.center.y},NONE)==i+3
+        }
+    }
+}

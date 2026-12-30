@@ -1,4 +1,4 @@
-# Bitloom 0.5 validation
+# Bitloom 0.5.1 validation
 
 The checks below use original designs and the earlier MIT project’s exchange conventions. They measure Bitloom against these examples and expected results. There is no independent inventory of every feature or file variant in other editors.
 
@@ -7,6 +7,7 @@ The checks below use original designs and the earlier MIT project’s exchange c
 | Native toolbar | Check the editor and live chip view at 970 × 610 and drag through the toolbar breakpoints | The macOS window reserves the leading 100 points for the system controls. The offscreen renderer checks the reserved space and omits the controls themselves. |
 | Examples | Preview **Pixel heart**, step the clock and press Return to open it | Each preview has a private simulation. The opened example starts at tick zero. |
 | Navigation | Zoom to a selection, pan in the overview, search commands and open a context menu | The overview samples component positions on sheets with over 2,048 parts. |
+| Wire crossings | In **Parity monitor**, hover either tunnel entrance, the dotted line between lanes and each vertical data wire. Check the same board as SVG | Nearby lines share one tunnel. Each continuous wire can be selected separately. At under 32% zoom, near a bend or after 48 separate spans on one route, a gap separates the wires. Branch and insertion gestures still require an unambiguous segment. |
 | Wire editing | Move a vertical run, add bends to a straight wire and reopen the saved design. Move an obstacle and undo it | Manual routes support up to 12 points. The drawing cache keeps the active sheet’s geometry for sheets of 48 wires or more. |
 | Schematic editing | Drag a wire into space, add an output, insert a gate on that branch and undo each step | The router searches a bounded set of detours around parts. A blocked pin or a dense layout can require a manual bend. Crossings alone never join signals. |
 | Part search | Type `8-bit signed multiplier` in Quick add. Start a wire, pan with Option and finish the connection | Only parts with a compatible pin appear when extending a wire. |
@@ -54,6 +55,8 @@ Run `blood test`, `pnpm lint` and `pnpm zip:mac`. The tests exercise the native 
 ./out/Bitloom --example 0 --view 'Replace component' --compact --render replace.png
 ./out/Bitloom --example 7 --view 'Memory viewer' --render memory.png
 ./out/Bitloom --example 8 --view Replay --render replay.png
+./out/Bitloom --example 14 --render tunnels.png
+./out/Bitloom --example 14 --compact --render tunnels-compact.png
 ```
 
 The [engine benchmarks](Engine.md#measuring-the-engine) measure simulation and graph construction separately from drawing. The [FPGA guide](FPGA.md) lists the work completed with external synthesis tools. The [exchange](Exchange.md) and [VHDL](VHDL-export.md) guides explain how to check HDL syntax.

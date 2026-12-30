@@ -149,10 +149,14 @@ priv fn bus_terminal(mut c: ui.canvas.Ctx, p: Pen, s: Signal, output: bool) {
     c.line(p.at(-13.0,0.0),p.at(13.0,0.0),stroke(fill,40.0*p.z))
 }
 
+priv fn lead_width(wide:bool,z:f32) -> f32 {
+    (if wide { 4.4f32 } else { 2.5f32 })*std.num.clamp(z,0.55,2.0)
+}
+
 priv fn board_pin(mut c: ui.canvas.Ctx, p: Pen, dy: f32, reach_pt: f32, out: bool, wide: bool, ink: u32, highlight: bool) {
     let sign=if out { 1.0f32 } else { -1.0f32 }
     let pt=p.at(sign*48.0,dy)
-    c.line(p.at(sign*reach_pt,dy),pt,stroke(ink,(if wide { 3.9f32 } else { 2.4f32 })*p.z))
+    c.line(p.at(sign*reach_pt,dy),pt,stroke(ink,lead_width(wide,p.z)))
     let r=std.num.max(2.1f32,(if wide { 5.8f32 } else { 4.9f32 })*p.z)
     if highlight { dot(mut c,pt,r+5.5,tint(ink,0.34)) }
     dot(mut c,pt,if highlight { r+1.8 } else { r },color(ink))

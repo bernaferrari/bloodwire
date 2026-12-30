@@ -1,0 +1,92 @@
+namespace loom
+
+priv fn fanout_fixture(pin:u64,points:Vec<Pt>) -> DrawNet {
+    let path=WireRoute { count:points.len() }
+    for j in 0..points.len() { path.points[j]=points[j] }
+    DrawNet { driver:DriverPin { src:7,pin },path:move path }
+}
+
+priv fn fanout_count(nets:Vec<DrawNet>,pin:u64,point:Pt) -> u64 {
+    let count:u64=0
+    for net in nets {
+        if net.driver.pin==pin && net.junction==.Some(point) { count+=1 }
+    }
+    count
+}
+
+test "fanout finds every split in all six insertion orders and both trunk directions" {
+    // Long, short, medium used to compare the short route twice, missing
+    // the point where the two longer routes diverged.
+    for dir in [-1.0f64,1.0] {
+        for i in 0..3 {
+            for j in 0..3 {
+                if i==j { continue }
+                let order=[i,j,3-i-j]
+                let nets:Vec<DrawNet>=[]
+                for k in order {
+                    let x=(k+1).to_f64()*32.0*dir
+                    nets.push(fanout_fixture(0,[Pt {},Pt {x},Pt {x,y:48.0}]))
+                }
+                mark_branches(mut nets)
+                assert fanout_count(nets,0,Pt {x:32.0*dir})==1
+                assert fanout_count(nets,0,Pt {x:64.0*dir})==1
+                assert nets[0].junction.is_none()
+                for k in 0..3 {
+                    assert nets[k].first==(k==0)
+                    assert nets[k].path.points[1].x==(order[k]+1).to_f64()*32.0*dir
+                    assert nets[k].square==if order[k]<2 { 2u64 } else { 0u64 }
+                }
+            }
+        }
+    }
+}
+
+test "fanout squares shared elbows and keeps nested splits distinct from other driver pins" {
+    let fork=Pt { x:40.0 }
+    let nested=Pt { x:40.0,y:20.0 }
+    let nets:Vec<DrawNet>=[
+        fanout_fixture(0,[Pt {}]),
+        fanout_fixture(0,[Pt {},fork,Pt {x:40.0,y:64.0},Pt {x:96.0,y:64.0}]),
+        fanout_fixture(1,[Pt {},fork,nested,Pt {x:96.0,y:20.0}]),
+        fanout_fixture(0,[Pt {},Pt {x:128.0}]),
+        fanout_fixture(0,[Pt {},fork,Pt {x:40.0,y:-64.0}]),
+        fanout_fixture(0,[Pt {},fork,nested,Pt {x:96.0,y:20.0}]),
+        fanout_fixture(0,[Pt {},fork,nested,Pt {x:-32.0,y:20.0}]),
+    ]
+    mark_branches(mut nets)
+    assert nets[1].first && nets[2].first && !nets[3].first
+    assert fanout_count(nets,0,fork)==1 && fanout_count(nets,0,nested)==1
+    assert nets[2].junction.is_none() && nets[2].square==0
+    assert nets[1].square==2 && nets[3].square==0 && nets[4].square==2
+    assert nets[5].square==6 && nets[6].square==6
+}
+
+test "fanout retains the second wire marker and clears obsolete elbows after rerouting" {
+    let joint=Pt { y:-32.0 }
+    let nets:Vec<DrawNet>=[
+        fanout_fixture(0,[Pt {},joint,Pt {x:100.0,y:-32.0}]),
+        fanout_fixture(0,[Pt {},Pt {y:-96.0}]),
+    ]
+    mark_branches(mut nets)
+    assert nets[0].first && !nets[1].first && nets[1].junction==.Some(joint)
+    assert nets[0].square==2 && nets[1].square==0
+    nets[1].path.points[1].y=96.0
+    mark_branches(mut nets)
+    assert nets[0].square==0 && nets[1].junction.is_none()
+}
+
+test "fanout marks thousands of distinct taps on a single trunk" {
+    let count=4096u64
+    let nets=Vec.with_capacity<DrawNet>(count)
+    for i in 0..count {
+        let y=((i*1999)%count+1).to_f64()
+        nets.push(fanout_fixture(0,[Pt {},Pt {y},Pt {x:24.0,y}]))
+    }
+    mark_branches(mut nets)
+    let taps=Set.new<u64>()
+    for net in nets {
+        if net.junction is .Some(p) { assert taps.insert(p.y.to_u64()) }
+        assert net.square==if net.path.points[1].y<count.to_f64() { 2u64 } else { 0u64 }
+    }
+    assert taps.len()==count-1 && !taps.contains(count)
+}

@@ -136,7 +136,7 @@ priv fn live_window(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
             icon(mut v,"fit","viewfinder","Fit circuit",false,.Act("Fit"))
         }
         v.row("body",ui.Box { h:.Fill }) { mut v =>
-            board(a,mut v,size)
+            board(a,mut v,size,mut help)
             rule(mut v,"edge",true)
             v.scroll("signals",ui.Box { w:fixed(LAB),h:.Fill }) { mut v =>
                 v.col("lanes",ui.Box { pad:ui.Insets.all(15.0),gap:5.0 }) { mut v =>
@@ -168,7 +168,7 @@ priv fn live_window(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
             }
         }
         v.row("bottom",ui.Box { h:fixed(31.0),align:.Center,pad:ui.Insets.xy(16.0,0.0) }) { mut v =>
-            sub(mut v,"guide",if help!="" { help.clone() } else { "Read-only schematic    ·    Drag to pan    ·    Esc to return" })
+            sub(mut v,"guide",if help!="" { short(mut v,help,v.vp().w-155.0,12.0) } else { "Read-only schematic    ·    Drag to pan    ·    Esc to return" })
             spring(mut v)
             sub(mut v,"tick","Tick ${a.sim.ticks}")
         }

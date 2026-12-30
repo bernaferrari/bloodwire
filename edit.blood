@@ -97,6 +97,7 @@ pub fn Studio.nudge(mut a: Studio, dx: f64, dy: f64) {
 priv fn update_cursor(mut a:Studio,loc:Pt) {
     let pt=a.world(loc)
     a.mouse=pt
+    a.pointer_at=.Some(loc)
     a.hover=Port {}
     if in_map(a,loc) || a.drag==.Pan || a.drag==.Overview { return }
     a.hover=a.find_pin(pt)
@@ -109,8 +110,8 @@ priv fn update_cursor(mut a:Studio,loc:Pt) {
 pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
     // Leave and cancellation may come from a removed hit target with
     // an empty rectangle. They must never resize the board under a menu.
-    if e.kind is .Leave { a.hover=Port {}; a.mouse=Pt {x:-1.0e8,y:-1.0e8}; return }
-    if e.kind is .Cancel { a.release_buttons(); a.clear_tool(); return }
+    if e.kind is .Leave { a.pointer_at=.None; a.hover=Port {}; a.mouse=Pt {x:-1.0e8,y:-1.0e8}; return }
+    if e.kind is .Cancel { a.pointer_at=.None; a.release_buttons(); a.clear_tool(); return }
     let loc = Pt { x: e.x.to_f64(), y: e.y.to_f64() }
     if e.rect.w>0.0 && e.rect.h>0.0 {
         a.w = e.rect.w.to_f64()
@@ -153,6 +154,7 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
                 return
             }
             if a.link.id != NONE { a.link = Port {}; a.branch=0.0; return }
+            let prior_wire=a.wire
             a.wire = NONE
             let id = a.find_part(pt)
             if id != NONE {
@@ -189,7 +191,13 @@ pub fn Studio.pointer(mut a: Studio, e: ui.InputEvent) {
             a.deselect()
             let line=a.find_wire(pt)
             if clicks>1 && line!=NONE && !unique_branch(a,pt,line) {
-                a.toast="Double-click a single branch away from the crossing"
+                // The two levels of a tunnel can be closer than the window's
+                // double-click tolerance. Changing levels only selects a wire.
+                if prior_wire!=NONE && line!=prior_wire {
+                    select_wire(mut a,line)
+                } else {
+                    a.toast="Double-click a single branch away from the crossing"
+                }
                 return
             }
             select_wire(mut a,line)

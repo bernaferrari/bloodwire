@@ -15,7 +15,7 @@ Open **Bitloom.app** from the local `out` folder, or run `blood run` in this che
 
 Use **⇧⌘P** to search commands, or right-click a part, wire or empty space to see actions for that spot. Hover over a toolbar icon to see what it does in the status bar. The **Project** menu holds files, design tools and exports.
 
-In **Examples**, hover or use ↑ and ↓ to preview any of the 14 designs. Press Space to try the preview. You can write a word to memory, advance a clock or flip an input. Press Return to open the original circuit. Experiments in the preview stay separate from your work.
+In **Examples**, hover or use ↑ and ↓ to preview any of the 15 designs. Press Space to try the preview. You can write a word to memory, advance a clock or flip an input. Press Return to open the original circuit. Experiments in the preview stay separate from your work.
 
 ![The Examples browser showing a working pixel heart and its clock](docs/images/examples.png)
 
@@ -80,7 +80,13 @@ Click the wire from **A** to **XOR** in the half adder. The selected branch turn
 | --- | --- |
 | ![Quick add lists compatible gates and the pins that will connect](docs/images/quick.png) | ![A drives both XOR and AND, with each branch highlighted](docs/images/network.png) |
 
-Automatic wires detour around parts and notes when the router finds a clear path. A small gap separates crossing wires. A dot marks a branch. Choose **Reset bends** to let the router take over again after a manual edit.
+Hover over a wire to follow its signal. The ends light up and the status bar identifies both pins, the width and the live value. A **filled dot** joins branches. Paired curves mark where a wire passes underneath another signal. Nearby parallel wires share one **tunnel**. A faint dotted line traces the hidden signal. At very small scales or near bends, a simple gap marks the crossing.
+
+Open **Examples → Parity monitor**. The two horizontal controls pass under all four data wires. Toggle **Parity bit** to clear **Error**. Click either tunnel entrance or the dotted line to inspect a control signal. Click a continuous vertical line to select that data bit.
+
+![Two control wires crossing a bundle of four data bits in Parity monitor](docs/images/tunnels.png)
+
+Automatic wires detour around parts and notes when the router finds a clear path. Choose **Reset bends** to let the router take over again after a manual edit.
 
 To see why **Sum** is high, select it and press **E**. Follow the XOR gate to its two inputs. Press Return to locate the driver on the board. The [signal guide](docs/Signals.md) covers buses, floating pins, feedback and paths through chips.
 
@@ -189,7 +195,7 @@ Choose **Project** in the toolbar to open, import, save or export a design. Use 
 
 - [Command line](docs/CLI.md) covers checks, vector replay, conversion and exports.
 - [Simulation](docs/Engine.md) lists the 66 built-in parts, pin conventions, solver behavior and reproducible benchmarks.
-- [Lab notes](docs/Examples.md) walk through all fourteen examples, formulas, test vectors, maps and traces.
+- [Lab notes](docs/Examples.md) walk through all fifteen examples, formulas, test vectors, maps and traces.
 - [File exchange](docs/Exchange.md) describes web project migration, XML translation and Verilog export.
 - [Verilog](docs/HDL.md), [VHDL](docs/VHDL.md) and [PLA](docs/PLA.md) describe how to build editable circuits from text.
 - [VHDL export](docs/VHDL-export.md) covers the generated entities and simulation model.

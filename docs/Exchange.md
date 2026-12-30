@@ -61,7 +61,7 @@ Export can build equivalent editable circuits from simpler parts. The editor rep
 
 The imported circuit retains the expanded parts. Switch levels and running state reset. XML clocks must start low with one step per level and zero phase. The generated logic targets known binary inputs. Unknown values, high impedance and propagation delays may behave differently after expansion. Custom chip faces, active-low lamps, grouped splitter branches, multiple drivers and unsupported control pins can block exchange. Keep the native file for a complete copy.
 
-The Blood tests export all fourteen bundled examples and reopen them in Bitloom. They check the light chaser, LED banks and RAM with live signals. These checks cover this adapter only. Verify the design and the supported word widths in the destination editor before relying on it.
+The Blood tests export all fifteen bundled examples and reopen them in Bitloom. They check the light chaser, LED banks and RAM with live signals. These checks cover this adapter only. Verify the design and the supported word widths in the destination editor before relying on it.
 
 ## Working with Verilog
 

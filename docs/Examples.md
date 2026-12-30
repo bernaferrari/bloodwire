@@ -2,7 +2,7 @@
 
 Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights up. Read Carry first and Sum second to get `10`, the binary representation of two. Try all four rows of the truth table to see why an XOR gate alone cannot add two bits.
 
-## Fourteen circuits to take apart
+## Fifteen circuits to take apart
 
 | Example | Try this | What to look for |
 | --- | --- | --- |
@@ -20,6 +20,7 @@ Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights 
 | Majority vote | Toggle any two inputs high. | Each pair feeds one AND gate. A three-input OR combines the votes. |
 | Temperature alarm | Compare D and 2, then switch the comparator to unsigned. | Signed D is −3, below 2. Unsigned D is 13, above 2. |
 | Both clock edges | Press S twice. | The upper counter advances on the first step. The lower one advances on the second. |
+| Parity monitor | Flip **Parity bit**, then try changing **Data**. | With **Enabled** on, **Error** lights when the parity bit differs from the XOR of the four data bits. The two control wires pass underneath all four data lines. |
 
 The example clocks change level once per step. Two steps cover one rising edge and one falling edge. Select the clock to set low and high durations or an initial phase. Select a register, counter or RAM to change which [clock edge](Engine.md) it responds to.
 
@@ -120,7 +121,7 @@ Address,Data,Write,Pulse,Read
 
 Choose **Export schematic** to save the active sheet as a standalone SVG. It captures the current signal levels and clock tick, including any components outside the viewport. Wider strokes show buses. Hover a pin in an SVG viewer that supports tooltips to see the pin name, width and value.
 
-Save a native project for further editing. The native format retains the layout, chip definitions and ROM contents of all fourteen examples. All fourteen also pass the app’s own `.circ` export and reimport tests. That format redraws connections and starts inputs at zero. Some devices become equivalent circuits made from simpler parts. See [File exchange](Exchange.md) for details.
+Save a native project for further editing. The native format retains the layout, chip definitions and ROM contents of all fifteen examples. All fifteen also pass the app’s own `.circ` export and reimport tests. That format redraws connections and starts inputs at zero. Some devices become equivalent circuits made from simpler parts. See [File exchange](Exchange.md) for details.
 
 ## Read a Karnaugh map
 
