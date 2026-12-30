@@ -17,7 +17,7 @@ priv fn recent_candidate(path: str) -> bool {
 priv fn reserved_file(folder: str,path: str) -> bool {
     if folder=="" { return false }
     let name=std.path.normalize(path)
-    name==recovery_path(folder) || name==previous_path(folder) || name==recent_path(folder)
+    name==recovery_path(folder) || name==previous_path(folder) || name==recent_path(folder) || name==theme_path(folder)
 }
 
 priv fn recent_persist(mut a: Studio,folder: str) needs { std.sys.Fs } {
@@ -90,17 +90,17 @@ priv fn recent_parent(mut v: ui.View<Msg>,path: str) -> str {
 
 priv fn recent_menu(a: Studio,mut v: ui.View<Msg>) {
     v.row("recentActions",ui.Box { h:fixed(36.0),align:.Center,gap:8.0 }) { mut v =>
-        action(mut v,"open","Browse…",true,.Act("Open"))
+        action(a.scheme,mut v,"open","Browse…",true,.Act("Open"))
         spring(mut v)
-        if !a.recent.is_empty() { action(mut v,"clear","Clear list",false,.Act("Clear recent")) }
+        if !a.recent.is_empty() { action(a.scheme,mut v,"clear","Clear list",false,.Act("Clear recent")) }
     }
     if a.recent.is_empty() { sub(mut v,"empty","Projects you save, open or import will appear here.") }
     for i in 0..a.recent.len() {
         let path=a.recent[i]
         let name=std.path.file_name(path) ?? path.clone()
         v.row("recent$i",ui.Box { h:fixed(48.0),gap:4.0,align:.Center }) { mut v =>
-            v.row("open",ui.Box { h:.Fill,w:.Fill,gap:10.0,pad:ui.Insets.xy(8.0,0.0),align:.Center,style:hot(mut v,false) }) { mut v =>
-                symbol(mut v,if name.ends_with(".bitloom") { "doc" } else { "arrow.down.doc" },15.0,SOFT)
+            v.row("open",ui.Box { h:.Fill,w:.Fill,gap:10.0,pad:ui.Insets.xy(8.0,0.0),align:.Center,style:hot(a.scheme,mut v,false) }) { mut v =>
+                symbol(mut v,if name.ends_with(".bloodwire") { "doc" } else { "arrow.down.doc" },15.0,SOFT)
                 v.col("name",ui.Box { w:.Fill,gap:3.0 }) { mut v =>
                     text(mut v,"file",short(mut v,name,333.0,13.0),INK)
                     sub(mut v,"folder",recent_parent(mut v,path))
@@ -108,10 +108,10 @@ priv fn recent_menu(a: Studio,mut v: ui.View<Msg>) {
             }
             v.on_click(.Pick("Recent",i))
             v.describe_click_label("Open $path")
-            icon(mut v,"forget","xmark","Remove $name from recent files",false,.Pick("Forget recent",i))
+            icon(a.scheme,mut v,"forget","xmark","Remove $name from recent files",false,.Pick("Forget recent",i))
         }
     }
-    rule(mut v,"recovery",false)
-    item(mut v,"last",MenuEntry { glyph:"clock.arrow.circlepath",label:"Recover last workspace" },.Act("Restore"))
-    item(mut v,"older",MenuEntry { glyph:"clock",label:"Recover previous snapshot" },.Act("Restore previous"))
+    rule(a.scheme,mut v,"recovery",false)
+    item(a.scheme,mut v,"last",MenuEntry { glyph:"clock.arrow.circlepath",label:"Recover last workspace" },.Act("Restore"))
+    item(a.scheme,mut v,"older",MenuEntry { glyph:"clock",label:"Recover previous snapshot" },.Act("Restore previous"))
 }

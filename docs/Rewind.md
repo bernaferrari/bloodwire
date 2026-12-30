@@ -12,7 +12,7 @@ Project **Undo** and **Redo** operate separately. A simulation step leaves the d
 ## Jump to a recorded sample
 
 1. Open **Tiny CPU** and run it for several ticks. Click a waveform to pin **A**. Click another sample to pin **B**. The trace compares their values and counts transitions.
-2. Choose **Go to A** or **Go to B** to restore that sample. **Shift-click** anywhere on a waveform to restore a sample directly. The green marker follows the circuit's current position while both comparison pins stay in place.
+2. Choose **Go to A** or **Go to B** to restore that sample. **Shift-click** anywhere on a waveform to restore a sample directly. The red marker follows the circuit's current position while both comparison pins stay in place.
 3. Choose **Replay** to play the saved ticks at the selected speed. Replay stops at a breakpoint or at the end of the recording. From the end, choose **Replay** again to start from the earlier available pin. The skip-to-end button jumps directly to the latest displayed sample.
 
 **Run** continues computing new ticks after the saved ones finish. **Step back** ordinarily shortens the visible trace. After a jump, the trace keeps the later samples visible while you move between saved ticks. Changing an input from that position removes the abandoned samples. **Save VCD** exports the displayed history, including any later samples retained for comparison.
@@ -34,7 +34,7 @@ Only one breakpoint is active at a time. Use the × beside it to disarm it. Jump
 
 ## How far back can I go?
 
-Bitloom keeps up to **128 ticks** and **131,072 individual changes** across the available past and future. It drops the oldest complete ticks as needed. A single tick that exceeds the change limit still runs to completion. Its result becomes the new starting point, so stepping back can never expose a partially updated circuit.
+Bloodwire keeps up to **128 ticks** and **131,072 individual changes** across the available past and future. It drops the oldest complete ticks as needed. A single tick that exceeds the change limit still runs to completion. Its result becomes the new starting point, so stepping back can never expose a partially updated circuit.
 
 The simulator records changed output pins, random-generator seeds and individual RAM writes. It distinguishes an unwritten cell from a live override so reversing the first write reveals the startup image. Going back exchanges recorded and live values in reverse order. Going forward performs the same exchanges in the original order. The [simulation engine](Engine.md) updates affected input pins, resolves shared buses and restores clock-edge detection without re-evaluating feedback loops.
 

@@ -4,7 +4,7 @@ test "CLI leaves editor launches and screenshots to the window host" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         assert cli_run([]) == .None
         assert cli_run(["--example","0"]) == .None
-        assert cli_run(["file.bitloom"]) == .None
+        assert cli_run(["file.bloodwire"]) == .None
         assert cli_run(["--compact","--render","out.png","--view","Part"]) == .None
         assert cli_run(["--view","--help"]) == .None
         assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
@@ -34,17 +34,17 @@ test "CLI truth output is vector input and test failures have a distinct status"
 
 test "CLI resolves chip sheets by name and exports only the selected hierarchy" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
-        std.sys.write_text("full.bitloom",write_project(example(1)))?
-        assert cli_run(["full.bitloom","--sheet","Half adder","--convert"]) == .Some(0)
+        std.sys.write_text("full.bloodwire",write_project(example(1)))?
+        assert cli_run(["full.bloodwire","--sheet","Half adder","--convert"]) == .Some(0)
         let loaded = read_project(std.sys.Stdio.Capture.stdout_text()?)
         assert loaded.native && loaded.project.sheets.len() == 1
         assert loaded.project.sheets[0].name == "Half adder"
         std.sys.Stdio.Capture.clear_stdout()
-        assert cli_run(["--verilog","--sheet","1","full.bitloom"]) == .Some(0)
+        assert cli_run(["--verilog","--sheet","1","full.bloodwire"]) == .Some(0)
         let text = std.sys.Stdio.Capture.stdout_text()?
         assert text.contains("module top(") && !text.contains("module chip_1")
         std.sys.Stdio.Capture.clear_stdout()
-        assert cli_run(["--sheet","9","--truth","full.bitloom"]) == .Some(2)
+        assert cli_run(["--sheet","9","--truth","full.bloodwire"]) == .Some(2)
         assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
     }
 }

@@ -1,4 +1,4 @@
-# Bitloom lab notes
+# Bloodwire lab notes
 
 Start with **Half adder**. Turn on both A and B. Sum goes dark and Carry lights up. Read Carry first and Sum second to get `10`, the binary representation of two. Try all four rows of the truth table to see why an XOR gate alone cannot add two bits.
 
@@ -125,7 +125,7 @@ Save a native project for further editing. The native format retains the layout,
 
 ## Read a Karnaugh map
 
-Open **Majority vote** and select **Map**. Turn A and B on, with C off. The orange outline marks minterm `m6`, the assignment `110`. The two highlighted cells in that group differ only in C. Changing C leaves the output high, so the product for the pair is `A · B`.
+Open **Majority vote** and select **Map**. Turn A and B on, with C off. The gold outline marks minterm `m6`, the assignment `110`. The two highlighted cells in that group differ only in C. Changing C leaves the output high, so the product for the pair is `A · B`.
 
 Click another cell to drive the inputs. Select a high cell to highlight one of its largest valid groups. Cells at opposite edges can be neighbors. Each axis uses Gray order (`00`, `01`, `11`, `10`) so adjacent positions change one bit at a time. Click the equation beneath a map to compare the original expression with its reduced sum of products.
 
@@ -137,7 +137,7 @@ Open **Tiny CPU**, select **Trace** and step the clock several times. Read singl
 
 ### Compare two samples
 
-1. Click a waveform to pin **A** in orange. Playback pauses. The pin button also marks the last visible sample.
+1. Click a waveform to pin **A** in gold. Playback pauses. The pin button also marks the last visible sample.
 2. Hover over another column to preview **B** in blue. Click to hold it. The same two markers appear in every visible lane, including watched chip outputs. Move across a waveform to preview a different B, then move away to restore the pinned pair.
 3. The signed sample difference is B minus A. A negative difference means B came earlier. The changed count compares the two endpoints. Each lane shows the two values and counts transitions between them, so a pulse can register two transitions even when the endpoints agree. Bus differences use unsigned endpoint values and a signed decimal difference when space permits.
 4. Use the arrows beside A and B to move B one sample at a time. Pin A on one page and B on another to measure across pages. Click B again to remove it or A to clear the pair. The **×** button clears both markers and returns to the newest page.
@@ -150,7 +150,7 @@ Automatic recording follows the first 128 parts. Each contributes its first outp
 
 ## Connect a keyboard and terminal
 
-Open **Project → Keyboard and terminal**. Click **Add uppercase circuit** to create a sheet with a keyboard input, a 256-word ROM and a display output. Press Return to send the prefilled text through the circuit. The terminal prints `HELLO, BITLOOM!` and stops. Close the panel and inspect the ROM at address `0x61`. Its value of `0x41` converts a lowercase a to a capital A. Try changing it and sending another line.
+Open **Project → Keyboard and terminal**. Click **Add uppercase circuit** to create a sheet with a keyboard input, a 256-word ROM and a display output. Press Return to send the prefilled text through the circuit. The terminal prints `HELLO, BLOODWIRE!` and stops. Close the panel and inspect the ROM at address `0x61`. Its value of `0x41` converts a lowercase a to a capital A. Try changing it and sending another line.
 
 ![The built-in terminal displays the result of typing text through the uppercase circuit](images/terminal.png)
 

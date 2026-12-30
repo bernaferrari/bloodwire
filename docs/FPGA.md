@@ -4,7 +4,7 @@ Open **Full adder**. Choose **Project → FPGA export** and pick a board. Each r
 
 ![Full adder with three mapped input bits and two mapped outputs](images/fpga.png)
 
-The project includes the selected sheet and its dependencies in `source.bitloom`, a hierarchical Verilog description in `design.v`, physical constraints and a `README.txt` listing the selected pins. Use `board` as the top module. The full adder has three inputs and two outputs. All three inputs high should turn both Sum and Cout on.
+The project includes the selected sheet and its dependencies in `source.bloodwire`, a hierarchical Verilog description in `design.v`, physical constraints and a `README.txt` listing the selected pins. Use `board` as the top module. The full adder has three inputs and two outputs. All three inputs high should turn both Sum and Cout on.
 
 ## Board selection
 
@@ -13,12 +13,12 @@ The project includes the selected sheet and its dependencies in `source.bitloom`
 
 A bus uses consecutive locations starting at bit zero. Every top-level output, indicator and probe consumes pins. If the design is too large, export a smaller sheet or remove debug displays. The exporter rejects unsupported electrical configurations, including internal tri-state switches. For a clocked design, select the simulation rate in the panel. The wrapper divides the oscillator to drive the shared tick input. A default clock completes one period per displayed cycle. A custom period of N ticks completes 2 × that rate divided by N cycles per second.
 
-## Build outside Bitloom
+## Build outside Bloodwire
 
 The app writes files locally. Generating bitstreams requires separate tools. No programming or device access occurs during export.
 
 ```sh
-./out/Bitloom --fpga icebreaker --example 1 > adder.zip
+./out/Bloodwire --fpga icebreaker --example 1 > adder.zip
 unzip adder.zip -d adder
 cd adder
 yosys -p 'read_verilog design.v; synth_ice40 -top board -json routed.json'

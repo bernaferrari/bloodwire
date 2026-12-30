@@ -1,13 +1,14 @@
 namespace loom
 
 priv const CLI_USAGE: str = """
-Bitloom · Digital circuit editor
+Bloodwire · Digital circuit editor
 
-  Bitloom [PROJECT | --example N]                       Open the editor
-  Bitloom --render FILE.png [--compact] [PROJECT]        Render the editor
-  Bitloom ACTION [--sheet NAME_OR_INDEX] SOURCE         Run without a window
-  Bitloom --examples                                   List built-in designs
+  Bloodwire [PROJECT | --example N]                       Open the editor
+  Bloodwire --render FILE.png [--compact] [--theme NAME] [PROJECT]        Render the editor
+  Bloodwire ACTION [--sheet NAME_OR_INDEX] SOURCE         Run without a window
+  Bloodwire --examples                                   List built-in designs
 
+Theme names are Blood, Ocean, Mint, Violet and Copper.
 SOURCE is a project, HDL or .pla path, - for stdin, --example N or --formula EXPRESSION.
 Use a zero-based number or an exact circuit name with --sheet.
 
@@ -20,14 +21,14 @@ Use a zero-based number or an exact circuit name with --sheet.
   --vhdl           Print VHDL-2008
   --fpga BOARD     Write a ZIP to stdout for basys3 or icebreaker
   --to-circ        Print a supported .circ schematic
-  --convert        Print a native .bitloom project
+  --convert        Print a native .bloodwire project
   --help           Show this guide
 
 Results go to stdout. Redirect to a new file to keep the source intact.
-  Bitloom --truth --example 0 > half.csv
-  Bitloom --vectors half.csv --example 0
-  Bitloom --convert --formula 'Vote = A & B | B & C | A & C' > vote.bitloom
-  Bitloom --svg vote.bitloom > vote.svg
+  Bloodwire --truth --example 0 > half.csv
+  Bloodwire --vectors half.csv --example 0
+  Bloodwire --convert --formula 'Vote = A & B | B & C | A & C' > vote.bloodwire
+  Bloodwire --svg vote.bloodwire > vote.svg
 """
 
 priv struct CliOptions {
@@ -48,7 +49,7 @@ priv fn cli_requested(args: Vec<str>) -> bool {
     while i < args.len() {
         if cli_action(args[i]) { return true }
         if args[i] == "--" { break }
-        if args[i] is "--example" | "--view" | "--render" { i += 1 }
+        if args[i] is "--example" | "--view" | "--theme" | "--render" { i += 1 }
         i += 1
     }
     false
@@ -162,7 +163,7 @@ priv fn cli_extract(p: Project, root: u64) -> Project {
 }
 
 priv fn cli_fail(message: str) -> u8 needs {std.sys.Stdio} {
-    std.sys.Stdio.eprintln("Bitloom · $message")
+    std.sys.Stdio.eprintln("Bloodwire · $message")
     2
 }
 

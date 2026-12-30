@@ -66,21 +66,21 @@ priv fn watch_wire(mut a:Studio) {
 }
 
 priv fn net_view(a:Studio,mut v:ui.View<Msg>) {
-    action(mut v,"explain","Explain signal",false,.Act("Explain signal"))
+    action(a.scheme,mut v,"explain","Explain signal",false,.Act("Explain signal"))
     let count=a.net.pins.len()
     let first=a.net.page*6
     v.row("net",ui.Box { h:fixed(30.0),align:.Center,gap:3.0 }) { mut v =>
         sub(mut v,"count","$count CONNECTED PINS")
         spring(mut v)
-        if first>0 { icon(mut v,"prev","chevron.left","Previous pins",false,.Act("Net prev")) }
-        if first+6<count { icon(mut v,"next","chevron.right","More pins",false,.Act("Net next")) }
+        if first>0 { icon(a.scheme,mut v,"prev","chevron.left","Previous pins",false,.Act("Net prev")) }
+        if first+6<count { icon(a.scheme,mut v,"next","chevron.right","More pins",false,.Act("Net next")) }
     }
     for j in first..std.num.min(first+6,count) {
         let pt=a.net.pins[j]
         let n=a.p.sheets[a.sheet].parts[pt.id]
         let pin=pin_name(a.p,n,pt.out,pt.pin)
         let label=if pt.out { "From  ·  $pin" } else { "To  ·  $pin" }
-        property(mut v,"end$j",label,trace_name(n,pt.id),if j<2 { ACCENT } else { CYAN },.Pick("Locate",pt.id))
+        property(a.scheme,mut v,"end$j",label,trace_name(n,pt.id),if j<2 { ACCENT } else { a.scheme.linked },.Pick("Locate",pt.id))
     }
-    action(mut v,"watchWire","Watch signal",false,.Act("Watch wire"))
+    action(a.scheme,mut v,"watchWire","Watch signal",false,.Act("Watch wire"))
 }

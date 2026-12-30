@@ -56,7 +56,7 @@ test "HDL editor scene edits, splits, merges and builds in compact mode" {
 test "HDL editor opens and saves source separately from the project" {
     provide { std.sys.MemFs,ui.desktop.Host.Memory } {
         let a=fresh(example(1))
-        a.file="/circuit.bitloom"
+        a.file="/circuit.bloodwire"
         a.act("HDL editor")
         ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/lantern.v"))
         a.choose("HDL",2)
@@ -68,10 +68,10 @@ test "HDL editor opens and saves source separately from the project" {
         a.choose("HDL",1)
         a.file_request("")
         assert hdl_text(a.hdl)==HDL_SAMPLE
-        assert a.file=="/circuit.bitloom" && !a.dirty
+        assert a.file=="/circuit.bloodwire" && !a.dirty
         a.choose("HDL",6)
         assert a.sheet==2 && a.p.sheets[2].name=="lantern" && a.dirty
-        assert a.file=="/circuit.bitloom"
+        assert a.file=="/circuit.bloodwire"
         a.act("Undo")
         assert a.sheet==0 && a.p.sheets.len()==2
     }
@@ -120,12 +120,12 @@ test "HDL editor offers a VHDL majority example and compiles it into editable ga
 test "VHDL export, open and source save keep the original project target" {
     provide { std.sys.MemFs,ui.desktop.Host.Memory } {
         let a=fresh(example(1))
-        a.file="/Original.bitloom"
+        a.file="/Original.bloodwire"
         ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/full.vhd"))
         a.act("VHDL")
         a.file_request("")
         assert std.sys.Fs.read_text("/full.vhd")?==vhd_export(a.p)
-        assert a.file=="/Original.bitloom"
+        assert a.file=="/Original.bloodwire"
         a.act("HDL editor")
         a.choose("HDL",11)
         ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/voting.vhdl"))

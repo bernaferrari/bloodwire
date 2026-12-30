@@ -171,18 +171,18 @@ priv fn replace_view(a:Studio,mut v:ui.View<Msg>) {
     let first=a.quick.cursor/6*6
     let end=std.num.min(total,first+6)
     v.key(.Enter,ui.Mods {},.Pick("Replace",a.quick.cursor))
-    field(mut v,"value","Search compatible components and chips",a.draft,false)
+    field(a.scheme,mut v,"value","Search compatible components and chips",a.draft,false)
     v.on_key(.Down,ui.Mods {},.Act("Quick next"))
     v.on_key(.Up,ui.Mods {},.Act("Quick previous"))
     v.row("context",ui.Box {h:fixed(32.0),gap:8.0,align:.Center}) { mut v =>
-        palette_icon(mut v,n.kind,ACCENT)
+        palette_icon(a.scheme,mut v,n.kind,ACCENT)
         text(mut v,"name",short(mut v,replace_caption(a.p,n),150.0,13.0),INK)
         sub(mut v,"shape","${inputs(a.p,n)} in  ·  ${outputs(a.p,n)} out")
         spring(mut v)
         if total>6 {
-            icon(mut v,"back","chevron.left","Previous choices",false,.Act("Quick back"))
+            icon(a.scheme,mut v,"back","chevron.left","Previous choices",false,.Act("Quick back"))
             sub(mut v,"pages","${first+1}–$end / $total")
-            icon(mut v,"more","chevron.right","More choices",false,.Act("Quick more"))
+            icon(a.scheme,mut v,"more","chevron.right","More choices",false,.Act("Quick more"))
         }
     }
     v.col("matches",ui.Box { h:.Fill,gap:3.0 }) { mut v =>
@@ -192,8 +192,8 @@ priv fn replace_view(a:Studio,mut v:ui.View<Msg>) {
         for i in first..end {
             let row=a.quick.rows[i]
             let active=i==a.quick.cursor
-            v.row("choice$i",ui.Box {h:fixed(44.0),align:.Center,gap:9.0,style:hot(mut v,active),pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
-                palette_icon(mut v,row.part.kind,if active { ACCENT } else if row.part.kind=="chip" { LILAC } else { CYAN })
+            v.row("choice$i",ui.Box {h:fixed(44.0),align:.Center,gap:9.0,style:hot(a.scheme,mut v,active),pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
+                palette_icon(a.scheme,mut v,row.part.kind,if active { ACCENT } else if row.part.kind=="chip" { LILAC } else { CYAN })
                 text(mut v,"name",short(mut v,row.title,172.0,13.0),if active { ACCENT } else { INK })
                 spring(mut v)
                 sub(mut v,"pins",short(mut v,row.detail,178.0,12.0))
@@ -203,7 +203,7 @@ priv fn replace_view(a:Studio,mut v:ui.View<Msg>) {
             v.describe_click_label("Replace with ${row.title} · ${row.detail}")
         }
     }
-    rule(mut v,"divider",false)
+    rule(a.scheme,mut v,"divider",false)
     let hint=if a.problem!="" { a.problem.clone() } else { "Wires keep their pin numbers. Replacing resets the simulation." }
     text(mut v,"hint",short(mut v,hint,472.0,13.0),if a.problem!="" { BAD } else { MUTED })
 }

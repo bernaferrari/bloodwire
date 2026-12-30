@@ -272,16 +272,16 @@ priv fn quick_view(a:Studio,mut v:ui.View<Msg>) {
         else if q.to.id!=NONE { "Drive an input  ·  ${q.bits} bit" }
         else { "Add a component at this point" }
     v.key(.Enter,ui.Mods {},.Pick("Add suggestion",q.cursor))
-    field(mut v,"value","Try 8-bit adder, signed divider or falling register",a.draft,false)
+    field(a.scheme,mut v,"value","Try 8-bit adder, signed divider or falling register",a.draft,false)
     v.on_key(.Down,ui.Mods {},.Act("Quick next"))
     v.on_key(.Up,ui.Mods {},.Act("Quick previous"))
     v.row("context",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
         text(mut v,"context",heading,if q.replace { ACCENT } else { SOFT })
         spring(mut v)
         if total>6 {
-            icon(mut v,"back","chevron.left","Previous components",false,.Act("Quick back"))
+            icon(a.scheme,mut v,"back","chevron.left","Previous components",false,.Act("Quick back"))
             sub(mut v,"pages","${first+1}–$end / $total")
-            icon(mut v,"next","chevron.right","More components",false,.Act("Quick more"))
+            icon(a.scheme,mut v,"next","chevron.right","More components",false,.Act("Quick more"))
         }
     }
     v.col("results",ui.Box { h:.Fill,gap:3.0 }) { mut v =>
@@ -291,8 +291,8 @@ priv fn quick_view(a:Studio,mut v:ui.View<Msg>) {
         for i in first..end {
             let row=q.rows[i]
             let active=i==q.cursor
-            v.row("add$i",ui.Box { h:fixed(44.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),gap:10.0,style:hot(mut v,active) }) { mut v =>
-                palette_icon(mut v,row.part.kind,if active { ACCENT } else if row.part.kind=="chip" { LILAC } else { CYAN })
+            v.row("add$i",ui.Box { h:fixed(44.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),gap:10.0,style:hot(a.scheme,mut v,active) }) { mut v =>
+                palette_icon(a.scheme,mut v,row.part.kind,if active { ACCENT } else if row.part.kind=="chip" { LILAC } else { CYAN })
                 text(mut v,"name",short(mut v,row.title,188.0,13.0),if active { ACCENT } else { INK })
                 spring(mut v)
                 sub(mut v,"detail",short(mut v,row.detail,123.0,12.0))
@@ -302,6 +302,6 @@ priv fn quick_view(a:Studio,mut v:ui.View<Msg>) {
             v.describe_click_label("Add ${row.title} · ${row.detail}")
         }
     }
-    rule(mut v,"end",false)
+    rule(a.scheme,mut v,"end",false)
     text(mut v,"keys",if a.problem!="" { a.problem } else { "↑ ↓   Select       ↩   Add part       Esc   Cancel" },if a.problem!="" { BAD } else { MUTED })
 }

@@ -11,10 +11,17 @@ pub fn main() -> u8 {
         let height=870.0f32
         let mode=""
         let mac_preview=false
+        let chosen:Option<Scheme>=.None
         let i: u64=0
         while i<args.len() {
             let key=args[i]
             if key=="--mac-layout" { mac_preview=true }
+            else if key=="--theme" {
+                i+=1
+                if i>=args.len() { std.sys.Stdio.eprintln("Expected a theme name."); return 2 }
+                chosen=theme_by_name(args[i])
+                if chosen.is_none() { std.sys.Stdio.eprintln("Unknown theme. Choose Blood, Ocean, Mint, Violet or Copper."); return 2 }
+            }
             else if key=="--compact" { width=1024.0; height=660.0 }
             else if key=="--render" && i+1<args.len() { i+=1; image_path=args[i].clone() }
             else if key=="--view" && i+1<args.len() { i+=1; mode=args[i].clone() }
@@ -23,6 +30,8 @@ pub fn main() -> u8 {
             i+=1
         }
         let a=fresh(example(sample))
+        let folder=if image_path=="" { recovery_folder() } else { "" }
+        a.scheme=chosen ?? load_theme(folder)
         a.mac_controls=mac_preview || (image_path=="" && std.os.target_os()==1)
         if path!="" {
             let ok=a.open_initial(path)
@@ -110,7 +119,6 @@ pub fn main() -> u8 {
         let last=std.perf.now_ns()
         let message=""
         let shown=last
-        let folder=recovery_folder()
         a.load_recents(folder,path)
         let backed=last
         let title=""

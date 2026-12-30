@@ -6,7 +6,7 @@ The plot shows one stable interval before time zero. At time zero all changed in
 
 - Use **−** and **+** beside a gate to set its delay between 1 and 16 units. All outputs of that gate share the delay. Separate instances of a chip have independent delays.
 - A dash indicates a connection, source or display with no gate delay.
-- **Last change** gives the final transition time. If a signal briefly leaves a known value and returns to it, the intervening interval turns orange. Its label gives the shortest pulse width on that lane. The total counts pulses on every displayed signal across all pages, including copies at output pins.
+- **Last change** gives the final transition time. If a signal briefly leaves a known value and returns to it, the intervening interval turns gold. Its label gives the shortest pulse width on that lane. The total counts pulses on every displayed signal across all pages, including copies at output pins.
 - **Reset delays** restores the defaults. Closing the window discards overrides. The analysis uses a copy of your circuit and leaves its inputs, history and project file intact.
 
 ## Try a one-unit glitch

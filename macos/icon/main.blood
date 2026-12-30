@@ -1,39 +1,69 @@
 namespace icon
-priv fn distance(x:f64,y:f64) -> f64 { std.f64.sqrt(x*x+y*y) }
-priv fn rect(x:f64,y:f64,w:f64,h:f64,r:f64) -> f64 {
-    let u=x.abs()-w+r
-    let v=y.abs()-h+r
-    std.num.min(std.num.max(u,v),0.0)+distance(std.num.max(u,0.0),std.num.max(v,0.0))-r
+
+// Signed distances let the same wire and terminal geometry survive at dock sizes.
+priv fn length(x:f64,y:f64) -> f64 { std.f64.sqrt(x*x+y*y) }
+
+priv fn bezel(x:f64,y:f64) -> f64 {
+    let u=x.abs()-227.0
+    let v=y.abs()-227.0
+    std.num.min(std.num.max(u,v),0.0)+length(std.num.max(u,0.0),std.num.max(v,0.0))-184.0
 }
-priv fn mix(a:f64,b:f64,t:f64) -> f64 { a+(b-a)*std.num.clamp(t,0.0,1.0) }
-priv fn channel(x:f64,y:f64,chan:u64) -> u8 {
-    let bezel=rect(x,y,411.0,411.0,185.0)
-    let rail=std.num.min(rect(x.abs()-113.0,y,29.0,162.0,28.5),std.num.min(rect(x,y+134.0,130.0,29.0,26.0),rect(x.abs()-189.0,y-134.0,104.0,29.0,25.0)))
-    let via=distance(x.abs()-244.0,y-134.0)
-    let amber=[255.0f64,172.0,116.0]
-    let green=[110.0f64,248.0,183.0]
-    let top=[49.0f64,55.0,72.0]
-    let bottom=[13.0f64,15.0,25.0]
-    if chan==3 { return mix(255.0,0.0,bezel+0.5).to_u8() }
-    let val=mix(top[chan],bottom[chan],(y+411.0)/822.0)
-    val+=mix(0.0,48.0,(bezel+8.0)/7.0)
-    let fg=mix(amber[chan],green[chan],(x+80.0)/160.0)
-    let edge=std.num.min(via-68.0,rail)
-    val=mix(val,fg,0.15*std.num.clamp((72.0-edge)/72.0,0.0,1.0))
-    val=mix(val,fg,0.5-edge)
-    val=mix(val,bottom[chan],30.5-via)
-    std.num.clamp(val,0.0,255.0).to_u8()
+
+priv fn segment(x:f64,y:f64,ax:f64,ay:f64,bx:f64,by:f64) -> f64 {
+    let dx=bx-ax
+    let dy=by-ay
+    let t=std.f64.clamp(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy),0.0,1.0)
+    length(x-ax-t*dx,y-ay-t*dy)
 }
+
+priv fn wire(x:f64,y:f64) -> f64 {
+    let u=x.abs()
+    let lead=segment(u,y,235.0,-144.0,116.0,157.0)
+    let pulse=segment(u,y,116.0,157.0,0.0,-83.0)
+    let via=length(u-236.0,y+146.0)
+    std.num.max(31.0-via,std.num.min(via-78.0,std.num.min(lead,pulse)-37.0))
+}
+
+priv fn blend(a:f64,b:f64,t:f64) -> f64 { std.f64.lerp(a,b,std.f64.clamp(t,0.0,1.0)) }
+
+priv fn pixel(mut pixels:Vec<u8>,x:f64,y:f64) {
+    let d=bezel(x,y)
+    let shape=wire(x,y)
+    let shade=wire(x,y-17.0)
+    let gloss=1.0-length((x+180.0)/730.0,(y+357.0)/520.0)
+    let rim=1.0-(d+5.0).abs()/6.0
+    let top=[247.0f64,45.0,67.0]
+    let bottom=[137.0f64,1.0,31.0]
+    let light=[255.0f64,111.0,100.0]
+    let porcelain=[255.0f64,225.0,222.0]
+    for i in 0..3u64 {
+        let v=blend(top[i],bottom[i],(y+382.0)/850.0)
+        v=blend(v,light[i],0.78*gloss)
+        v=blend(v,255.0,rim*(0.24-y/2500.0))
+        v=blend(v,0.0,(d+30.0)/160.0)
+        v=blend(v,0.0,0.33*std.f64.clamp(1.0-shade/37.0,0.0,1.0))
+        let white=blend(255.0,porcelain[i],(y+142.0)/384.0)
+        v=blend(v,white*0.86,0.5-wire(x,y-7.0))
+        v=blend(v,white,0.5-shape)
+        pixels.push(v.to_u8())
+    }
+    pixels.push(blend(255.0,0.0,d+0.5).to_u8())
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let pixels=Vec.with_capacity<u8>(4194304)
         for i in 0..1024u64 {
-            for j in 0..1024u64 {
-                for k in 0..4u64 { pixels.push(channel(j.to_f64()-511.5,i.to_f64()-511.5,k)) }
-            }
+            for j in 0..1024u64 { pixel(mut pixels,j.to_f64()-511.5,i.to_f64()-511.5) }
         }
         let png=image.png_encode(image.Image { w:1024,h:1024,pixels:move pixels }) ?? return 1
-        std.sys.Fs.write("Bitloom.png",png) ?? return 2
+        std.sys.Fs.write("Bloodwire.png",png) ?? return 2
         0
     }
+}
+
+test "the pulse joins the wire and the two sockets are open" {
+    assert wire(0.0,-83.0)<0.0 && wire(116.0,157.0)<0.0
+    assert wire(-236.0,-146.0)>0.0 && wire(236.0,-146.0)>0.0
+    assert wire(236.0,-95.0)<0.0
 }

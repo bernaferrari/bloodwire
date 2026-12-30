@@ -48,7 +48,7 @@ priv fn chip_preview(a: Studio, mut v: ui.View<Msg>, chip: Part) {
     let scale=std.num.min(1.39f32,94.0/h)
     let pen=Pen { x:232.0,y:56.0,z:scale }
     let code=chip_code(a.draft)
-    v.stack("preview",ui.Box { h:fixed(112.0),style:card(mut v,CANVAS,10.0,HAIR) }) { mut v =>
+    v.stack("preview",ui.Box { h:fixed(112.0),style:card(mut v,a.scheme.canvas,10.0,a.scheme.hairline) }) { mut v =>
         v.canvas("drawing",ui.Size { w:464.0,h:112.0 }) { mut c,_ =>
             chip_body(mut c,pen,h,ink)
             face_draw(mut c,pen,a.sketch.lines,ink)
@@ -56,7 +56,7 @@ priv fn chip_preview(a: Studio, mut v: ui.View<Msg>, chip: Part) {
                 let n=std.num.min(4u64,if out { no } else { ni })
                 for j in 0..n {
                     let y=(2.0*j.to_f32()+1.0-n.to_f32())*16.0
-                    board_pin(mut c,pen,y,36.0,out,width(a.p,chip,out,j)>1,ink,false)
+                    board_pin(a.scheme,mut c,pen,y,36.0,out,width(a.p,chip,out,j)>1,ink,false)
                 }
             }
         }
@@ -86,15 +86,15 @@ priv fn chip_swatches(a: Studio,mut v: ui.View<Msg>) {
             let label=chip_color_name(j)
             let style=v.style(ui.Style {
                 radius:8.0, bg:.Some(tint(ink,if chosen { 0.15 } else { 0.045 })),
-                border:.Some(color(if chosen { ink } else { HAIR })),border_w:if chosen { 1.5 } else { 1.0 },
+                border:.Some(color(if chosen { ink } else { a.scheme.hairline })),border_w:if chosen { 1.5 } else { 1.0 },
                 hover_bg:.Some(tint(ink,0.18)),
             })
             v.col("color$j",ui.Box { h:.Fill,align:.Center,justify:.Center,gap:3.0,style }) { mut v =>
                 v.canvas("swatch",ui.Size { w:20.0,h:18.0 }) { mut c,_ =>
                     dot(mut c,ui.canvas.Pt.new(10.0,9.0),8.0,color(ink))
                     if chosen {
-                        line(mut c,6.5,9.0,9.0,11.5,stroke(CANVAS,1.8))
-                        line(mut c,9.0,11.5,13.5,6.5,stroke(CANVAS,1.8))
+                        line(mut c,6.5,9.0,9.0,11.5,stroke(a.scheme.canvas,1.8))
+                        line(mut c,9.0,11.5,13.5,6.5,stroke(a.scheme.canvas,1.8))
                     }
                 }
                 word(mut v,"name",label,11.5,if chosen { ink } else { SOFT },ui.FACE_SEMIBOLD)
@@ -115,18 +115,18 @@ priv fn chip_style(a: Studio,mut v: ui.View<Msg>) {
         spring(mut v)
         sub(mut v,"limit","Optional  ·  8 characters")
     }
-    field(mut v,"value","IC",a.draft,false)
+    field(a.scheme,mut v,"value","IC",a.draft,false)
     v.row("palette",ui.Box { h:fixed(33.0),align:.Center }) { mut v =>
         text(mut v,"colorLabel","Accent color",INK)
         spring(mut v)
-        action(mut v,"draw",if a.sketch.lines.is_empty() { "Draw symbol" } else { "Edit drawing" },false,.Act("Draw symbol"))
+        action(a.scheme,mut v,"draw",if a.sketch.lines.is_empty() { "Draw symbol" } else { "Edit drawing" },false,.Act("Draw symbol"))
     }
     chip_swatches(a,mut v)
     let name=short(mut v,a.p.sheets[chip.chip].name,242.0,12.0)
     if a.problem=="" { sub(mut v,"scope","Applies to every instance of $name.") }
     else { word(mut v,"error",short(mut v,a.problem,452.0,12.0),12.0,BAD,ui.FACE_MEDIUM) }
     v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0,justify:.End }) { mut v =>
-        action(mut v,"cancel","Cancel",false,.Act("Escape"))
-        action(mut v,"apply","Apply",true,.Act("Apply"))
+        action(a.scheme,mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(a.scheme,mut v,"apply","Apply",true,.Act("Apply"))
     }
 }

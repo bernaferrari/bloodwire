@@ -1,0 +1,117 @@
+namespace reel
+
+priv const DARK: str = "#100e11"
+priv const WHITE: str = "#fff8f6"
+priv const RED: str = "#ff586c"
+priv const SILVER: str = "#cec3ca"
+priv const MUTED: str = "#bfb0b8"
+
+priv fn progress(t: f64, start: f64, duration: f64) -> f64 {
+    std.f64.clamp((t - start) / duration, 0.0, 1.0)
+}
+
+priv fn ease(t: f64, start: f64, duration: f64) -> f64 {
+    let x = 1.0 - progress(t, start, duration)
+    1.0 - x*x*x*x
+}
+
+priv fn rect(mut s: str, x: f64, y: f64, w: f64, h: f64, color: str) {
+    s.push("<rect x='$x' y='$y' width='$w' height='$h' fill='$color'/>")
+}
+
+priv fn circle(mut s: str, x: f64, y: f64, r: f64, color: str) {
+    s.push("<circle cx='$x' cy='$y' r='$r' fill='$color'/>")
+}
+
+priv fn font(mut s: str, x: f64, y: f64, size: f64, label: str, ink: str, anchor: str, mono: bool) {
+    let family = if mono { "JetBrains Mono NL" } else { "SF Pro Display" }
+    let weight = if mono { "500" } else { "700" }
+    let spacing = if mono { size*0.015 } else { size * -0.039 }
+    s.push("<text x='$x' y='$y' font-family='$family' font-size='$size' font-weight='$weight' letter-spacing='$spacing' fill='$ink' text-anchor='$anchor'>$label</text>")
+}
+
+priv fn title(mut s: str, x: f64, y: f64, size: f64, label: str, color: str) {
+    font(mut s,x,y,size,label,color,"start",false)
+}
+
+priv fn mono(mut s: str, x: f64, y: f64, size: f64, label: str, color: str) {
+    font(mut s,x,y,size,label,color,"start",true)
+}
+
+priv fn enter(mut s: str, t: f64, delay: f64, distance: f64) {
+    let p = ease(t,delay,0.56)
+    s.push("<g opacity='$p' transform='translate(0 ${distance*(1.0-p)})'>")
+}
+
+priv fn end(mut s: str) { s.push("</g>") }
+
+priv fn start() -> str {
+    let s = """
+    <svg width="1920" height="1080" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <defs>
+      <radialGradient id="led" cx=".43" cy=".34" r=".66">
+        <stop stop-color="#fff2e5"/><stop offset=".52" stop-color="#ffb4a7"/><stop offset=".87" stop-color="#ff2648"/><stop offset="1" stop-color="#9c0429"/>
+      </radialGradient>
+      <radialGradient id="aura">
+        <stop stop-color="#ff3458" stop-opacity=".67"/><stop offset=".4" stop-color="#ff0b25" stop-opacity=".23"/><stop offset="1" stop-color="#f30626" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="lens" x1="0" y1="0" x2=".2" y2="1">
+        <stop stop-color="#463540"/><stop offset="1" stop-color="#291e25"/>
+      </linearGradient>
+      <linearGradient id="plate" x2=".7" y2="1">
+        <stop stop-color="#32252a"/><stop offset=".5" stop-color="#1d151a"/><stop offset="1" stop-color="#0c090b"/>
+      </linearGradient>
+      <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><circle cx="18" cy="18" r="1.45" fill="#3a2932"/></pattern>
+    </defs>
+    """
+    rect(mut s,0.0,0.0,1920.0,1080.0,DARK)
+    s
+}
+
+priv fn screen(mut s: str, path: str, x: f64, y: f64, w: f64, h: f64) {
+    s.push("<image x='$x' y='$y' width='$w' height='$h' xlink:href='shots/$path.png'/>")
+}
+
+// The display ROM's four frames, low byte at the top of the matrix.
+priv fn face(index: u64) -> u64 {
+    if index % 4 == 0 { return 0x00183c7effffff66 }
+    if index % 4 == 2 { return 0x000000183c240000 }
+    0x0000183c7e7e2400
+}
+
+priv fn heart(mut s: str, cx: f64, cy: f64, unit: f64, step: u64, flat: bool) {
+    s.push("<g transform='translate($cx $cy) scale($unit)'>")
+    if !flat {
+        s.push("<rect x='-4.35' y='-4.25' width='8.7' height='8.7' rx='.47' fill='#050608'/><rect x='-4.35' y='-4.35' width='8.7' height='8.7' rx='.47' stroke='#51404b' stroke-width='.025' fill='url(#plate)'/>")
+    }
+    let mask = face(step)
+    for i in 0..64u64 {
+        let x = (i%8).to_f64()-3.5
+        let y = (i/8).to_f64()-3.5
+        let lit = (mask >> i) & 1 == 1
+        if flat {
+            circle(mut s,x,y,0.385,if lit { DARK } else { "#e04058" })
+        } else {
+            circle(mut s,x,y+0.025,0.434,"#46323c")
+            circle(mut s,x,y,0.435,"#0f080c")
+            circle(mut s,x,y,0.373,if lit { "url(#led)" } else { "url(#lens)" })
+            if lit { circle(mut s,x,y,1.02,"url(#aura)") }
+            circle(mut s,x-0.085,y-0.1,0.23,if lit { "#ff8a8e" } else { "#30232a" })
+            circle(mut s,x-0.118,y-0.176,0.069,if lit { "#ffe4e3" } else { "#5a424f" })
+        }
+    }
+    end(mut s)
+}
+
+// The PCB traces carry the pulse out of the title and into the display.
+priv fn tracks(mut s: str, t: f64, side: f64) {
+    for i in 0..8u64 {
+        let n = i.to_f64()
+        let y = 540.0 + side*(95.0+n*34.0)
+        let bend = 991.0-n*24.0
+        let tail = y+side*(244.0-n*13.0)
+        let d = "M1460 $y H$bend L${bend-244.0+n*13.0} $tail H-20"
+        let off = t*710.0 - n*130.0
+        s.push("<path d='$d' fill='none' stroke='#492831' stroke-width='3'/><path d='$d' fill='none' stroke='#ff4b61' stroke-width='4' stroke-dasharray='42 1640' stroke-dashoffset='$off'/>")
+    }
+}

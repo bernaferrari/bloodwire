@@ -133,7 +133,7 @@ priv fn vhd_sheet(mut doc: str, p: Project, sheet: u64, clocked: bool, stepped: 
 
 priv fn vhd_export(p: Project) -> str {
     if !vhd_issues(p).is_empty() { return "" }
-    let doc: str = "-- Bitloom | VHDL-2008\n"
+    let doc: str = "-- Bloodwire | VHDL-2008\n"
     let clocked = false
     for c in p.sheets { for a in c.parts { if a.kind == "clock" { clocked = true } } }
     let stepped = step_clock(p)

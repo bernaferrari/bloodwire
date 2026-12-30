@@ -1,6 +1,6 @@
 # Explain a signal
 
-Select one component or wire on the board and choose **Explain signal** in the inspector. Bitloom pauses the simulation and shows the current tick. The top card gives the selected value. Follow the driver rows below it to see where that value came from.
+Select one component or wire on the board and choose **Explain signal** in the inspector. Bloodwire pauses the simulation and shows the current tick. The top card gives the selected value. Follow the driver rows below it to see where that value came from.
 
 ## Try it with the half adder
 

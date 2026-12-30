@@ -1,6 +1,6 @@
 # Import a PLA cover
 
-A programmable logic array (PLA) file describes which combinations of inputs turn each output on. In Bitloom, choose **Project → Open project or import** and select a `.pla` file. Each product becomes editable wiring and gates. Use **Save as** to keep the new project. The PLA file stays unchanged.
+A programmable logic array (PLA) file describes which combinations of inputs turn each output on. In Bloodwire, choose **Project → Open project or import** and select a `.pla` file. Each product becomes editable wiring and gates. Use **Save as** to keep the new project. The PLA file stays unchanged.
 
 To add a PLA to an existing project, choose **Project → Import chip**. Click the canvas to place an instance, then double-click the chip to inspect its definition.
 
@@ -63,16 +63,16 @@ Both products feed both outputs. The phase mask keeps **Active** high when Enabl
 
 Put headers before the products. Each row contains two patterns separated by whitespace. Use exactly one symbol per input and per output. A `#` starts a comment anywhere on a line. Duplicate patterns share a single product. Incorrect widths, ambiguous labels and unsupported directives stop import before a new project opens.
 
-Bitloom reads UTF-8 files up to 1 MiB, lines up to 16 KiB, and up to 4,096 products. Generated circuits must fit the native project limits, including 100,000 wires per sheet. The compiler works directly from the product list. Covers with more than twelve inputs can still be simulated and checked with test vectors even when the exhaustive truth table is unavailable.
+Bloodwire reads UTF-8 files up to 1 MiB, lines up to 16 KiB, and up to 4,096 products. Generated circuits must fit the native project limits, including 100,000 wires per sheet. The compiler works directly from the product list. Covers with more than twelve inputs can still be simulated and checked with test vectors even when the exhaustive truth table is unavailable.
 
 ## Command line
 
 Use a path or send a PLA file through standard input.
 
 ```sh
-out/Bitloom --check adder.pla
-out/Bitloom --truth adder.pla
-out/Bitloom --convert adder.pla > adder.bitloom
-out/Bitloom --verilog adder.pla > adder.v
-out/Bitloom --svg - < adder.pla > adder.svg
+out/Bloodwire --check adder.pla
+out/Bloodwire --truth adder.pla
+out/Bloodwire --convert adder.pla > adder.bloodwire
+out/Bloodwire --verilog adder.pla > adder.v
+out/Bloodwire --svg - < adder.pla > adder.svg
 ```

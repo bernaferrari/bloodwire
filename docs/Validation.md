@@ -1,9 +1,10 @@
-# Bitloom 0.5.1 validation
+# Bloodwire 0.6.0 validation
 
-The checks below use original designs and the earlier MIT project’s exchange conventions. They measure Bitloom against these examples and expected results. There is no independent inventory of every feature or file variant in other editors.
+The checks below use original designs and the earlier MIT project’s exchange conventions. They measure Bloodwire against these examples and expected results. There is no independent inventory of every feature or file variant in other editors.
 
 | Workflow | What to try | Boundary |
 | --- | --- | --- |
+| Color themes | Choose a waveform under **Project → Color theme**, open a second design and relaunch. Check **Trace** and the Examples preview | All five choices persist locally. Headless captures use Blood unless you pass `--theme`. |
 | Native toolbar | Check the editor and live chip view at 970 × 610 and drag through the toolbar breakpoints | The macOS window reserves the leading 100 points for the system controls. The offscreen renderer checks the reserved space and omits the controls themselves. |
 | Examples | Preview **Pixel heart**, step the clock and press Return to open it | Each preview has a private simulation. The opened example starts at tick zero. |
 | Navigation | Zoom to a selection, pan in the overview, search commands and open a context menu | The overview samples component positions on sheets with over 2,048 parts. |
@@ -26,37 +27,37 @@ The checks below use original designs and the earlier MIT project’s exchange c
 | Test bench | Press ⌘B in Half adder. Close the bench, replace XOR with OR and run the four original cases. Replay case 4 and explain Sum | [Save cases as CSV](TestBench.md) to keep them after closing the app. |
 | Memory | Write a word in Memory bench, find the changed address and copy live RAM to startup | [Startup edits](Memory.md) reset simulation. Capture needs known RAM words. |
 | Peripherals | Connect the terminal to a byte-wide port. Edit the Uppercase ROM. Inspect Memory bench after a write | The keyboard sends ASCII. Trace history and terminal buffers are session state. |
-| Interchange | Export and reopen each bundled design. Compare native JSON before and after loading | XML round trips tested within Bitloom. Some devices expand into smaller parts. External compatibility remains unverified. |
+| Interchange | Export and reopen each bundled design. Compare native JSON before and after loading | XML round trips tested within Bloodwire. Some devices expand into smaller parts. External compatibility remains unverified. |
 | HDL | Check the editor samples and inspect generated gates. Analyze emitted Verilog and VHDL with separate compilers | Import supports combinational subsets. Export includes sequential logic and hierarchy. The complete output language cannot be read back into gates. |
 | Hardware | Generate board constraints, synthesize designs and check resources | Two board presets. Programming, hardware measurements and timing sign-off require separate tools and physical devices. |
 
 ## Independent simulation checks
 
-For the 0.5 build, Icarus Verilog and GHDL ran the exported signed multiplier, divider and comparator for all 256 pairs of four-bit words. The results matched the Bitloom truth table, with an unknown HDL result for division by zero. Both simulators also ran **Both clock edges** for 68 transitions. The counters advanced on alternate steps and wrapped at 16.
+For the 0.5 build, Icarus Verilog and GHDL ran the exported signed multiplier, divider and comparator for all 256 pairs of four-bit words. The results matched the Bloodwire truth table, with an unknown HDL result for division by zero. Both simulators also ran **Both clock edges** for 68 transitions. The counters advanced on alternate steps and wrapped at 16.
 
 ## Repeating the checks
 
 Run `blood test`, `pnpm lint` and `pnpm zip:mac`. The tests exercise the native scene and input handling, desktop file-dialog adapters in memory, simulation, logic generation and exchange. For a visual check, render the same example at both window sizes.
 
 ```sh
-./out/Bitloom --mac-layout --compact --render editor.png
-./out/Bitloom --example 0 --view 'Explain signal' --render explain.png
-./out/Bitloom --example 8 --view Overview --compact --render overview.png
-./out/Bitloom --example 1 --view Live --render live.png
-./out/Bitloom --example 1 --view Live --compact --render compact.png
-./out/Bitloom --example 0 --view 'Gate timing' --render timing.png
-./out/Bitloom --example 0 --view VHDL --render source.png
-./out/Bitloom --example 0 --view Signal --compact --render signal.png
-./out/Bitloom --example 0 --view 'Quick add' --compact --render insert.png
-./out/Bitloom --example 2 --view Part --compact --render bus.png
-./out/Bitloom --example 8 --view Cursors --render comparison.png
-./out/Bitloom --example 5 --view Examples --compact --render gallery.png
-./out/Bitloom --example 0 --view 'Test failure' --compact --render bench.png
-./out/Bitloom --example 0 --view 'Replace component' --compact --render replace.png
-./out/Bitloom --example 7 --view 'Memory viewer' --render memory.png
-./out/Bitloom --example 8 --view Replay --render replay.png
-./out/Bitloom --example 14 --render tunnels.png
-./out/Bitloom --example 14 --compact --render tunnels-compact.png
+./out/Bloodwire --mac-layout --compact --render editor.png
+./out/Bloodwire --example 0 --view 'Explain signal' --render explain.png
+./out/Bloodwire --example 8 --view Overview --compact --render overview.png
+./out/Bloodwire --example 1 --view Live --render live.png
+./out/Bloodwire --example 1 --view Live --compact --render compact.png
+./out/Bloodwire --example 0 --view 'Gate timing' --render timing.png
+./out/Bloodwire --example 0 --view VHDL --render source.png
+./out/Bloodwire --example 0 --view Signal --compact --render signal.png
+./out/Bloodwire --example 0 --view 'Quick add' --compact --render insert.png
+./out/Bloodwire --example 2 --view Part --compact --render bus.png
+./out/Bloodwire --example 8 --view Cursors --render comparison.png
+./out/Bloodwire --example 5 --view Examples --compact --render gallery.png
+./out/Bloodwire --example 0 --view 'Test failure' --compact --render bench.png
+./out/Bloodwire --example 0 --view 'Replace component' --compact --render replace.png
+./out/Bloodwire --example 7 --view 'Memory viewer' --render memory.png
+./out/Bloodwire --example 8 --view Replay --render replay.png
+./out/Bloodwire --example 14 --render tunnels.png
+./out/Bloodwire --example 14 --compact --render tunnels-compact.png
 ```
 
 The [engine benchmarks](Engine.md#measuring-the-engine) measure simulation and graph construction separately from drawing. The [FPGA guide](FPGA.md) lists the work completed with external synthesis tools. The [exchange](Exchange.md) and [VHDL](VHDL-export.md) guides explain how to check HDL syntax.

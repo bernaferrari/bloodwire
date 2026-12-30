@@ -1,6 +1,6 @@
-# Simulation in Bitloom
+# Simulation in Bloodwire
 
-Bitloom evaluates digital logic in Blood. A net carries 1 to 64 bits. Each component decides how to interpret them. The solver models ideal logic and simultaneous sampling on clock edges. Electrical timing, propagation delay in seconds, setup and hold time, analog voltages and metastability are outside its scope.
+Bloodwire evaluates digital logic in Blood. A net carries 1 to 64 bits. Each component decides how to interpret them. The solver models ideal logic and simultaneous sampling on clock edges. Electrical timing, propagation delay in seconds, setup and hold time, analog voltages and metastability are outside its scope.
 
 ## Following a signal
 
@@ -170,7 +170,7 @@ Three consecutive runs of Bitloom 0.3 on an Apple M2 Max with Blood 0.0.26 produ
 
 ## Wire preparation during navigation
 
-Bitloom 0.4 keeps the routed paths and their bounding boxes in sheet coordinates on the active sheet once it reaches 48 wires. Moving a component can change unrelated routes, so the editor rebuilds these paths after a layout change. Dragging a wire segment updates just that path. Panning and zooming reuse the paths. Each draw still reads fresh signal values. A long wire stays visible whenever a segment crosses the viewport, even if both pins are offscreen.
+Bloodwire 0.4 keeps the routed paths and their bounding boxes in sheet coordinates on the active sheet once it reaches 48 wires. Moving a component can change unrelated routes, so the editor rebuilds these paths after a layout change. Dragging a wire segment updates just that path. Panning and zooming reuse the paths. Each draw still reads fresh signal values. A long wire stays visible whenever a segment crosses the viewport, even if both pins are offscreen.
 
 The viewport benchmark uses the same sheet as the routing benchmark, zoomed to 100% and centered at (4096, 3072). Both versions clip the paths, look up signals and prepare drawing styles. The direct version constructs the index and recomputes routes on each iteration. The cached version starts with an existing layout. The tests also compare the visible paths and colors at four scales.
 

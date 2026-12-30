@@ -223,6 +223,11 @@ pub fn Studio.commit_dialog(mut a: Studio) {
 }
 pub fn Studio.choose(mut a: Studio,key: str,i: u64) {
     match key {
+        "Theme" => if a.modal=="Color theme" && i<theme_names().len() {
+            a.scheme=theme_at(i)
+            a.modal=""
+            a.request="Save theme"
+        }
         "Command" => run_command(mut a,i)
         "Memory tool" => memory_action(mut a,i)
         "Bench" => bench_pick(mut a,i)

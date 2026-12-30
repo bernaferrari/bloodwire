@@ -9,7 +9,7 @@ test "FPGA projects isolate reachable sheets and pack RTL, pin map, notes and so
         let archive=zip.Archive.from_bytes(bytes)?
         assert archive.entries().len()==4
         assert archive.find(if ice { "pins.pcf" } else { "pins.xdc" }).is_some()
-        assert archive.bytes("source.bitloom",zip.Options.default())?==std.bytes.of_str(write_project(p))
+        assert archive.bytes("source.bloodwire",zip.Options.default())?==std.bytes.of_str(write_project(p))
         let rtl=board_rtl(p,plan)
         assert rtl.contains("module board(") && rtl.contains("module chip_1(") && rtl.contains("top core(")
         assert rtl.contains("assign p0_A = ~pad0;")==ice

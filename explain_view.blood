@@ -11,7 +11,7 @@ priv fn explain_header(a:Studio,mut v:ui.View<Msg>,pt:Port) {
     let count=a.why.trail.len()
     v.row("navigation",ui.Box { h:fixed(32.0),align:.Center,gap:8.0 }) { mut v =>
         if count>1 {
-            icon(mut v,"back","chevron.left","Back one step",false,.Pick("Explain",0))
+            icon(a.scheme,mut v,"back","chevron.left","Back one step",false,.Pick("Explain",0))
             let prev=a.sim.nodes[a.why.trail[count-2].pt.id]
             let title=trace_name(a.p.sheets[prev.sheet].parts[prev.part],prev.part)
             text(mut v,"from",short(mut v,title,130.0,13.0),MUTED)
@@ -19,7 +19,7 @@ priv fn explain_header(a:Studio,mut v:ui.View<Msg>,pt:Port) {
         }
         word(mut v,"sheet",short(mut v,name,230.0,13.0),13.0,CYAN,ui.FACE_SEMIBOLD)
         spring(mut v)
-        if count>2 { action(mut v,"start","Start over",false,.Pick("Explain",6)) }
+        if count>2 { action(a.scheme,mut v,"start","Start over",false,.Pick("Explain",6)) }
         sub(mut v,"step","Step $count")
     }
 }
@@ -34,16 +34,16 @@ priv fn explain_summary(a:Studio,mut v:ui.View<Msg>,pt:Port) {
     let label=if lab_sink(n.kind) { type } else { "$type  ·  ${if pt.out { "Out" } else { "In" }} ${pin_name(a.p,n,pt.out,pt.pin)}" }
     let count=if pt.out { node.visible } else if node.child!=NONE { node.ins.len()-node.visible } else { 1 }
     let status=if value.fault { "Fault" } else if value.floating { "Floating" } else if !value.known { "Unknown" } else if bits>1 { "$bits bits" } else if value.value==1 { "High" } else { "Low" }
-    let ink=if value.known && value.value==0 { CYAN } else { ink_for(value) }
-    v.col("summary",ui.Box { h:fixed(120.0),pad:ui.Insets.xy(15.0,10.0),gap:5.0,style:card(mut v,CANVAS,11.0,HAIR) }) { mut v =>
+    let ink=if value.known && value.value==0 { CYAN } else { ink_for(a.scheme,value) }
+    v.col("summary",ui.Box { h:fixed(120.0),pad:ui.Insets.xy(15.0,10.0),gap:5.0,style:card(mut v,a.scheme.canvas,11.0,a.scheme.hairline) }) { mut v =>
         v.row("title",ui.Box { h:fixed(32.0),align:.Center,gap:8.0 }) { mut v =>
             word(mut v,"name",short(mut v,name,207.0,17.0),17.0,INK,ui.FACE_BOLD)
             sub(mut v,"port",short(mut v,label,220.0,12.0))
             spring(mut v)
             if count>1 {
-                icon(mut v,"prev","chevron.left","Previous pin",false,.Pick("Explain",2))
+                icon(a.scheme,mut v,"prev","chevron.left","Previous pin",false,.Pick("Explain",2))
                 sub(mut v,"ordinal","${pt.pin+1} / $count")
-                icon(mut v,"next","chevron.right","Next pin",false,.Pick("Explain",3))
+                icon(a.scheme,mut v,"next","chevron.right","Next pin",false,.Pick("Explain",3))
             }
         }
         v.row("result",ui.Box { h:fixed(29.0),align:.Center,gap:10.0 }) { mut v =>
@@ -80,11 +80,11 @@ priv fn explain_row(a:Studio,mut v:ui.View<Msg>,pt:Port,i:u64) {
     let visit=explain_seen(a,source)
     let available=valid && visit==NONE
     let selected=n.kind=="mux" && node.ins[sim_ports(n)].known && node.ins[sim_ports(n)].value==slot && slot<sim_ports(n)
-    v.row("input$i",ui.Box { h:fixed(49.0),align:.Center,pad:ui.Insets.xy(9.0,1.0),gap:10.0,style:if available { hot(mut v,selected) } else { v.style(ui.Style {}) } }) { mut v =>
+    v.row("input$i",ui.Box { h:fixed(49.0),align:.Center,pad:ui.Insets.xy(9.0,1.0),gap:10.0,style:if available { hot(a.scheme,mut v,selected) } else { v.style(ui.Style {}) } }) { mut v =>
         v.col("pin",ui.Box { w:fixed(158.0),gap:2.0 }) { mut v =>
             let label=if selected { "$pin  ·  Selected" } else { pin }
             word(mut v,"label",short(mut v,label,155.0,13.0),13.0,if selected { ACCENT } else { SOFT },ui.FACE_SEMIBOLD)
-            word(mut v,"resolved",explain_value(resolved,bits),12.0,ink_for(resolved),ui.FACE_MONO)
+            word(mut v,"resolved",explain_value(resolved,bits),12.0,ink_for(a.scheme,resolved),ui.FACE_MONO)
         }
         if valid {
             symbol(mut v,"arrow.left",12.0,MUTED)
@@ -100,7 +100,7 @@ priv fn explain_row(a:Studio,mut v:ui.View<Msg>,pt:Port,i:u64) {
                 word(mut v,"desc",short(mut v,detail,192.0,12.0),12.0,if visit!=NONE { ACCENT } else { MUTED },ui.FACE_MEDIUM)
             }
             spring(mut v)
-            word(mut v,"value",explain_value(drive,size),12.0,ink_for(drive),ui.FACE_MONO)
+            word(mut v,"value",explain_value(drive,size),12.0,ink_for(a.scheme,drive),ui.FACE_MONO)
             v.row("nav",ui.Box { w:fixed(16.0),align:.Center }) { mut v =>
                 symbol(mut v,if available { "chevron.right" } else { "arrow.uturn.backward" },12.0,if available { MUTED } else { ACCENT })
             }
@@ -120,7 +120,7 @@ priv fn explain_view(a:Studio,mut v:ui.View<Msg>) {
     if pt.id>=a.sim.nodes.len() {
         heading(mut v,"unavailable","No signal to follow")
         text(mut v,"reason",if a.sim.error!="" { a.sim.error } else { "Choose a wire or a component with a signal." },SOFT)
-        action(mut v,"close","Close",false,.Act("Escape"))
+        action(a.scheme,mut v,"close","Close",false,.Act("Escape"))
         return
     }
     explain_header(a,mut v,pt)
@@ -136,16 +136,16 @@ priv fn explain_view(a:Studio,mut v:ui.View<Msg>) {
                 sub(mut v,"driver","DRIVEN BY")
                 spring(mut v)
                 if count>4 {
-                    if first>0 { icon(mut v,"prev","chevron.left","Previous inputs",false,.Pick("Explain",4)) }
+                    if first>0 { icon(a.scheme,mut v,"prev","chevron.left","Previous inputs",false,.Pick("Explain",4)) }
                     sub(mut v,"page","${first+1}–$stop of $count")
-                    if stop<count { icon(mut v,"next","chevron.right","More inputs",false,.Pick("Explain",5)) }
+                    if stop<count { icon(a.scheme,mut v,"next","chevron.right","More inputs",false,.Pick("Explain",5)) }
                 } else { sub(mut v,"value","DRIVER VALUE") }
             }
         }
-        rule(mut v,"divider",false)
+        rule(a.scheme,mut v,"divider",false)
         if count==0 {
             v.row("source",ui.Box { h:fixed(45.0),align:.Center,gap:10.0,pad:ui.Insets.xy(9.0,0.0) }) { mut v =>
-                symbol(mut v,"flag.checkered",15.0,HIGH)
+                symbol(mut v,"flag.checkered",15.0,a.scheme.high)
                 text(mut v,"note","The signal starts here. There are no upstream inputs.",SOFT)
             }
         }
@@ -155,7 +155,7 @@ priv fn explain_view(a:Studio,mut v:ui.View<Msg>) {
         symbol(mut v,"pause.fill",11.0,MUTED)
         sub(mut v,"tick","Paused  ·  Tick ${a.sim.ticks}")
         spring(mut v)
-        if a.why.trail.len()>1 { action(mut v,"back","Back",false,.Pick("Explain",0)) }
-        if !a.sim.invalid || pt.id<a.sim.count { action(mut v,"locate","Show on board",true,.Pick("Explain",1)) }
+        if a.why.trail.len()>1 { action(a.scheme,mut v,"back","Back",false,.Pick("Explain",0)) }
+        if !a.sim.invalid || pt.id<a.sim.count { action(a.scheme,mut v,"locate","Show on board",true,.Pick("Explain",1)) }
     }
 }

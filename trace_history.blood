@@ -108,8 +108,8 @@ priv fn trace_jump(a:Studio,mut v:ui.View<Msg>,label:str,target:u64,ink:u32) {
     let current=target==trace_playhead(a)
     let enabled=trace_can_restore(a,target)
     let name=if current { "At $label" } else { "Go to $label" }
-    let st=if enabled && !current { hot(mut v,false) }
-        else { card(mut v,if current { RAISED } else { CANVAS },6.0,if current { RAISED } else { CANVAS }) }
+    let st=if enabled && !current { hot(a.scheme,mut v,false) }
+        else { card(mut v,if current { a.scheme.raised } else { a.scheme.canvas },6.0,if current { a.scheme.raised } else { a.scheme.canvas }) }
     v.row(label,ui.Box { w:fixed(56.0),h:fixed(28.0),align:.Center,justify:.Center,style:st }) { mut v =>
         word(mut v,"label",name,12.0,if enabled { ink } else { MUTED },ui.FACE_SEMIBOLD)
     }
@@ -130,16 +130,16 @@ priv fn trace_history_controls(a:Studio,mut v:ui.View<Msg>) {
         trace_jump(a,mut v,"A",c.anchor,ACCENT)
         trace_jump(a,mut v,"B",c.second,CYAN)
         if a.watch.ahead>0 {
-            icon(mut v,"latest","forward.end.fill","Restore the latest displayed sample",false,.Pick("Trace restore",a.traces.len()-1))
+            icon(a.scheme,mut v,"latest","forward.end.fill","Restore the latest displayed sample",false,.Pick("Trace restore",a.traces.len()-1))
         }
         if c.anchor==NONE { sub(mut v,"remaining","$future to replay") }
         spring(mut v)
         if can_play || playing {
             let label=if playing { "Pause" } else { "Replay" }
-            let style=v.style(ui.Style { radius:6.0,bg:.Some(tint(HIGH,0.13)),hover_bg:.Some(tint(HIGH,0.21)) })
+            let style=v.style(ui.Style { radius:6.0,bg:.Some(tint(a.scheme.high,0.085)),hover_bg:.Some(tint(a.scheme.high,0.14)) })
             v.row("replay",ui.Box { w:fixed(76.0),h:fixed(28.0),gap:4.0,justify:.Center,align:.Center,style }) { mut v =>
-                symbol(mut v,if playing { "pause.fill" } else { "play.fill" },10.0,HIGH)
-                word(mut v,"label",label,12.0,HIGH,ui.FACE_SEMIBOLD)
+                symbol(mut v,if playing { "pause.fill" } else { "play.fill" },10.0,a.scheme.high)
+                word(mut v,"label",label,12.0,a.scheme.accent,ui.FACE_SEMIBOLD)
             }
             v.on_click(.Pick("Trace replay",0))
             v.describe_click_label(if playing { "Pause" } else { "Replay saved ticks and stop at the end" })

@@ -30,18 +30,18 @@ priv fn watch_dialog(a: Studio, mut v: ui.View<Msg>) {
         spring(mut v)
         sub(mut v,"width",if bits==1 { "1 bit" } else { "$bits bits" })
     }
-    v.row("modes",ui.Box { h:fixed(36.0),gap:3.0,pad:ui.Insets.all(3.0),style:card(mut v,CANVAS,8.0,HAIR) }) { mut v =>
+    v.row("modes",ui.Box { h:fixed(36.0),gap:3.0,pad:ui.Insets.all(3.0),style:card(mut v,a.scheme.canvas,8.0,a.scheme.hairline) }) { mut v =>
         for k in 0..modes.len() {
             let selected = pending==modes[k]
             let label = if k==0 { "Value" } else { watch_condition(modes[k],0) }
-            v.row("mode$k",ui.Box { w:.Fill,h:.Fill,align:.Center,justify:.Center,style:hot(mut v,selected) }) { mut v =>
+            v.row("mode$k",ui.Box { w:.Fill,h:.Fill,align:.Center,justify:.Center,style:hot(a.scheme,mut v,selected) }) { mut v =>
                 word(mut v,"label",label,12.0,if selected { ACCENT } else { SOFT },ui.FACE_SEMIBOLD)
             }
             v.on_click(.Pick("Trace trigger",k))
             v.describe_click_label("Pause on $label")
         }
     }
-    if pending==.Value { field(mut v,"value","Enter a value",a.draft,false) }
+    if pending==.Value { field(a.scheme,mut v,"value","Enter a value",a.draft,false) }
     else {
         let hint = match pending {
             .Rising => "Pause on a transition from 0 to 1."
@@ -57,8 +57,8 @@ priv fn watch_dialog(a: Studio, mut v: ui.View<Msg>) {
     }
     word(mut v,"error",if a.problem=="" { info } else { a.problem },12.0,if a.problem=="" { MUTED } else { BAD },ui.FACE_MEDIUM)
     v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0,justify:.End }) { mut v =>
-        action(mut v,"cancel","Cancel",false,.Act("Escape"))
-        action(mut v,"apply","Apply",true,.Act("Apply"))
+        action(a.scheme,mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(a.scheme,mut v,"apply","Apply",true,.Act("Apply"))
     }
 }
 

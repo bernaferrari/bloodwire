@@ -1,30 +1,40 @@
-# Bitloom at the command line
+# Bloodwire at the command line
 
-From the repository root, run `pnpm build`. The examples below use the resulting `./out/Bitloom` binary. Run `./out/Bitloom --help` for a short command guide or `./out/Bitloom --examples` for the numbered circuit list.
+From the repository root, run `pnpm build`. The examples below use the resulting `./out/Bloodwire` binary. Run `./out/Bloodwire --help` for a short command guide or `./out/Bloodwire --examples` for the numbered circuit list.
+
+## Pick an editor theme
+
+Use `--theme` with Blood, Ocean, Mint, Violet or Copper. Names are case-insensitive. This launch option leaves the saved preference alone. Without an override, the desktop loads the saved theme and headless renders use Blood for consistent screenshots.
+
+```sh
+./out/Bloodwire --theme Ocean --example 8
+./out/Bloodwire --theme Mint --example 8 --view Trace --render trace.png
+./out/Bloodwire --compact --theme Violet --view "Color theme" --render picker.png
+```
 
 ## Make a chip and test it
 
 Build a majority voter from a formula and print all eight input combinations. The expression is quoted so the shell passes the logic operators through unchanged.
 
 ```sh
-./out/Bitloom --convert --formula 'Vote = A & B | B & C | A & C' > vote.bitloom
-./out/Bitloom --truth vote.bitloom
-./out/Bitloom --check vote.bitloom
-./out/Bitloom --svg vote.bitloom > vote.svg
+./out/Bloodwire --convert --formula 'Vote = A & B | B & C | A & C' > vote.bloodwire
+./out/Bloodwire --truth vote.bloodwire
+./out/Bloodwire --check vote.bloodwire
+./out/Bloodwire --svg vote.bloodwire > vote.svg
 ```
 
 Try an independent test vector. The final row deliberately sets two inputs high, which should turn the output on.
 
 ```sh
-printf 'A B C Vote\n0 0 0 0\n0 1 0 0\n0 1 1 1\n' | ./out/Bitloom --vectors - vote.bitloom
+printf 'A B C Vote\n0 0 0 0\n0 1 0 0\n0 1 1 1\n' | ./out/Bloodwire --vectors - vote.bloodwire
 ```
 
 To check a later edit against a known result, save the original truth table. Make your changes in the editor and replay that table against the new version.
 
 ```sh
-./out/Bitloom --truth vote.bitloom > expected.csv
-./out/Bitloom vote.bitloom
-./out/Bitloom --vectors expected.csv vote.bitloom
+./out/Bloodwire --truth vote.bloodwire > expected.csv
+./out/Bloodwire vote.bloodwire
+./out/Bloodwire --vectors expected.csv vote.bloodwire
 ```
 
 ## Choose a source and a sheet
@@ -34,8 +44,8 @@ Supply one project path, `--example N`, `--formula '…'` or `-` for a project o
 Use `--sheet` with a zero-based index or exact, unique name. For example, Full adder uses two instances of Half adder. These commands inspect the shared definition and then export a standalone copy.
 
 ```sh
-./out/Bitloom --truth --example 1 --sheet 'Half adder'
-./out/Bitloom --convert --example 1 --sheet 1 > half.bitloom
+./out/Bloodwire --truth --example 1 --sheet 'Half adder'
+./out/Bloodwire --convert --example 1 --sheet 1 > half.bloodwire
 ```
 
 | Action | Result |
@@ -56,14 +66,14 @@ Truth tables, traces, vectors and drawings use the first sheet by default. Nativ
 For a clocked example, trace the CPU through eight rising edges. Two steps make one clock cycle.
 
 ```sh
-./out/Bitloom --trace 16 --example 8 > cpu.csv
-./out/Bitloom --verilog --example 8 > cpu.v
-./out/Bitloom --vhdl --example 1 > adder.vhd
-./out/Bitloom --to-circ --example 1 > full.circ
-./out/Bitloom --convert full.circ > full.bitloom
-./out/Bitloom --fpga icebreaker --example 1 > adder-ice.zip
-./out/Bitloom --convert example.v > gates.bitloom
-./out/Bitloom --truth adder.pla > adder.csv
+./out/Bloodwire --trace 16 --example 8 > cpu.csv
+./out/Bloodwire --verilog --example 8 > cpu.v
+./out/Bloodwire --vhdl --example 1 > adder.vhd
+./out/Bloodwire --to-circ --example 1 > full.circ
+./out/Bloodwire --convert full.circ > full.bloodwire
+./out/Bloodwire --fpga icebreaker --example 1 > adder-ice.zip
+./out/Bloodwire --convert example.v > gates.bloodwire
+./out/Bloodwire --truth adder.pla > adder.csv
 ```
 
 ## Automation

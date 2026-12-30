@@ -1,0 +1,116 @@
+namespace loom
+
+// Store the palette with the window. Documents, undo and simulation stay independent.
+@derive(Eq)
+priv struct Scheme {
+    id:u64=0
+    canvas:u32=0x100e11
+    panel:u32=0x1a171b
+    bar:u32=0x211b20
+    raised:u32=0x30282e
+    hairline:u32=0x382e35
+    edge:u32=0x55444e
+    button:u32=0xcb193a
+    button_hover:u32=0xd62243
+    accent:u32=0xff8996
+    selected:u32=0x50212c
+    selected_hover:u32=0x702938
+    grid_dot:u32=0x393138
+    high:u32=0xff6272
+    // Keep connected wires and X values distinct from a theme's high signal.
+    linked:u32=CYAN
+    unknown:u32=0xff995d
+    low_track:u32=0x2a2b37
+    terminal_bg:u32=0x100b0e
+}
+
+priv fn theme_names() -> Vec<str> { ["Blood","Ocean","Mint","Violet","Copper"] }
+
+priv fn theme_at(index:u64) -> Scheme {
+    match index {
+        1 => Scheme {
+            id:1,canvas:0x0b101a,panel:0x121c2b,bar:0x172338,raised:0x21304a,
+            hairline:0x293a55,edge:0x405675,button:0x195ccc,button_hover:0x2365cc,
+            accent:0x91c2ff,selected:0x183968,selected_hover:0x22497c,grid_dot:0x293952,
+            high:0x60b5ff,linked:0x7bf3c2,low_track:0x222f41,terminal_bg:0x080d16
+        }
+        2 => Scheme {
+            id:2,canvas:0x0b1313,panel:0x121f1f,bar:0x192928,raised:0x203532,
+            hairline:0x293e3b,edge:0x425a58,button:0x006952,button_hover:0x007659,
+            accent:0x99f4d5,selected:0x16453c,selected_hover:0x21574d,grid_dot:0x263d3d,
+            high:0x63eab6,low_track:0x243336,terminal_bg:0x070f0f
+        }
+        3 => Scheme {
+            id:3,canvas:0x120f1c,panel:0x1c182a,bar:0x231e32,raised:0x322942,
+            hairline:0x3b314e,edge:0x574767,button:0x7040c4,button_hover:0x7c4dcc,
+            accent:0xd1b3ff,selected:0x422761,selected_hover:0x523779,grid_dot:0x3b304f,
+            high:0xb697ff,low_track:0x302a40,terminal_bg:0x0d0a16
+        }
+        4 => Scheme {
+            id:4,canvas:0x15100e,panel:0x211b18,bar:0x29211b,raised:0x362b23,
+            hairline:0x44352b,edge:0x604939,button:0xac4110,button_hover:0xb94b16,
+            accent:0xffbf91,selected:0x542b19,selected_hover:0x683923,grid_dot:0x45342b,
+            high:0xff9859,unknown:0xede978,low_track:0x39302e,terminal_bg:0x100c09
+        }
+        _ => Scheme {}
+    }
+}
+
+priv fn theme_by_name(name:str) -> Option<Scheme> {
+    let names=theme_names()
+    let query=std.text.ascii_lower_str(name.trim())
+    for i in 0..names.len() {
+        if std.text.ascii_lower_str(names[i])==query { return .Some(theme_at(i)) }
+    }
+    .None
+}
+
+priv fn theme_path(folder:str) -> str { std.path.join(folder,"Theme.txt") }
+
+priv fn load_theme(folder:str) -> Scheme needs { std.sys.Fs } {
+    if folder=="" { return Scheme {} }
+    let file=theme_path(folder)
+    let stat=std.sys.Fs.stat(file) ?? return Scheme {}
+    if stat.len>64 { return Scheme {} }
+    theme_by_name(std.sys.Fs.read_text(file) ?? "") ?? Scheme {}
+}
+
+priv fn save_theme(mut a:Studio,folder:str) needs { std.sys.Fs } {
+    if folder=="" || (try std.sys.Fs.make_dir_all(folder)).is_err() ||
+       (try std.sys.Fs.write_atomic(theme_path(folder),theme_names()[a.scheme.id])).is_err() {
+        a.toast="Theme applied for this session. Couldn’t save the preference."
+    }
+}
+
+priv fn theme_picker(a:Studio,mut v:ui.View<Msg>) {
+    let names=theme_names()
+    for i in 0..names.len() {
+        let p=theme_at(i)
+        let chosen=i==a.scheme.id
+        let st=v.style(ui.Style {
+            bg:.Some(color(p.panel)),hover_bg:.Some(color(p.raised)),radius:10.0,
+            border:.Some(color(if chosen { p.high } else { p.edge })),border_w:if chosen { 2.0 } else { 1.0 }
+        })
+        v.row("theme$i",ui.Box { h:fixed(68.0),align:.Center,pad:ui.Insets.xy(16.0,0.0),gap:14.0,style:st }) { mut v =>
+            v.stack("sample",ui.Box {w:fixed(104.0),h:fixed(42.0),style:card(mut v,p.canvas,6.0,p.hairline)}) { mut v =>
+                v.canvas("signal",ui.Size {w:104.0,h:42.0}) { mut c,_ =>
+                    let st=stroke(p.high,2.6)
+                    line(mut c,13.0,29.0,35.0,29.0,st)
+                    line(mut c,35.0,29.0,35.0,13.0,st)
+                    line(mut c,35.0,13.0,69.0,13.0,st)
+                    line(mut c,69.0,13.0,69.0,29.0,st)
+                    line(mut c,69.0,29.0,91.0,29.0,st)
+                    for x in [13.0f32,91.0f32] {
+                        dot(mut c,ui.canvas.Pt.new(x,29.0),4.8,color(p.high))
+                        dot(mut c,ui.canvas.Pt.new(x,29.0),2.1,color(p.canvas))
+                    }
+                }
+            }
+            word(mut v,"label",names[i],15.0,INK,ui.FACE_SEMIBOLD)
+            spring(mut v)
+            if chosen { symbol(mut v,"checkmark.circle.fill",18.0,p.accent) }
+        }
+        v.on_click(.Pick("Theme",i))
+        v.describe_click_label("Use ${names[i]} theme")
+    }
+}

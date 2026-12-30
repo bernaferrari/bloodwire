@@ -37,7 +37,7 @@ priv fn ghost(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
     v.canvas("preview",size) { mut c,_ =>
         c.set_alpha(0.80)
         if n.kind=="chip" { chip_body(mut c,pen,h,chip_ink(a.p.sheets[n.chip].chip_color)) }
-        else { paint_body(mut c,pen,a.tool,h,Signal {}) }
+        else { paint_body(a.scheme,mut c,pen,a.tool,h,Signal {}) }
         let st=stroke(CYAN,1.0)
         st.dash_period=6.0
         st.dash_duty=0.57
@@ -49,7 +49,7 @@ priv fn ghost(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
         v.canvas("stub$out",size) { mut c,_ =>
             for j in 0..std.num.min(count,64u64) {
                 let y=(2.0*j.to_f32()+1.0-count.to_f32())*16.0
-                board_pin(mut c,pen,y,reach(n.kind,out,y,h),out,width(a.p,n,out,j)>1,if out { HIGH } else { CYAN },false)
+                board_pin(a.scheme,mut c,pen,y,reach(n.kind,out,y,h),out,width(a.p,n,out,j)>1,if out { a.scheme.high } else { CYAN },false)
             }
         }
     }

@@ -23,7 +23,7 @@ priv fn grid_dots(a: Studio, mut v: ui.View<Msg>, size: ui.Size) {
             for i in from..std.num.min(count,from+245) {
                 let x=left+(i%nx).to_f64()*d
                 let y=top+(i/nx).to_f64()*d
-                dot(mut c,ui.canvas.Pt.new(x.to_f32(),y.to_f32()),0.92,color(0x323844))
+                dot(mut c,ui.canvas.Pt.new(x.to_f32(),y.to_f32()),0.92,color(a.scheme.grid_dot))
             }
         }
         from+=245
@@ -271,8 +271,8 @@ priv fn visible_wires(a: Studio,preview:bool) -> Vec<DrawNet> {
         let mismatch=bits!=width(a.p,circ.parts[w.dst],false,w.slot)
         let active=a.wire==i || (a.hover.id==w.src && a.hover.out && a.hover.pin==w.pin) || (a.hover.id==w.dst && !a.hover.out && a.hover.pin==w.slot)
         let linked=a.wire!=NONE && i<a.net.mask.len() && a.net.mask[i]
-        let ink=if mismatch || val.fault { BAD } else if active { ACCENT } else if linked { CYAN }
-            else if a.wire!=NONE { 0x53617bu32 } else { ink_for(val) }
+        let ink=if mismatch || val.fault { BAD } else if active { ACCENT } else if linked { a.scheme.linked }
+            else if a.wire!=NONE { DIM_WIRE } else { ink_for(a.scheme,val) }
         nets.push(DrawNet { path:move path,driver:key,wire:i,primary:active,bits,ink,live:val.value!=0 && (a.wire==NONE || linked), active:active || linked, floating:val.floating })
     }
     if preview && port_exists(a,a.link) { nets.push(wire_preview(a)) }
@@ -285,7 +285,7 @@ priv fn wire_thickness(n:DrawNet,z:f32) -> f32 {
 }
 priv fn wire_halo(n:DrawNet,z:f32) -> ui.canvas.StrokeStyle {
     // Butt ends meet at the tangents without stacking translucent caps.
-    ui.canvas.StrokeStyle { ink:tint(n.ink,if n.active { 0.115 } else { 0.062 }),width:wire_thickness(n,z)+3.65*z,caps:0 }
+    ui.canvas.StrokeStyle { ink:tint(n.ink,if n.active { 0.16 } else { 0.105 }),width:wire_thickness(n,z)+3.65*z,caps:0 }
 }
 priv fn wire_clearance(n:DrawNet,z:f32) -> f32 {
     if n.live || n.active { wire_halo(n,z).width+3.0 } else { wire_thickness(n,z)+4.5 }
@@ -296,7 +296,7 @@ priv fn wire_style(n:DrawNet,z:f32) -> ui.canvas.StrokeStyle {
     st
 }
 
-priv fn paint_mouths(mut v:ui.View<Msg>,size:ui.Size,n:DrawNet,spans:Vec<WireTunnel>,i:u64,z:f32) {
+priv fn paint_mouths(scheme: Scheme, mut v:ui.View<Msg>,size:ui.Size,n:DrawNet,spans:Vec<WireTunnel>,i:u64,z:f32) {
     let weight=std.num.clamp((if n.bits>1 { 2.5f32 } else { 2.0f32 })*z,1.4,3.4)
     let from=0u64
     while from<spans.len() {
@@ -307,7 +307,7 @@ priv fn paint_mouths(mut v:ui.View<Msg>,size:ui.Size,n:DrawNet,spans:Vec<WireTun
                 for right in [false,true] {
                     let p=tunnel_lip(b,right,z.to_f64())
                     let mid=canvas_point(Pt {x:b.center.x+if right { b.radius } else { -b.radius },y:b.center.y})
-                    c.quad_bezier(canvas_point(p[0]),canvas_point(p[1]),canvas_point(p[2]),stroke(CANVAS,weight+2.8))
+                    c.quad_bezier(canvas_point(p[0]),canvas_point(p[1]),canvas_point(p[2]),stroke(scheme.canvas,weight+2.8))
                     c.line(mid.translate(if right { 3.0 } else { -3.0 },0.0),mid,stroke(n.ink,wire_thickness(n,z)))
                     c.quad_bezier(canvas_point(p[0]),canvas_point(p[1]),canvas_point(p[2]),stroke(n.ink,weight))
                 }
@@ -341,7 +341,7 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
             if nets[i].driver!=driver { continue }
             nets[i].active=true
             nets[i].primary=i==pointed
-            if nets[i].ink==LOW { nets[i].ink=0x9fb9df }
+            if nets[i].ink==LOW { nets[i].ink=LOW_HOVER }
         }
         if help=="" && a.toast=="" { help=signal_hint(a,nets[pointed]) }
     }
@@ -374,7 +374,7 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
             for j in from..end {
                 let i=order[j]
                 let net=nets[i]
-                paint_route(mut c,net,tunnels[i],corner,stroke(CANVAS,wire_clearance(net,z)))
+                paint_route(mut c,net,tunnels[i],corner,stroke(a.scheme.canvas,wire_clearance(net,z)))
                 if net.live || net.active { paint_route(mut c,net,tunnels[i],corner,wire_halo(net,z)) }
                 paint_route(mut c,net,tunnels[i],corner,wire_style(net,z))
             }
@@ -382,7 +382,7 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
         from=end
     }
     for i in order {
-        if !tunnels[i].is_empty() { paint_mouths(mut v,size,nets[i],tunnels[i],i,z) }
+        if !tunnels[i].is_empty() { paint_mouths(a.scheme,mut v,size,nets[i],tunnels[i],i,z) }
     }
     // Keep branch dots, direction arrows and bus slashes above shared leads.
     from=0
@@ -395,7 +395,7 @@ priv fn draw_nets(a: Studio,mut v:ui.View<Msg>,size:ui.Size,mut help:str) {
                 if show_bus_mark(net,z) {
                     let pt=bus_location(net)
                     if !over_tunnel(tunnels[i],1,pt.x,12.0) {
-                        line(mut c,pt.x-3.0,pt.y+6.0,pt.x+3.0,pt.y-6.0,stroke(CANVAS,4.0))
+                        line(mut c,pt.x-3.0,pt.y+6.0,pt.x+3.0,pt.y-6.0,stroke(a.scheme.canvas,4.0))
                         line(mut c,pt.x-3.0,pt.y+6.0,pt.x+3.0,pt.y-6.0,stroke(net.ink,1.85))
                     }
                 }
@@ -444,10 +444,10 @@ priv fn pin_group(a: Studio, mut c: ui.canvas.Ctx, n: Part, i: u64, pen: Pen, ou
         let dy=(2.0*j.to_f32()+1.0-count.to_f32())*16.0
         let hit=a.hover==port || a.link==port
         let bad=hit && a.link!=port && port_exists(a,a.link) && a.link.out!=out && port_width(a,a.link)!=bits
-        let ink=if bad { BAD } else if hit { ACCENT } else { ink_for(val) }
+        let ink=if bad { BAD } else if hit { ACCENT } else { ink_for(a.scheme,val) }
         let wide_end=n.bits>1 && (n.kind=="input" || n.kind=="output")
         let r=if wide_end { 35.0f32 } else { reach(n.kind,out,dy,h) }
-        board_pin(mut c,pen,dy,r,out,bits>1,ink,hit)
+        board_pin(a.scheme,mut c,pen,dy,r,out,bits>1,ink,hit)
     }
 }
 
@@ -465,8 +465,8 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part,on:
     v.canvas("part$i",size) { mut c,_ =>
         if on { frame(mut c,pen,111.0,h+16.0,9.0,stroke(ACCENT,1.6)) }
         if n.kind=="chip" { chip_body(mut c,pen,h,chip_ink(a.p.sheets[n.chip].chip_color)) }
-        else if wide_end { bus_terminal(mut c,pen,s,n.kind=="output") }
-        else { paint_body(mut c,pen,n.kind,h,s) }
+        else if wide_end { bus_terminal(a.scheme,mut c,pen,s,n.kind=="output") }
+        else { paint_body(a.scheme,mut c,pen,n.kind,h,s) }
         if n.kind!="chip" || inputs(a.p,n)+outputs(a.p,n)<=64 {
             pin_group(a,mut c,n,i,pen,false,inputs(a.p,n),0)
             pin_group(a,mut c,n,i,pen,true,outputs(a.p,n),0)
@@ -500,13 +500,13 @@ priv fn draw_part(a: Studio,mut v: ui.View<Msg>,size: ui.Size,i: u64,n: Part,on:
     } else if wide_end {
         let size_pt=if value.len()<=3 { 16.0f32 } else { 12.0f32 }
         let width_pt=if n.turn%2==0 { 55.0f32 } else { 34.0f32 }
-        let ink=if k=="output" && s.known && s.value!=0 { CANVAS } else if s.known && s.value==0 { SOFT } else { ink_for(s) }
+        let ink=if k=="output" && s.known && s.value!=0 { a.scheme.canvas } else if s.known && s.value==0 { SOFT } else { ink_for(a.scheme,s) }
         caption(mut v,"value$i",x,y,short(mut v,value,width_pt*z,size_pt*z),size_pt*z,ink,ui.FACE_MONO)
     } else if k=="input" || k=="button" {
         let off=rotated(if s.value!=0 { -13.0 } else { 13.0 },0.0,n.turn)
-        caption(mut v,"value$i",x+off.x.to_f32()*z,y+off.y.to_f32()*z,if n.bits==1 { value } else { if s.value!=0 { "I" } else { "O" } },16.0*z,if s.value!=0 { HIGH } else { SOFT },ui.FACE_BOLD)
+        caption(mut v,"value$i",x+off.x.to_f32()*z,y+off.y.to_f32()*z,if n.bits==1 { value } else { if s.value!=0 { "I" } else { "O" } },16.0*z,if s.value!=0 { a.scheme.high } else { SOFT },ui.FACE_BOLD)
     } else if k=="output" {
-        caption(mut v,"value$i",x,y,short(mut v,value,36.0*z,16.0*z),17.0*z,if s.value!=0 { CANVAS } else { SOFT },ui.FACE_BOLD)
+        caption(mut v,"value$i",x,y,short(mut v,value,36.0*z,16.0*z),17.0*z,if s.value!=0 { a.scheme.canvas } else { SOFT },ui.FACE_BOLD)
     } else if k=="text" {
         caption(mut v,"note$i",x,y,label,16.0*z,ACCENT,ui.FACE_SEMIBOLD)
         return
@@ -549,7 +549,7 @@ priv fn port_tip(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
     let dir=if port.out { "Out" } else { "In" }
     let suffix=if bits==1 { "bit" } else { "bits" }
     let info="$dir  $name    ·    $bits $suffix    ·    ${formatted(s,a.radix)}"
-    let ink=if s.floating { SOFT } else { ink_for(s) }
+    let ink=if s.floating { SOFT } else { ink_for(a.scheme,s) }
     if a.link!=port && port_exists(a,a.link) {
         let other=port_width(a,a.link)
         if a.link.out==port.out {
@@ -565,7 +565,7 @@ priv fn port_tip(a: Studio,mut v: ui.View<Msg>,size: ui.Size) {
     let x=std.num.clamp(pt.x.to_f32()-w*0.5,6.0,std.num.max(6.0f32,size.w-w-6.0))
     let y=if pt.y>58.0 { pt.y.to_f32()-52.0 } else { pt.y.to_f32()+20.0 }
     v.row("tipOffset",ui.Box { w:.Hug,h:.Hug,pad:ui.Insets { left:x,top:y,right:0.0,bottom:0.0,specified:true } }) { mut v =>
-        v.row("pinTip",ui.Box { w:.Hug,h:fixed(29.0),align:.Center,pad:ui.Insets.xy(11.0,0.0),style:card(mut v,RAISED,7.0,EDGE) }) { mut v =>
+        v.row("pinTip",ui.Box { w:.Hug,h:fixed(29.0),align:.Center,pad:ui.Insets.xy(11.0,0.0),style:card(mut v,a.scheme.raised,7.0,a.scheme.edge) }) { mut v =>
             word(mut v,"data",text,12.0,ink,ui.FACE_SEMIBOLD)
         }
     }
@@ -586,7 +586,7 @@ priv fn wire_preview(a:Studio) -> DrawNet {
 }
 
 priv fn board(a: Studio,mut v: ui.View<Msg>,size: ui.Size,mut help:str) {
-    v.stack("board",ui.Box { w:fixed(size.w),h:fixed(size.h),style:bg(mut v,CANVAS) }) { mut v =>
+    v.stack("board",ui.Box { w:fixed(size.w),h:fixed(size.h),style:bg(mut v,a.scheme.canvas) }) { mut v =>
         if a.grid { grid_dots(a,mut v,size) }
         guides(a,mut v,size)
         draw_nets(a,mut v,size,mut help)

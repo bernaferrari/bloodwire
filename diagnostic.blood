@@ -115,7 +115,7 @@ priv fn check_row(a: Studio, mut v: ui.View<Msg>, issue: CheckIssue, index: u64)
     let title = check_title(a.p,a.sheet,issue)
     let detail = check_detail(a.p,a.sheet,issue)
     let missing = issue.kind == .Missing
-    v.row("issue$index",ui.Box {h:fixed(55.0),align:.Center,gap:11.0,pad:ui.Insets.xy(10.0,0.0),style:hot(mut v,false)}) { mut v =>
+    v.row("issue$index",ui.Box {h:fixed(55.0),align:.Center,gap:11.0,pad:ui.Insets.xy(10.0,0.0),style:hot(a.scheme,mut v,false)}) { mut v =>
         symbol(mut v,if missing { "cable.connector" } else { "exclamationmark.triangle.fill" },15.0,if missing { ACCENT } else { BAD })
         v.col("description",ui.Box {w:.Fill,gap:4.0}) { mut v =>
             word(mut v,"part",short(mut v,title,336.0,13.0),13.0,INK,ui.FACE_SEMIBOLD)
@@ -133,8 +133,8 @@ priv fn checks_view(a: Studio,mut v: ui.View<Msg>) {
     let count = report.faults + report.missing
     let ok = count == 0 && a.sim.error.is_empty()
     let title = if ok { "No wiring issues found" } else if count == 0 { "Simulation stopped" } else if count == 1 { "1 issue to review" } else { "$count issues to review" }
-    let ink = if ok { HIGH } else if report.faults > 0 || !a.sim.error.is_empty() { BAD } else { ACCENT }
-    v.row("summary",ui.Box {h:fixed(68.0),align:.Center,gap:12.0,pad:ui.Insets.xy(14.0,0.0),style:card(mut v,CANVAS,9.0,HAIR)}) { mut v =>
+    let ink = if ok { SUCCESS } else if report.faults > 0 || !a.sim.error.is_empty() { BAD } else { ACCENT }
+    v.row("summary",ui.Box {h:fixed(68.0),align:.Center,gap:12.0,pad:ui.Insets.xy(14.0,0.0),style:card(mut v,a.scheme.canvas,9.0,a.scheme.hairline)}) { mut v =>
         symbol(mut v,if ok { "checkmark.circle.fill" } else { "exclamationmark.circle.fill" },22.0,ink)
         v.col("counts",ui.Box {w:.Fill,gap:5.0}) { mut v =>
             word(mut v,"headline",title,14.0,ink,ui.FACE_SEMIBOLD)
@@ -148,7 +148,7 @@ priv fn checks_view(a: Studio,mut v: ui.View<Msg>) {
             sub(mut v,"empty","Place a component to start checking its connections.")
         } else {
             sub(mut v,"verified","Check the behavior of this circuit with expected outputs.")
-            item(mut v,"vectors",MenuEntry {glyph:"checkmark.circle",label:"Run test vectors",hint:"CSV"},.Act("Vectors"))
+            item(a.scheme,mut v,"vectors",MenuEntry {glyph:"checkmark.circle",label:"Run test vectors",hint:"CSV"},.Act("Vectors"))
         }
         return
     }

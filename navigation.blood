@@ -101,7 +101,7 @@ priv fn draw_overview(a:Studio,mut v:ui.View<Msg>) {
     let stride=(parts.len()+2047)/2048
     let selected=marked_ids(parts.len(),a.selected)
     v.row("overviewPosition",ui.Box { w:.Hug,h:.Hug,pad:ui.Insets { left:m.x.to_f32(),top:m.y.to_f32(),right:0.0,bottom:0.0,specified:true } }) { mut v =>
-        v.stack("overview",ui.Box { w:fixed(size.w),h:fixed(size.h),style:card(mut v,PANEL,10.0,EDGE) }) { mut v =>
+        v.stack("overview",ui.Box { w:fixed(size.w),h:fixed(size.h),style:card(mut v,a.scheme.panel,10.0,a.scheme.edge) }) { mut v =>
             let first:u64=0
             while first<parts.len() {
                 v.canvas("nodes$first",size) { mut c,_ =>
@@ -109,7 +109,7 @@ priv fn draw_overview(a:Studio,mut v:ui.View<Msg>) {
                     while i<std.num.min(parts.len(),first+230*stride) {
                         let n=parts[i]
                         let pt=mini_at(m,Pt {x:n.x,y:n.y})
-                        let ink=if selected[i] { ACCENT } else if n.kind=="chip" { LILAC } else if lab_source(n.kind) { HIGH } else if lab_sink(n.kind) { CYAN } else { MUTED }
+                        let ink=if selected[i] { ACCENT } else if n.kind=="chip" { LILAC } else if lab_source(n.kind) { a.scheme.high } else if lab_sink(n.kind) { CYAN } else { MUTED }
                         let x=pt.x.to_f32()
                         let y=pt.y.to_f32()
                         let d=std.num.clamp((28.0*m.z).to_f32(),0.5,4.0)

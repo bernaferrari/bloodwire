@@ -51,8 +51,8 @@ If checking fails, read the line number in the editor and inspect the indicated 
 Save the selector as `selector.vhd` and run the following commands from the project directory.
 
 ```sh
-out/Bitloom --check selector.vhd
-out/Bitloom --truth selector.vhd
-out/Bitloom --convert selector.vhd > selector.bitloom
-out/Bitloom --svg - < selector.vhd > selector.svg
+out/Bloodwire --check selector.vhd
+out/Bloodwire --truth selector.vhd
+out/Bloodwire --convert selector.vhd > selector.bloodwire
+out/Bloodwire --svg - < selector.vhd > selector.svg
 ```

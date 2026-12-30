@@ -1,6 +1,6 @@
 # Test bench
 
-Choose **Project → Test bench** or press **⌘B**. Bitloom pauses the board and opens an editable grid for the active circuit.
+Choose **Project → Test bench** or press **⌘B**. Bloodwire pauses the board and opens an editable grid for the active circuit.
 
 When a truth table is available, the first grid is a snapshot of it. Otherwise, **Startup · tick 0** gives you one reproducible case from a fresh simulation of the circuit. The board stays paused at its current tick. These generated expectations record existing behavior. Enter values from your specification to check whether the circuit does what you intend.
 
@@ -9,7 +9,7 @@ When a truth table is available, the first grid is a snapshot of it. Otherwise, 
 1. Open **Half adder** in Examples, then open **Test bench**.
 2. In the first row, both inputs are zero. Click the cycle control beside **Sum** to change its expected value from 0 to 1.
 3. Choose **Run all** or press **Return**. The first case fails. The grid shows the observed value beneath the expectation, and the message identifies the pin and both values.
-4. Choose **Replay case 1**. Bitloom applies the case to the circuit, selects the failing output and pauses. Choose **Explain signal** to inspect the driver.
+4. Choose **Replay case 1**. Bloodwire applies the case to the circuit, selects the failing output and pauses. Choose **Explain signal** to inspect the driver.
 5. Reopen the bench, correct **Sum** and run the cases again. The draft keeps your expectations between edits to the circuit.
 
 ## Edit and run
@@ -43,4 +43,4 @@ Use **Save CSV** to keep a set after quitting. Cases belong to the current editi
 
 The same files work with **Run test vectors** and the command-line vector runner. Each file supports up to 256 columns, 4,096 cases and 1 MiB.
 
-Bitloom matches drafts by project and circuit name when tabs move. Save before renaming a circuit. Up to eight inactive drafts stay in memory, with a combined estimated limit of 32 MiB. Save large or important sets before switching circuits.
+Bloodwire matches drafts by project and circuit name when tabs move. Save before renaming a circuit. Up to eight inactive drafts stay in memory, with a combined estimated limit of 32 MiB. Save large or important sets before switching circuits.

@@ -106,33 +106,33 @@ priv fn sheet_action(mut a: Studio, key: str, i: u64) {
 
 priv fn sheets_menu(a: Studio, mut v: ui.View<Msg>) {
     let uses = sheet_uses(a.p)
-    item(mut v,"add",MenuEntry {glyph:"plus",label:"New circuit"},.Act("New circuit"))
-    rule(mut v,"line",false)
+    item(a.scheme,mut v,"add",MenuEntry {glyph:"plus",label:"New circuit"},.Act("New circuit"))
+    rule(a.scheme,mut v,"line",false)
     if !a.problem.is_empty() { word(mut v,"warning",a.problem,12.0,BAD,ui.FACE_MEDIUM) }
     for i in 0..a.p.sheets.len() {
         let active = i == a.sheet
         let name = short(mut v,a.p.sheets[i].name,188.0,13.0)
         let info = if i == 0 { "Main circuit" } else if uses[i] == 1 { "1 instance" } else { "${uses[i]} instances" }
         v.row("sheet$i",ui.Box {h:fixed(52.0),align:.Center,gap:2.0}) { mut v =>
-            v.col("open",ui.Box {w:.Fill,h:.Fill,justify:.Center,pad:ui.Insets.xy(9.0,0.0),gap:3.0,style:hot(mut v,active)}) { mut v =>
+            v.col("open",ui.Box {w:.Fill,h:.Fill,justify:.Center,pad:ui.Insets.xy(9.0,0.0),gap:3.0,style:hot(a.scheme,mut v,active)}) { mut v =>
                 word(mut v,"name",name,13.0,if active { ACCENT } else { INK },ui.FACE_SEMIBOLD)
                 sub(mut v,"usage",if active { "$info  ·  Active" } else { info.clone() })
             }
             v.on_click(.Pick("Sheet",i))
             v.describe_click_label("Open $name")
             if a.draft == "delete$i" && i != 0 && uses[i] == 0 {
-                action(mut v,"cancel","Cancel",false,.Edit(""))
-                action(mut v,"confirm","Delete circuit",true,.Pick("Sheet delete",i))
+                action(a.scheme,mut v,"cancel","Cancel",false,.Edit(""))
+                action(a.scheme,mut v,"confirm","Delete circuit",true,.Pick("Sheet delete",i))
             } else {
-                icon(mut v,"rename","pencil","Rename $name",false,.Pick("Sheet rename",i))
-                icon(mut v,"copy","plus.square.on.square","Duplicate $name",false,.Pick("Sheet copy",i))
-                if i > 1 { icon(mut v,"up","arrow.up","Move $name up",false,.Pick("Sheet up",i)) }
-                if i != 0 && i+1 < uses.len() { icon(mut v,"down","arrow.down","Move $name down",false,.Pick("Sheet down",i)) }
-                if i != 0 && a.puzzle == 0 { icon(mut v,"main","house","Make $name the main circuit",false,.Pick("Sheet main",i)) }
-                if i != 0 && uses[i] == 0 { icon(mut v,"delete","trash","Delete $name",false,.Edit("delete$i")) }
+                icon(a.scheme,mut v,"rename","pencil","Rename $name",false,.Pick("Sheet rename",i))
+                icon(a.scheme,mut v,"copy","plus.square.on.square","Duplicate $name",false,.Pick("Sheet copy",i))
+                if i > 1 { icon(a.scheme,mut v,"up","arrow.up","Move $name up",false,.Pick("Sheet up",i)) }
+                if i != 0 && i+1 < uses.len() { icon(a.scheme,mut v,"down","arrow.down","Move $name down",false,.Pick("Sheet down",i)) }
+                if i != 0 && a.puzzle == 0 { icon(a.scheme,mut v,"main","house","Make $name the main circuit",false,.Pick("Sheet main",i)) }
+                if i != 0 && uses[i] == 0 { icon(a.scheme,mut v,"delete","trash","Delete $name",false,.Edit("delete$i")) }
             }
         }
     }
-    rule(mut v,"bottom",false)
+    rule(a.scheme,mut v,"bottom",false)
     sub(mut v,"hint","The main circuit opens first. Only unused chips can be deleted.")
 }

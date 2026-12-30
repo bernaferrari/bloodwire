@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 300" width="1160" height="300" role="img" aria-labelledby="name desc">
+  <title id="name">Bloodwire</title>
+  <desc id="desc">A half adder with input A high and B low. The XOR gate lights Sum. Carry stays low.</desc>
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="8" r="1.2" fill="#382e35"/>
+    </pattern>
+    <linearGradient id="red" x1=".28" y1="0" x2=".6" y2="1">
+      <stop stop-color="#ff5f60"/><stop offset=".47" stop-color="#dd153c"/><stop offset="1" stop-color="#980122"/>
+    </linearGradient>
+    <radialGradient id="lit">
+      <stop stop-color="#ff8495" stop-opacity=".75"/><stop offset=".39" stop-color="#ff5364" stop-opacity=".4"/><stop offset="1" stop-color="#ff374b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1160" height="300" rx="22" fill="#100e11"/>
+  <rect width="1160" height="300" rx="22" fill="url(#dots)"/>
+  <g transform="translate(62 100)">
+    <rect width="100" height="100" rx="23" fill="url(#red)" stroke="#ff6e7a" stroke-width="1.5"/>
+    <path d="M21 32 36 69 50 40 64 69 79 32" stroke="#fff7f5" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <g stroke="#fff7f5" stroke-width="6" fill="#e72746">
+      <circle cx="21" cy="32" r="6.8"/><circle cx="79" cy="32" r="6.8"/>
+    </g>
+  </g>
+  <text x="189" y="171" fill="#fff7f5" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="700" font-size="68" letter-spacing="-3">Bloodwire</text>
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M593 213 H720 V197 M720 177 V107 Q720 101 726 101 H797 M720 213 H780 M855 200 H1032" stroke="#939ab1" stroke-width="3"/>
+    <path d="M593 77 H797 M671 77 V181 Q671 187 677 187 H780 M855 89 H1032" stroke="#ff6272" stroke-width="4"/>
+    <circle cx="671" cy="77" r="5.5" fill="#ff6272"/><circle cx="720" cy="213" r="5" fill="#939ab1"/>
+    <g stroke="#fff7f5" stroke-width="3">
+      <path d="M773 59 Q808 89 773 119" fill="none"/>
+      <path d="M782 59 Q817 89 782 119 Q837 121 855 89 Q837 57 782 59Z" fill="#100e11"/>
+      <path d="M780 170 H825 A30 30 0 0 1 825 230 H780Z" fill="#100e11"/>
+    </g>
+    <rect x="537" y="58" width="66" height="38" rx="19" stroke="#ff6272" stroke-width="2.5" fill="#50212c"/>
+    <rect x="537" y="194" width="66" height="38" rx="19" stroke="#939ab1" stroke-width="2.5" fill="#2a2b37"/>
+    <circle cx="584" cy="77" r="13" fill="#ff6272"/><circle cx="556" cy="213" r="13" fill="#939ab1"/>
+    <circle cx="1052" cy="89" r="57" fill="url(#lit)"/>
+    <circle cx="1052" cy="89" r="21" fill="#ff6272" stroke="#ff95a1" stroke-width="3"/>
+    <circle cx="1052" cy="200" r="21" fill="#2a2b37" stroke="#939ab1" stroke-width="3"/>
+  </g>
+  <g text-anchor="middle" fill="#fff7f5" font-family="Menlo,monospace" font-size="18">
+    <text x="570" y="121">A</text><text x="570" y="257">B</text>
+    <text x="556" y="84">1</text><text x="584" y="220">0</text>
+    <text x="1052" y="96" fill="#100e11">1</text><text x="1052" y="207">0</text>
+    <text x="1052" y="139">Sum</text><text x="1052" y="250">Carry</text>
+  </g>
+</svg>

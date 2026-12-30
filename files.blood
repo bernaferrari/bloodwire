@@ -9,16 +9,16 @@ pub fn Studio.report(mut a: Studio, move lines: Vec<str>) {
 
 priv fn recovery_folder() -> str needs { std.sys.Env } {
     let home=std.sys.Env.var_non_empty("HOME") ?? return ""
-    if std.os.target_os()==1 { return std.path.join(home,"Library/Application Support/Bitloom Blood") }
-    std.path.join(home,".local/state/bitloom-blood")
+    if std.os.target_os()==1 { return std.path.join(home,"Library/Application Support/Bloodwire") }
+    std.path.join(home,".local/state/bloodwire")
 }
 
 priv fn recovery_path(folder: str) -> str {
-    if folder=="" { "" } else { std.path.join(folder,"Recovery.bitloom") }
+    if folder=="" { "" } else { std.path.join(folder,"Recovery.bloodwire") }
 }
 
 priv fn previous_path(folder: str) -> str {
-    if folder=="" { "" } else { std.path.join(folder,"Recovery.previous.bitloom") }
+    if folder=="" { "" } else { std.path.join(folder,"Recovery.previous.bloodwire") }
 }
 
 priv fn snapshot_text(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -100,7 +100,7 @@ pub fn Studio.read_file(mut a: Studio, path: str, action: str) needs { std.sys.F
     }
     let opened=read_design(raw,path)
     if opened.error!="" { a.report([opened.error.clone()]); return }
-    let native=opened.native && action!="Restore" && path.ends_with(".bitloom")
+    let native=opened.native && action!="Restore" && path.ends_with(".bloodwire")
     a.replace_project(move opened.project)
     a.dirty=!native
     a.recovery=!native && action!="Restore"
@@ -111,9 +111,9 @@ pub fn Studio.read_file(mut a: Studio, path: str, action: str) needs { std.sys.F
 
 pub fn Studio.export_file(mut a: Studio, action: str,folder: str) needs { ui.desktop.Host, std.sys.Fs } {
     let ext=match action {
-        "VHDL" => "vhd", "Verilog" => "v", "Circuit XML" => "circ", "VCD" => "vcd", "SVG" => "svg", "CSV" => "csv", _ => "bitloom"
+        "VHDL" => "vhd", "Verilog" => "v", "Circuit XML" => "circ", "VCD" => "vcd", "SVG" => "svg", "CSV" => "csv", _ => "bloodwire"
     }
-    let native=ext=="bitloom"
+    let native=ext=="bloodwire"
     let err=io_validate(a.p)
     if err!="" { a.report([err.clone()]); return }
     let issues: Vec<str>=match action {
@@ -136,11 +136,11 @@ pub fn Studio.export_file(mut a: Studio, action: str,folder: str) needs { ui.des
     else {
         let name=a.p.sheets[if native { 0 } else { a.sheet }].name.replace("/","-").replace(":","-").replace("\\","-")
         let stem=if name=="" || name.len()>120 { "Circuit" } else { name.clone() }
-        let options=ui.desktop.SaveFileOptions { title:.Some(if native { "Save Bitloom project" } else { "Export $action" }),default_name:.Some("$stem.$ext"),allowed_extensions:[ext.clone()] }
+        let options=ui.desktop.SaveFileOptions { title:.Some(if native { "Save Bloodwire project" } else { "Export $action" }),default_name:.Some("$stem.$ext"),allowed_extensions:[ext.clone()] }
         let .Ok(choice)=try ui.desktop.save_file(options) else { a.report(["The save dialog is unavailable."]); return }
         path=choice ?? return
     }
-    if reserved_file(folder,path) { a.report(["Bitloom uses this file for recovery or history. Choose another name."]); return }
+    if reserved_file(folder,path) { a.report(["Bloodwire uses this file for recovery, history or preferences. Choose another name."]); return }
     if (try std.sys.Fs.write_atomic(path,content)).is_err() { a.report(["Could not write the file. Check the destination and available space."]); return }
     if native {
         // Save As follows this document through edits in both directions.
@@ -163,7 +163,7 @@ pub fn Studio.export_file(mut a: Studio, action: str,folder: str) needs { ui.des
 priv fn recent_open(mut a: Studio,folder: str,path: str) needs { std.sys.Fs } {
     if path=="" { return }
     if reserved_file(folder,path) {
-        if std.path.normalize(path)==recent_path(folder) { a.report(["Choose a project or circuit file."]); return }
+        if std.path.normalize(path)==recent_path(folder) || std.path.normalize(path)==theme_path(folder) { a.report(["Choose a project or circuit file."]); return }
         restore_snapshot(mut a,folder,std.path.normalize(path)==previous_path(folder))
         return
     }
@@ -175,6 +175,7 @@ priv fn recent_open(mut a: Studio,folder: str,path: str) needs { std.sys.Fs } {
 pub fn Studio.file_request(mut a: Studio, folder: str) needs { ui.desktop.Host, std.sys.Fs } {
     let action=std.mem.replace(mut a.request,"")
     if action=="" { return }
+    if action=="Save theme" { save_theme(mut a,folder); return }
     if action=="Write recent" { recent_persist(mut a,folder); return }
     if action=="Bench open" || action=="Bench save" { bench_io(mut a,action=="Bench open"); return }
     if action=="HDL open" || action=="HDL save" { hdl_io(mut a,action=="HDL open"); return }
@@ -246,7 +247,7 @@ pub fn Studio.finish_files(mut a: Studio,folder: str) -> u8 needs { std.sys.Fs,s
     if a.request=="Close" { return 0 }
     a.backup(folder)
     if a.recovery {
-        std.sys.Stdio.eprintln("Bitloom could not write a recovery copy before exit.")
+        std.sys.Stdio.eprintln("Bloodwire could not write a recovery copy before exit.")
         return 2
     }
     0

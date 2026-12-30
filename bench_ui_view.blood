@@ -8,14 +8,14 @@ priv fn bench_tools(a:Studio,mut v:ui.View<Msg>) {
         let name=if b.draft.dirty { "Edited cases" } else { b.draft.source.clone() }
         sub(mut v,"origin",short(mut v,name,150.0,12.0))
         spring(mut v)
-        action(mut v,"new",if b.confirm==8 { "Replace?" } else { "New" },false,.Pick("Bench",8))
-        action(mut v,"load",if b.confirm==6 { "Replace?" } else { "Open…" },false,.Pick("Bench",6))
-        if valid || b.draft.dirty { action(mut v,"save","Save CSV",false,.Pick("Bench",11)) }
+        action(a.scheme,mut v,"new",if b.confirm==8 { "Replace?" } else { "New" },false,.Pick("Bench",8))
+        action(a.scheme,mut v,"load",if b.confirm==6 { "Replace?" } else { "Open…" },false,.Pick("Bench",6))
+        if valid || b.draft.dirty { action(a.scheme,mut v,"save","Save CSV",false,.Pick("Bench",11)) }
         if valid {
-            rule(mut v,"split",true)
-            icon(mut v,"refresh","arrow.clockwise",if a.table.rows.is_empty() { "Reset cases to startup at tick 0" } else { "Reset to the truth table" },b.confirm==7,.Pick("Bench",7))
-            action(mut v,"capture","Capture board",false,.Pick("Bench",9))
-            action(mut v,"add","Add row",false,.Pick("Bench",1))
+            rule(a.scheme,mut v,"split",true)
+            icon(a.scheme,mut v,"refresh","arrow.clockwise",if a.table.rows.is_empty() { "Reset cases to startup at tick 0" } else { "Reset to the truth table" },b.confirm==7,.Pick("Bench",7))
+            action(a.scheme,mut v,"capture","Capture board",false,.Pick("Bench",9))
+            action(a.scheme,mut v,"add","Add row",false,.Pick("Bench",1))
         }
     }
 }
@@ -31,14 +31,14 @@ priv fn bench_cell(a:Studio,mut v:ui.View<Msg>,r:u64,j:u64,w:f32) {
     let content=t.rows[r][j]
     let ink=if failed { BAD } else if lab_skip(content) { MUTED } else if drive { CYAN } else { INK }
     let i=r*256+j
-    let border=if failed { BAD } else if r==b.selected { EDGE } else { HAIR }
-    let field_style=v.style(ui.Style { font:ui.Font.sized(13.5,ui.FACE_MONO),color:.Some(color(ink)),caret_ink:.Some(color(ACCENT)),bg:.Some(color(CANVAS)),radius:5.0,border:.Some(color(border)),border_w:1.0,pad:ui.Insets.xy(7.0,1.0) })
+    let border=if failed { BAD } else if r==b.selected { a.scheme.edge } else { a.scheme.hairline }
+    let field_style=v.style(ui.Style { font:ui.Font.sized(13.5,ui.FACE_MONO),color:.Some(color(ink)),caret_ink:.Some(color(ACCENT)),bg:.Some(color(a.scheme.canvas)),radius:5.0,border:.Some(color(border)),border_w:1.0,pad:ui.Insets.xy(7.0,1.0) })
     v.col("cell$j",ui.Box { w:fixed(w),gap:2.0,justify:.Center }) { mut v =>
         v.row("box",ui.Box { h:fixed(27.0),align:.Center,gap:2.0 }) { mut v =>
             v.field("edit","–",content,ui.FieldSpec { w:.Fill,h:.Fill,style:field_style }) { move value => Msg.BenchEdit(i,move value) }
             v.on_key(.Enter,ui.Mods {},.Pick("Bench",0))
             if single {
-                v.row("cycle",ui.Box { w:fixed(22.0),h:fixed(26.0),align:.Center,justify:.Center,style:hot(mut v,false) }) { mut v =>
+                v.row("cycle",ui.Box { w:fixed(22.0),h:fixed(26.0),align:.Center,justify:.Center,style:hot(a.scheme,mut v,false) }) { mut v =>
                     symbol(mut v,"arrow.triangle.2.circlepath",12.0,MUTED)
                 }
                 v.on_click(.Pick("Bench",10000+i))
@@ -48,7 +48,7 @@ priv fn bench_cell(a:Studio,mut v:ui.View<Msg>,r:u64,j:u64,w:f32) {
         if checked && (!drive || lab_skip(content)) {
             let actual=b.run.rows[r].actual[j]
             let value=if drive { "Held $actual" } else { "Got $actual" }
-            let color=if failed { BAD } else if drive || lab_skip(content) { MUTED } else { HIGH }
+            let color=if failed { BAD } else if drive || lab_skip(content) { MUTED } else { SUCCESS }
             word(mut v,"value",short(mut v,value,w-2.0,11.0),11.0,color,ui.FACE_MEDIUM)
         }
     }
@@ -60,7 +60,7 @@ priv fn bench_grid(a:Studio,mut v:ui.View<Msg>) {
     let end=std.num.min(t.ids.len(),b.column+BENCH_COLS)
     let w=std.num.min(816.0f32,v.vp().w-48.0)
     let col=(w-217.0)/(end-b.column).to_f32()-7.0
-    v.col("grid",ui.Box { h:.Fill,gap:3.0,pad:ui.Insets.xy(8.0,5.0),style:card(mut v,BAR,10.0,HAIR) }) { mut v =>
+    v.col("grid",ui.Box { h:.Fill,gap:3.0,pad:ui.Insets.xy(8.0,5.0),style:card(mut v,a.scheme.bar,10.0,a.scheme.hairline) }) { mut v =>
         v.row("head",ui.Box { h:fixed(38.0),gap:7.0,align:.Center,pad:ui.Insets.xy(5.0,0.0) }) { mut v =>
             v.col("index",ui.Box { w:fixed(47.0),align:.Center }) { mut v => sub(mut v,"title","Case") }
             for j in b.column..end {
@@ -77,22 +77,22 @@ priv fn bench_grid(a:Studio,mut v:ui.View<Msg>) {
             spring(mut v)
             v.col("result",ui.Box { w:fixed(65.0),align:.Center }) { mut v => sub(mut v,"title","Result") }
         }
-        rule(mut v,"divider",false)
+        rule(a.scheme,mut v,"divider",false)
         for r in b.first..std.num.min(t.rows.len(),b.first+BENCH_ROWS) {
             let active=r==b.selected
             let ran=r<b.run.rows.len()
             let failed=ran && !b.run.rows[r].failures.is_empty()
             let state=if b.run.row==r { "Invalid" } else if !ran { "Ready" } else if failed { "Fail" } else if b.run.rows[r].checks==0 { "Setup" } else { "Pass" }
-            let ink=if failed || b.run.row==r { BAD } else if state=="Pass" { HIGH } else { MUTED }
-            v.row("case$r",ui.Box { h:fixed(48.0),gap:7.0,align:.Center,style:card(mut v,if active { RAISED } else { BAR },7.0,if active { EDGE } else { BAR }),pad:ui.Insets.xy(5.0,0.0) }) { mut v =>
-                v.row("select",ui.Box { w:fixed(47.0),h:fixed(34.0),align:.Center,justify:.Center,style:hot(mut v,active) }) { mut v =>
+            let ink=if failed || b.run.row==r { BAD } else if state=="Pass" { SUCCESS } else { MUTED }
+            v.row("case$r",ui.Box { h:fixed(48.0),gap:7.0,align:.Center,style:card(mut v,if active { a.scheme.raised } else { a.scheme.bar },7.0,if active { a.scheme.edge } else { a.scheme.bar }),pad:ui.Insets.xy(5.0,0.0) }) { mut v =>
+                v.row("select",ui.Box { w:fixed(47.0),h:fixed(34.0),align:.Center,justify:.Center,style:hot(a.scheme,mut v,active) }) { mut v =>
                     word(mut v,"number","${r+1}",13.0,if active { ACCENT } else { SOFT },ui.FACE_MONO)
                 }
                 v.on_click(.Pick("Bench",100+r))
                 v.describe_click_label("Select case ${r+1}")
                 for j in b.column..end { bench_cell(a,mut v,r,j,col) }
                 spring(mut v)
-                v.row("result",ui.Box { w:fixed(65.0),h:fixed(34.0),align:.Center,justify:.Center,style:hot(mut v,false),gap:4.0 }) { mut v =>
+                v.row("result",ui.Box { w:fixed(65.0),h:fixed(34.0),align:.Center,justify:.Center,style:hot(a.scheme,mut v,false),gap:4.0 }) { mut v =>
                     if state=="Pass" || state=="Fail" { symbol(mut v,if failed { "xmark.circle" } else { "checkmark.circle" },11.0,ink) }
                     word(mut v,"status",state,12.0,ink,ui.FACE_SEMIBOLD)
                 }
@@ -109,23 +109,23 @@ priv fn bench_paging(a:Studio,mut v:ui.View<Msg>) {
     let cols=b.draft.data.ids.len()
     v.row("pages",ui.Box { h:fixed(32.0),gap:4.0,align:.Center }) { mut v =>
         if b.first>0 {
-            icon(mut v,"home","backward.end","First case",false,.Pick("Bench",15))
-            icon(mut v,"prev","chevron.left","Previous cases",false,.Pick("Bench",4))
+            icon(a.scheme,mut v,"home","backward.end","First case",false,.Pick("Bench",15))
+            icon(a.scheme,mut v,"prev","chevron.left","Previous cases",false,.Pick("Bench",4))
         }
         sub(mut v,"cases","Cases ${b.first+1}–${std.num.min(n,b.first+BENCH_ROWS)} of $n")
         if b.first+BENCH_ROWS<n {
-            icon(mut v,"next","chevron.right","Next cases",false,.Pick("Bench",5))
-            icon(mut v,"end","forward.end","Last case",false,.Pick("Bench",16))
+            icon(a.scheme,mut v,"next","chevron.right","Next cases",false,.Pick("Bench",5))
+            icon(a.scheme,mut v,"end","forward.end","Last case",false,.Pick("Bench",16))
         }
         if cols>BENCH_COLS {
-            if b.column>0 { icon(mut v,"left","chevron.left","Previous signals",false,.Pick("Bench",12)) }
+            if b.column>0 { icon(a.scheme,mut v,"left","chevron.left","Previous signals",false,.Pick("Bench",12)) }
             sub(mut v,"cols","Signals ${b.column+1}–${std.num.min(cols,b.column+BENCH_COLS)} of $cols")
-            if b.column+BENCH_COLS<cols { icon(mut v,"right","chevron.right","Next signals",false,.Pick("Bench",13)) }
+            if b.column+BENCH_COLS<cols { icon(a.scheme,mut v,"right","chevron.right","Next signals",false,.Pick("Bench",13)) }
         }
         spring(mut v)
         sub(mut v,"current","Case ${b.selected+1}")
-        icon(mut v,"duplicate","plus.square.on.square","Duplicate selected case",false,.Pick("Bench",10))
-        if n>1 { icon(mut v,"remove","trash","Delete selected case",false,.Pick("Bench",14)) }
+        icon(a.scheme,mut v,"duplicate","plus.square.on.square","Duplicate selected case",false,.Pick("Bench",10))
+        if n>1 { icon(a.scheme,mut v,"remove","trash","Delete selected case",false,.Pick("Bench",14)) }
     }
 }
 
@@ -134,7 +134,7 @@ priv fn bench_view(a:Studio,mut v:ui.View<Msg>) {
     let t=b.draft.data
     bench_tools(a,mut v)
     if t.error!="" || t.rows.is_empty() {
-        v.col("empty",ui.Box { h:.Fill,gap:10.0,align:.Center,justify:.Center,style:card(mut v,CANVAS,10.0,HAIR) }) { mut v =>
+        v.col("empty",ui.Box { h:.Fill,gap:10.0,align:.Center,justify:.Center,style:card(mut v,a.scheme.canvas,10.0,a.scheme.hairline) }) { mut v =>
             symbol(mut v,"checklist",28.0,CYAN)
             heading(mut v,"title","Check the circuit pins")
             text(mut v,"reason",short(mut v,if a.problem!="" { a.problem } else { t.error },666.0,13.0),SOFT)
@@ -153,10 +153,10 @@ priv fn bench_view(a:Studio,mut v:ui.View<Msg>) {
     word(mut v,"note",short(mut v,note,744.0,13.0),13.0,if problem || flagged { BAD } else { SOFT },ui.FACE_MEDIUM)
     v.row("buttons",ui.Box { h:fixed(34.0),gap:8.0,align:.Center }) { mut v =>
         let summary=if b.run.rows.is_empty() { "Ready to run" } else if b.run.checks==0 { "No checks" } else if failed>0 { "$failed failed  ·  ${b.run.checks} checks" } else { "All passed  ·  ${b.run.checks} checks" }
-        word(mut v,"summary",summary,13.0,if failed>0 { BAD } else if b.run.checks>0 { HIGH } else { MUTED },ui.FACE_SEMIBOLD)
+        word(mut v,"summary",summary,13.0,if failed>0 { BAD } else if b.run.checks>0 { SUCCESS } else { MUTED },ui.FACE_SEMIBOLD)
         spring(mut v)
-        if failed>0 { action(mut v,"next","Next failure",false,.Pick("Bench",3)) }
-        action(mut v,"replay","Replay case ${b.selected+1}",false,.Pick("Bench",2))
-        action(mut v,"run","Run all",true,.Pick("Bench",0))
+        if failed>0 { action(a.scheme,mut v,"next","Next failure",false,.Pick("Bench",3)) }
+        action(a.scheme,mut v,"replay","Replay case ${b.selected+1}",false,.Pick("Bench",2))
+        action(a.scheme,mut v,"run","Run all",true,.Pick("Bench",0))
     }
 }

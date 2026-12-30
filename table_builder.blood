@@ -274,29 +274,29 @@ priv fn table_builder(a:Studio,mut v:ui.View<Msg>) {
     let xs=b.free[b.active].popcount()
     v.row("controls",ui.Box { h:fixed(32.0),align:.Center,gap:5.0 }) { mut v =>
         text(mut v,"label","Inputs",SOFT)
-        for n in 1..=5u64 { action(mut v,"n$n","$n",b.n==n,.Pick("Table edit",40+n)) }
+        for n in 1..=5u64 { action(a.scheme,mut v,"n$n","$n",b.n==n,.Pick("Table edit",40+n)) }
         spring(mut v)
         text(mut v,"count","Outputs",SOFT)
-        for m in 1..=4u64 { action(mut v,"m$m","$m",b.outputs==m,.Pick("Table edit",60+m)) }
+        for m in 1..=4u64 { action(a.scheme,mut v,"m$m","$m",b.outputs==m,.Pick("Table edit",60+m)) }
     }
     v.row("tools",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
-        action(mut v,"toggle","0 / 1",!b.mark,.Pick("Table edit",74))
-        action(mut v,"free","X  Don’t care",b.mark,.Pick("Table edit",75))
+        action(a.scheme,mut v,"toggle","0 / 1",!b.mark,.Pick("Table edit",74))
+        action(a.scheme,mut v,"free","X  Don’t care",b.mark,.Pick("Table edit",75))
         sub(mut v,"help",if b.mark { "Click a cell to mark or restore it." } else { "Click a cell to toggle it." })
         spring(mut v)
-        action(mut v,"invert","Invert $active",false,.Pick("Table edit",51))
-        action(mut v,"clear","Clear $active",false,.Pick("Table edit",52))
+        action(a.scheme,mut v,"invert","Invert $active",false,.Pick("Table edit",51))
+        action(a.scheme,mut v,"clear","Clear $active",false,.Pick("Table edit",52))
     }
     v.scroll("table",ui.Box { h:.Fill }) { mut v =>
         v.row("grid",ui.Box { gap:6.0 }) { mut v =>
             for g in 0..((count+7)/8) {
-                v.col("group$g",ui.Box { w:.Fill,gap:3.0,pad:ui.Insets.all(5.0),style:card(mut v,CANVAS,9.0,HAIR) }) { mut v =>
+                v.col("group$g",ui.Box { w:.Fill,gap:3.0,pad:ui.Insets.all(5.0),style:card(mut v,a.scheme.canvas,9.0,a.scheme.hairline) }) { mut v =>
                     v.row("head",ui.Box { h:fixed(25.0),align:.Center,pad:ui.Insets.xy(5.0,0.0) }) { mut v =>
                         word(mut v,"names",caption[0..b.n],12.0,MUTED,ui.FACE_MONO)
                         spring(mut v)
                         for j in 0..b.outputs {
                             let label=table_output(b,j)
-                            v.row("col$j",ui.Box { w:fixed(cell_w),h:.Fill,justify:.Center,align:.Center,style:hot(mut v,j==b.active) }) { mut v =>
+                            v.row("col$j",ui.Box { w:fixed(cell_w),h:.Fill,justify:.Center,align:.Center,style:hot(a.scheme,mut v,j==b.active) }) { mut v =>
                                 word(mut v,"name",label,12.0,if j==b.active { ACCENT } else { CYAN },ui.FACE_SEMIBOLD)
                             }
                             v.on_click(.Pick("Table edit",70+j))
@@ -307,7 +307,7 @@ priv fn table_builder(a:Studio,mut v:ui.View<Msg>) {
                         let bit=1u64<<i
                         let code=""
                         for k in 0..b.n { code.push("${(i>>(b.n-1-k))&1}") }
-                        let st=v.style(ui.Style { bg:.Some(color(PANEL)),hover_bg:.Some(color(HAIR)),radius:5.0 })
+                        let st=v.style(ui.Style { bg:.Some(color(a.scheme.panel)),hover_bg:.Some(color(a.scheme.hairline)),radius:5.0 })
                         v.row("bit$i",ui.Box { h:fixed(29.0),align:.Center,style:st,pad:ui.Insets.xy(5.0,0.0) }) { mut v =>
                             word(mut v,"bits",code,12.0,SOFT,ui.FACE_MONO)
                             spring(mut v)
@@ -315,9 +315,9 @@ priv fn table_builder(a:Studio,mut v:ui.View<Msg>) {
                                 let free=b.free[j].to_u64() & bit!=0
                                 let on=table_ones(b,j) & bit!=0
                                 let value=if free { "X" } else if on { "1" } else { "0" }
-                                let ink=if free { LILAC } else if on { HIGH } else { MUTED }
-                                let fill=if free || on { tint(ink,0.14) } else if j==b.active { color(RAISED) } else { color(PANEL) }
-                                let cell=v.style(ui.Style { bg:.Some(fill),hover_bg:.Some(color(EDGE)),radius:5.0 })
+                                let ink=if free { LILAC } else if on { a.scheme.high } else { MUTED }
+                                let fill=if free || on { tint(ink,0.14) } else if j==b.active { color(a.scheme.raised) } else { color(a.scheme.panel) }
+                                let cell=v.style(ui.Style { bg:.Some(fill),hover_bg:.Some(color(a.scheme.edge)),radius:5.0 })
                                 v.row("y$j",ui.Box { w:fixed(cell_w),h:fixed(25.0),align:.Center,justify:.Center,style:cell }) { mut v =>
                                     word(mut v,"value",value,14.0,ink,ui.FACE_MONO)
                                 }
@@ -339,7 +339,7 @@ priv fn table_builder(a:Studio,mut v:ui.View<Msg>) {
                         let label=table_output(b,j)
                         let ones=(table_ones(b,j) & ~b.free[j].to_u64()).popcount()
                         let stats="$ones high  ·  ${b.free[j].popcount()} don’t care"
-                        v.col("formula$j",ui.Box { h:fixed(63.0),pad:ui.Insets.xy(11.0,9.0),gap:6.0,style:card(mut v,CANVAS,9.0,if b.active==j { ACCENT } else { HAIR }) }) { mut v =>
+                        v.col("formula$j",ui.Box { h:fixed(63.0),pad:ui.Insets.xy(11.0,9.0),gap:6.0,style:card(mut v,a.scheme.canvas,9.0,if b.active==j { ACCENT } else { a.scheme.hairline }) }) { mut v =>
                             v.row("caption",ui.Box { h:fixed(16.0),align:.Center }) { mut v =>
                                 word(mut v,"name",label,13.0,if j==b.active { ACCENT } else { SOFT },ui.FACE_SEMIBOLD)
                                 spring(mut v)
@@ -369,9 +369,9 @@ priv fn table_builder(a:Studio,mut v:ui.View<Msg>) {
         }
     }
     v.row("buttons",ui.Box { h:fixed(34.0),gap:8.0,align:.Center }) { mut v =>
-        if table_seed(a.table) is .Some(_) { action(mut v,"load","Use current",false,.Pick("Table edit",53)) }
+        if table_seed(a.table) is .Some(_) { action(a.scheme,mut v,"load","Use current",false,.Pick("Table edit",53)) }
         spring(mut v)
-        action(mut v,"cancel","Cancel",false,.Act("Escape"))
-        action(mut v,"build","Build circuit",true,.Pick("Table edit",50))
+        action(a.scheme,mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(a.scheme,mut v,"build","Build circuit",true,.Pick("Table edit",50))
     }
 }

@@ -127,7 +127,7 @@ priv fn chip_choices(a: Studio,mut v: ui.View<Msg>) {
     let .Some(staged) = a.importing else { sub(mut v,"missing","Choose a file to import a chip."); return }
     sub(mut v,"copy","Copy one circuit and the chips it uses into this project.")
     sub(mut v,"original","Edits stay local. The original file remains separate.")
-    rule(mut v,"first",false)
+    rule(a.scheme,mut v,"first",false)
     let has_taps = false
     for i in 0..staged.project.sheets.len() {
         let c = staged.project.sheets[i]
@@ -136,11 +136,11 @@ priv fn chip_choices(a: Studio,mut v: ui.View<Msg>) {
             else if pins.displays > 0 { has_taps = true; "${pins.ins} in  ·  ${pins.displays} display taps" }
             else { "Needs output" }
         let name = if c.name.is_empty() { "Circuit ${i+1}" } else { short(mut v,c.name,218.0,13.0) }
-        item(mut v,"chip$i",MenuEntry {glyph:if i==0 { "house" } else { "cpu" }, label:move name,hint:move hint},.Pick("Import choice",i))
+        item(a.scheme,mut v,"chip$i",MenuEntry {glyph:if i==0 { "house" } else { "cpu" }, label:move name,hint:move hint},.Pick("Import choice",i))
     }
     if has_taps { sub(mut v,"taps","Display taps add output pins alongside the existing displays.") }
     if !staged.warnings.is_empty() {
-        rule(mut v,"divider",false)
+        rule(a.scheme,mut v,"divider",false)
         for i in 0..staged.warnings.len() {
             v.text_box("warning$i",staged.warnings[i],.Fill,.Hug,v.style(ui.Style { font:ui.Font.sized(12.0,ui.FACE_MEDIUM),color:.Some(color(ACCENT)),pad:ui.Insets.xy(0.0,4.0) }))
         }

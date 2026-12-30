@@ -1,10 +1,10 @@
 # Moving a circuit between editors
 
-Use **Save** for work you will edit again. **Open project or import** reads native Bitloom files, individual web projects, circuit XML, Verilog, VHDL and PLA files within the limits below. Keep the source file until you have checked the imported design. A failed import returns no partial circuit.
+Use **Save** for work you will edit again. **Open project or import** reads native Bloodwire files, individual web projects, circuit XML, Verilog, VHDL and PLA files within the limits below. Keep the source file until you have checked the imported design. A failed import returns no partial circuit.
 
 | Format | What travels with it |
 | --- | --- |
-| `.bitloom` | The native JSON design, including every sheet, shared chip artwork, title and color, chip instance, port, wire bend, label, width, initial value and memory image |
+| `.bloodwire` | The native JSON design, including every sheet, shared chip artwork, title and color, chip instance, port, wire bend, label, width, initial value and memory image |
 | `.forge.json` | Read-only migration of supported projects from the Bitloom web editor |
 | `.circ` | Interchange of supported schematic components, labels and electrical connections |
 | `.v`, `.sv` | [Combinational source import](HDL.md) and hierarchical Verilog-2005 export |
@@ -21,7 +21,7 @@ The reader accepts version 1 and files up to 16 MiB. It checks sheet and compone
 
 ## Reusing a circuit as a chip
 
-In **Project → Import chip**, choose a design file. If it has several circuits, pick one. Bitloom copies only that circuit and the chip definitions it uses. Matching names get a numeric suffix, and multiple instances keep sharing the same local definition. The original file stays independent. When a circuit has displays but no Output pins, the picker offers display taps that expose the same signals alongside the existing displays.
+In **Project → Import chip**, choose a design file. If it has several circuits, pick one. Bloodwire copies only that circuit and the chip definitions it uses. Matching names get a numeric suffix, and multiple instances keep sharing the same local definition. The original file stays independent. When a circuit has displays but no Output pins, the picker offers display taps that expose the same signals alongside the existing displays.
 
 Click on the canvas to place the new chip. Press Escape instead to keep it in the library for later. Importing and placing are separate undo steps. Undoing an import removes all the definitions added in that step.
 
@@ -61,7 +61,7 @@ Export can build equivalent editable circuits from simpler parts. The editor rep
 
 The imported circuit retains the expanded parts. Switch levels and running state reset. XML clocks must start low with one step per level and zero phase. The generated logic targets known binary inputs. Unknown values, high impedance and propagation delays may behave differently after expansion. Custom chip faces, active-low lamps, grouped splitter branches, multiple drivers and unsupported control pins can block exchange. Keep the native file for a complete copy.
 
-The Blood tests export all fifteen bundled examples and reopen them in Bitloom. They check the light chaser, LED banks and RAM with live signals. These checks cover this adapter only. Verify the design and the supported word widths in the destination editor before relying on it.
+The Blood tests export all fifteen bundled examples and reopen them in Bloodwire. They check the light chaser, LED banks and RAM with live signals. These checks cover this adapter only. Verify the design and the supported word widths in the destination editor before relying on it.
 
 ## Working with Verilog
 

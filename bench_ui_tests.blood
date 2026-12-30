@@ -78,7 +78,7 @@ test "test bench labels and partial suites round trip via desktop files" {
         p.sheets[0].parts[0].label="a,b"
         p.sheets[0].parts[4].label="=Sum"
         let a=fresh(move p)
-        a.file="/demo.bitloom"
+        a.file="/demo.bloodwire"
         a.act("Test bench")
         ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/tests.csv"))
         a.choose("Bench",11)
@@ -91,7 +91,7 @@ test "test bench labels and partial suites round trip via desktop files" {
         a.choose("Bench",6)
         a.file_request("")
         assert a.bench.draft.data.names==["B","'=Sum"] && a.bench.run.passed==2
-        assert a.file=="/demo.bitloom" && a.modal=="Test bench" && !a.dirty
+        assert a.file=="/demo.bloodwire" && a.modal=="Test bench" && !a.dirty
         bench_load(mut a,"Bogus B\n1 0","bad.vec")
         assert a.problem.contains("No pin") && a.bench.draft.data.names==["B","'=Sum"]
     }

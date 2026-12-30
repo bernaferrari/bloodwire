@@ -6,13 +6,13 @@ test "native save, cancel, reopen and undo use the desktop picker" {
         a.act("Save")
         a.file_request("/backup")
         assert a.file==""
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/Adder.bitloom"))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/Adder.bloodwire"))
         a.act("Save")
         a.file_request("/backup")
-        assert a.file=="/Adder.bitloom" && !a.dirty
+        assert a.file=="/Adder.bloodwire" && !a.dirty
         assert std.sys.Fs.read_text(a.file)?==write_project(a.p)
         a.act("New project")
-        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Adder.bitloom"]))
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Adder.bloodwire"]))
         a.act("Open")
         a.file_request("/backup")
         assert a.p.sheets[0].parts.len()==6 && !a.dirty
@@ -77,35 +77,35 @@ test "recovery is an independent atomic copy" {
 test "Save As keeps the new target across undo and redo without touching other documents" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         let a=fresh(example(0))
-        a.file="/original.bitloom"
+        a.file="/original.bloodwire"
         let original=write_project(a.p)
         std.sys.write_text(a.file,original)?
         a.selected=[0]
         a.act("Right")
         a.act("Right")
         a.act("Undo")
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/copy.bitloom"))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/copy.bloodwire"))
         a.act("Save as")
         a.file_request("/state")
-        assert a.file=="/copy.bitloom" && !a.dirty
+        assert a.file=="/copy.bloodwire" && !a.dirty
         a.act("Redo")
-        assert a.file=="/copy.bitloom"
+        assert a.file=="/copy.bloodwire"
         a.act("Save")
         a.file_request("/state")
-        assert std.sys.Fs.read_text("/original.bitloom")?==original
-        assert std.sys.Fs.read_text("/copy.bitloom")?==write_project(a.p)
+        assert std.sys.Fs.read_text("/original.bloodwire")?==original
+        assert std.sys.Fs.read_text("/copy.bloodwire")?==write_project(a.p)
         a.act("Undo")
         a.act("Undo")
-        assert a.file=="/copy.bitloom"
+        assert a.file=="/copy.bloodwire"
         a.act("New project")
         a.act("Discard changes")
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/blank.bitloom"))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/blank.bloodwire"))
         a.act("Save as")
         a.file_request("/state")
         a.act("Undo")
-        assert a.file=="/copy.bitloom"
+        assert a.file=="/copy.bloodwire"
         a.act("Redo")
-        assert a.file=="/blank.bitloom"
+        assert a.file=="/blank.bloodwire"
     }
 }
 
@@ -128,13 +128,13 @@ test "switching projects protects unsaved work if saving is canceled" {
         assert a.pending=="" && a.dirty && write_project(a.p)==design
         a.choose("Puzzle",3)
         assert a.modal=="Unsaved changes" && a.puzzle==0
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/before.bitloom"))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/before.bloodwire"))
         a.act("Save and continue")
         a.file_request("/state")
-        assert std.sys.Fs.read_text("/before.bitloom")?==design
+        assert std.sys.Fs.read_text("/before.bloodwire")?==design
         assert a.puzzle==3 && a.file=="" && !a.dirty && !a.recovery
         a.act("Undo")
-        assert a.file=="/before.bitloom" && write_project(a.p)==design
+        assert a.file=="/before.bloodwire" && write_project(a.p)==design
     }
 }
 
@@ -142,19 +142,19 @@ test "invalid startup and recovery files leave the active workspace alone" {
     provide { std.sys.MemFs,ui.desktop.Host.Memory } {
         let a=fresh(example(1))
         let initial=write_project(a.p)
-        std.sys.write_text("/bad.bitloom","{")?
-        assert !a.open_initial("/bad.bitloom")
+        std.sys.write_text("/bad.bloodwire","{")?
+        assert !a.open_initial("/bad.bloodwire")
         assert a.modal=="Report" && a.info.len()>=2 && a.info[a.info.len()-1].contains("Recover")
-        a.load_recents("/state","/bad.bitloom")
+        a.load_recents("/state","/bad.bloodwire")
         assert a.recent.is_empty()
         a.act("Escape")
         a.act("Restore")
         a.file_request("/state")
         assert a.modal=="Report" && a.undo.is_empty() && write_project(a.p)==initial
         a.act("Escape")
-        std.sys.write_text("/ok.bitloom",write_project(example(0)))?
-        assert a.open_initial("/ok.bitloom")
-        assert a.file=="/ok.bitloom" && a.undo.is_empty() && !a.dirty
+        std.sys.write_text("/ok.bloodwire",write_project(example(0)))?
+        assert a.open_initial("/ok.bloodwire")
+        assert a.file=="/ok.bloodwire" && a.undo.is_empty() && !a.dirty
     }
 }
 
@@ -233,10 +233,10 @@ test "closing a live view protects both circuit and independent HDL changes" {
         a.file_request("/state")
         assert a.dirty && a.hdl.dirty && a.request==""
         assert a.confirm_close()
-        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/main.bitloom"))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/main.bloodwire"))
         a.act("Save and continue")
         a.file_request("/state")
-        assert std.sys.Fs.read_text("/main.bitloom")?==write_project(a.p)
+        assert std.sys.Fs.read_text("/main.bloodwire")?==write_project(a.p)
         assert !a.dirty && a.hdl.dirty && a.pending=="Close HDL"
         a.act("Save and continue")
         a.file_request("/state")

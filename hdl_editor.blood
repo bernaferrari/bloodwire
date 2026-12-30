@@ -283,19 +283,19 @@ priv fn hdl_editor(a:Studio,mut v:ui.View<Msg>) {
         text(mut v,"file",short(mut v,h.label,126.0,13.0),CYAN)
         if h.dirty { word(mut v,"dot","●",11.0,ACCENT,ui.FACE_REGULAR) }
         spring(mut v)
-        action(mut v,"blank","New",false,.Pick("HDL",4))
-        action(mut v,"sample","Verilog sample",false,.Pick("HDL",3))
-        action(mut v,"vhdl","VHDL sample",false,.Pick("HDL",11))
-        action(mut v,"open","Open…",false,.Pick("HDL",1))
-        action(mut v,"save","Save as…",false,.Pick("HDL",2))
-        action(mut v,"copy","Copy all",false,.Pick("HDL",7))
+        action(a.scheme,mut v,"blank","New",false,.Pick("HDL",4))
+        action(a.scheme,mut v,"sample","Verilog sample",false,.Pick("HDL",3))
+        action(a.scheme,mut v,"vhdl","VHDL sample",false,.Pick("HDL",11))
+        action(a.scheme,mut v,"open","Open…",false,.Pick("HDL",1))
+        action(a.scheme,mut v,"save","Save as…",false,.Pick("HDL",2))
+        action(a.scheme,mut v,"copy","Copy all",false,.Pick("HDL",7))
     }
-    v.col("code",ui.Box { h:.Fill,pad:ui.Insets.all(8.0),style:card(mut v,CANVAS,9.0,HAIR) }) { mut v =>
+    v.col("code",ui.Box { h:.Fill,pad:ui.Insets.all(8.0),style:card(mut v,a.scheme.canvas,9.0,a.scheme.hairline) }) { mut v =>
         for i in h.first..end {
             let row=h.rows[i]
             let active=h.active==i
-            let ink=if row.value.trim().starts_with("//") || row.value.trim().starts_with("--") { HIGH } else { INK }
-            let st=v.style(ui.Style { font:ui.Font.sized(14.0,ui.FACE_MONO),color:.Some(color(ink)),caret_ink:.Some(color(ACCENT)),bg:.Some(color(if active { RAISED } else { CANVAS })),radius:4.0,pad:ui.Insets.xy(5.0,1.0) })
+            let ink=if row.value.trim().starts_with("//") || row.value.trim().starts_with("--") { MUTED } else { INK }
+            let st=v.style(ui.Style { font:ui.Font.sized(14.0,ui.FACE_MONO),color:.Some(color(ink)),caret_ink:.Some(color(ACCENT)),bg:.Some(color(if active { a.scheme.raised } else { a.scheme.canvas })),radius:4.0,pad:ui.Insets.xy(5.0,1.0) })
             v.row("row$i",ui.Box { h:fixed(if v.vp().h<680.0 { 22.0 } else { 26.0 }),align:.Center,gap:8.0 }) { mut v =>
                 v.row("gutter",ui.Box { w:fixed(42.0),align:.Center,justify:.End }) { mut v =>
                     word(mut v,"count","${i+1}",12.0,if active { ACCENT } else { MUTED },ui.FACE_MONO)
@@ -312,19 +312,19 @@ priv fn hdl_editor(a:Studio,mut v:ui.View<Msg>) {
     }
     v.row("lines",ui.Box { h:fixed(32.0),align:.Center,gap:8.0 }) { mut v =>
         sub(mut v,"range","Lines ${h.first+1}–$end of ${h.rows.len()}")
-        if h.first>0 { icon(mut v,"previous","chevron.up","Previous lines",false,.Pick("HDL",8)) }
-        if end<h.rows.len() { icon(mut v,"next","chevron.down","Next lines",false,.Pick("HDL",9)) }
+        if h.first>0 { icon(a.scheme,mut v,"previous","chevron.up","Previous lines",false,.Pick("HDL",8)) }
+        if end<h.rows.len() { icon(a.scheme,mut v,"next","chevron.down","Next lines",false,.Pick("HDL",9)) }
         spring(mut v)
         sub(mut v,"help","Verilog or VHDL · detected from source")
-        icon(mut v,"new","plus","Insert line",false,.Pick("HDL",10))
+        icon(a.scheme,mut v,"new","plus","Insert line",false,.Pick("HDL",10))
     }
     let message=if a.problem!="" { a.problem.clone() } else if h.status!="" { h.status.clone() } else { "Build adds editable circuits. Save the source separately to keep it after quitting." }
-    text(mut v,"status",short(mut v,message,715.0,13.0),if a.problem!="" { BAD } else if h.status!="" { HIGH } else { MUTED })
+    text(mut v,"status",short(mut v,message,715.0,13.0),if a.problem!="" { BAD } else if h.status!="" { SUCCESS } else { MUTED })
     v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0 }) { mut v =>
         sub(mut v,"keys","⌘↩  Build    ·    ⌘S  Save as")
         spring(mut v)
-        action(mut v,"cancel","Close",false,.Act("Escape"))
-        action(mut v,"check","Check",false,.Pick("HDL",5))
-        action(mut v,"build","Build circuit",true,.Pick("HDL",6))
+        action(a.scheme,mut v,"cancel","Close",false,.Act("Escape"))
+        action(a.scheme,mut v,"check","Check",false,.Pick("HDL",5))
+        action(a.scheme,mut v,"build","Build circuit",true,.Pick("HDL",6))
     }
 }

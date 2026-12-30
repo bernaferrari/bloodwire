@@ -1,0 +1,227 @@
+namespace reel
+
+priv fn opener(mut s: str, t: f64) {
+    rect(mut s,0.0,0.0,1920.0,1080.0,"url(#grid)")
+    tracks(mut s,t,1.0)
+    tracks(mut s,t,-1.0)
+    let p = ease(t,0.0,0.95)
+    let zoom = std.f64.smoothstep(3.53,3.99,t)
+    let cx = 1450.0 - 440.0*(1.0-p) - 490.0*zoom
+    let pitch = 80.0 + (1.0-p)*84.0 + t*1.45 + zoom*16.0
+    s.push("<g transform='rotate(${(1.0-p)*-12.0} $cx 540)'>")
+    heart(mut s,cx,540.0,pitch,((t+0.12)*4.0).to_u64(),false)
+    end(mut s)
+    let alpha = 1.0-progress(t,3.52,0.27)
+    s.push("<g opacity='$alpha' transform='translate(${-zoom*500.0} 0)'>")
+    enter(mut s,t,0.12,55.0)
+    screen(mut s,"icon",113.0,251.0,110.0,110.0)
+    mono(mut s,244.0,318.0,34.0,"BUILT IN BLOOD",RED)
+    end(mut s)
+    enter(mut s,t,0.2,90.0)
+    title(mut s,112.0,563.0,207.0,"Bloodwire",WHITE)
+    end(mut s)
+    enter(mut s,t,0.45,58.0)
+    title(mut s,123.0,687.0,68.0,"vs Logisim-evolution 4.1.0",WHITE)
+    mono(mut s,127.0,775.0,31.0,"DIGITAL CIRCUIT SIMULATION",SILVER)
+    end(mut s)
+    end(mut s)
+}
+
+priv fn setup(mut s: str, t: f64) {
+    // Match the matrix in the editor, then give the whole circuit room.
+    let reveal = ease(t,0.0,1.55)
+    let z = 3.57 + (1.0-reveal)*17.05 + t*0.03
+    let focus = 612.0 - 211.0*reveal*3.57/z - 2.0*t
+    let frame = std.num.min((t*4.0).to_u64(),16u64)
+    screen(mut s,"5-$frame",960.0-focus*z,540.0+28.0*reveal-266.0*z,840.0*z,507.5*z)
+    enter(mut s,t,0.46,62.0)
+    font(mut s,960.0,258.0,112.0,"Three circuits. Same files.",WHITE,"middle",false)
+    end(mut s)
+    enter(mut s,t,0.84,45.0)
+    font(mut s,960.0,871.0,46.0,"16,384 clock edges per circuit",RED,"middle",true)
+    end(mut s)
+}
+
+priv fn lane(mut s: str, t: f64, y: f64, name: str, color: str, ms: f64, label: str) {
+    let p = ease(t,0.0,0.42)
+    let ratio = ms/332.315125
+    let stage = progress(t,0.58,3.15)
+    let distance = 1650.0 * std.f64.min(stage,ratio)
+    let x = 135.0+distance
+    s.push("<g opacity='$p'>")
+    title(mut s,132.0,y,67.0,name,color)
+    let stamp = if stage>=ratio { label.clone() } else { "${(stage*332.315125).to_u64()} ms" }
+    font(mut s,1785.0,y,63.0,stamp,WHITE,"end",true)
+    rect(mut s,135.0,y+42.0,1650.0,57.0,"#31272e")
+    for i in 1..33u64 { rect(mut s,135.0+50.0*i.to_f64(),y+42.0,2.0,57.0,DARK) }
+    if stage>0.0 {
+        rect(mut s,135.0,y+42.0,distance,57.0,color)
+        rect(mut s,x-3.0,y+33.0,6.0,75.0,WHITE)
+    }
+    end(mut s)
+}
+
+priv fn race(mut s: str,t: f64) {
+    enter(mut s,t,0.0,52.0)
+    mono(mut s,135.0,141.0,32.0,"01   /   03      SIMULATION TIME",SILVER)
+    title(mut s,126.0,301.0,136.0,"Pixel Heart",WHITE)
+    font(mut s,1785.0,288.0,39.0,"16,384 EDGES",MUTED,"end",true)
+    end(mut s)
+    lane(mut s,t,479.0,"Bloodwire",RED,19.220125,"19.22 ms")
+    lane(mut s,t,737.0,"Logisim-evolution 4.1.0",SILVER,332.315125,"332.32 ms")
+    enter(mut s,t,0.4,25.0)
+    mono(mut s,135.0,975.0,31.0,"Apple M2 Max    /    Engine 1af97ae    /    Median of 3 run medians",MUTED)
+    end(mut s)
+}
+
+priv fn result(mut s: str, t: f64) {
+    rect(mut s,0.0,0.0,1920.0,1080.0,RED)
+    let p = ease(t,0.0,0.48)
+    let size = 84.0 + (1.0-p)*70.0 + t*1.8
+    heart(mut s,1440.0,550.0,size,(t*4.0).to_u64(),true)
+    enter(mut s,t,0.0,145.0)
+    mono(mut s,133.0,254.0,39.0,"PIXEL HEART",DARK)
+    title(mut s,97.0,618.0,350.0,"17.3×",DARK)
+    end(mut s)
+    enter(mut s,t,0.15,50.0)
+    title(mut s,125.0,764.0,83.0,"as fast in Bloodwire",DARK)
+    mono(mut s,132.0,845.0,34.0,"vs Logisim-evolution 4.1.0",DARK)
+    end(mut s)
+}
+
+// These two pairs of named tunnels carry signals across the board.
+// Use the same coordinate space as the moving 840 × 507.5 editor capture.
+priv fn cpu_links(mut s: str,t: f64,cx: f64,z: f64) {
+    let clock="#85d5ff"
+    let feedback="#ffacb5"
+    let shift=0.0-t*42.0
+    let opacity=ease(t,0.24,0.55)
+    s.push("<g transform='translate(${cx-401.0*z} ${528.0-269.0*z}) scale($z)' opacity='$opacity'>")
+    s.push("<g fill='none' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>")
+    s.push("<path stroke='$clock' d='M167.5 277 V253 H179'/>")
+    s.push("<path stroke='$feedback' d='M633 326 V337 H621'/>")
+    s.push("<g stroke-dasharray='5 6' stroke-dashoffset='$shift'>")
+    s.push("<path stroke='$clock' d='M251 381.8 H460'/>")
+    s.push("<path stroke='$feedback' d='M651 226.5 H656 Q663 226.5 663 219.5 V129 Q663 121 655 121 H277 Q269 121 269 129 V153 Q269 161 277 161 H287'/>")
+    end(mut s)
+    s.push("<path stroke='$clock' d='M346 376 L354 381.8 L346 387.6 M357 376 L365 381.8 L357 387.6'/>")
+    s.push("<path stroke='$feedback' d='M478 115 L470 121 L478 127 M467 115 L459 121 L467 127'/>")
+    end(mut s)
+    font(mut s,200.0,244.0,13.0,"CLOCK INPUT",clock,"middle",true)
+    font(mut s,618.0,356.0,13.0,"OUTPUT",feedback,"middle",true)
+    font(mut s,469.0,106.0,13.0,"ACCUMULATOR FEEDBACK",feedback,"middle",true)
+    end(mut s)
+}
+
+priv fn closeup(mut s: str,t: f64,cpu: bool) {
+    let id = if cpu { "8" } else { "4" }
+    let index = if cpu { "02" } else { "03" }
+    let circuit = if cpu { "Tiny CPU" } else { "Light Chaser" }
+    let ratio = if cpu { "42.1×" } else { "14.3×" }
+    let b = if cpu { "1.86 ms" } else { "2.12 ms" }
+    let e = if cpu { "78.17 ms" } else { "30.34 ms" }
+    let frame = std.num.min((t*4.2).to_u64(),16u64)
+    let p = ease(t,0.0,0.65)
+    let z = 2.16 + t*0.025
+    let cx = 1310.0+(1.0-p)*255.0
+    let start = cx-268.0*z
+    s.push("<clipPath id='crop'><rect x='$start' y='${528.0-z*198.0}' width='${536.0*z}' height='${z*396.0}'/></clipPath><g clip-path='url(#crop)'>")
+    screen(mut s,"$id-$frame",cx-401.0*z,528.0-269.0*z,840.0*z,507.5*z)
+    if cpu { cpu_links(mut s,t,cx,z) }
+    end(mut s)
+    enter(mut s,t,0.0,48.0)
+    mono(mut s,102.0,143.0,32.0,"$index   /   03",SILVER)
+    title(mut s,96.0,284.0,90.0,circuit,WHITE)
+    end(mut s)
+    enter(mut s,t,0.14,88.0)
+    title(mut s,85.0,518.0,210.0,ratio,RED)
+    title(mut s,101.0,600.0,52.0,"as fast in Bloodwire",WHITE)
+    end(mut s)
+    enter(mut s,t,0.32,40.0)
+    mono(mut s,103.0,755.0,32.0,"Bloodwire",RED)
+    font(mut s,667.0,755.0,32.0,b,RED,"end",true)
+    rect(mut s,103.0,787.0,564.0,2.0,"#46353f")
+    mono(mut s,103.0,852.0,32.0,"Logisim-evolution",SILVER)
+    font(mut s,667.0,852.0,32.0,e,SILVER,"end",true)
+    end(mut s)
+    mono(mut s,103.0,986.0,27.0,"16,384 EDGES   /   APPLE M2 MAX",MUTED)
+}
+
+priv fn count(n: u64) -> str {
+    let digits = "$n"
+    let text = ""
+    for i in 0..digits.len() {
+        if i>0 && (digits.len()-i)%3==0 { text.push(",") }
+        text.push(digits[i..i+1])
+    }
+    text
+}
+
+priv fn proof(mut s: str,t: f64) {
+    let p = ease(t,0.0,1.65)
+    let number = count((1130565.0*p).to_u64())
+    let binary = "0110011011111111111111111111111101111110001111000001100000000000"
+    for row in 0..2u64 {
+        let x = 35.0-(t*83.0)%57.0
+        let y = 128.0+row.to_f64()*848.0
+        for i in 0..34u64 {
+            let idx = (i+(t*83.0/57.0).to_u64())%binary.len()
+            let color = if i.to_f64()/32.0<=p { RED } else { "#51404b" }
+            mono(mut s,x+i.to_f64()*57.0,y,38.0,binary[idx..idx+1],color)
+        }
+    }
+    font(mut s,960.0,480.0,272.0,number,WHITE,"middle",false)
+    font(mut s,960.0,604.0,72.0,"output values checked per trial",WHITE,"middle",false)
+    enter(mut s,t,1.48,76.0)
+    font(mut s,960.0,786.0,126.0,"0 mismatches.",RED,"middle",false)
+    end(mut s)
+}
+
+priv fn lockup(mut s: str,t: f64) {
+    rect(mut s,0.0,0.0,1920.0,1080.0,"url(#grid)")
+    let p = ease(t,0.0,0.63)
+    let size = 320.0 + (1.0-p)*175.0
+    screen(mut s,"icon",960.0-size/2.0,304.0-size/2.0,size,size)
+    enter(mut s,t,0.08,65.0)
+    font(mut s,960.0,666.0,212.0,"Bloodwire",WHITE,"middle",false)
+    end(mut s)
+    enter(mut s,t,0.3,35.0)
+    font(mut s,960.0,791.0,46.0,"Digital logic. Written in Blood.",RED,"middle",true)
+    end(mut s)
+}
+
+priv fn film(t: f64) -> str {
+    let s = start()
+    if t<4.0 { opener(mut s,t) }
+    else if t<8.5 { setup(mut s,t-4.0) }
+    else if t<14.0 { race(mut s,t-8.43) }
+    else if t<16.5 { result(mut s,t-13.94) }
+    else if t<20.5 { closeup(mut s,t-16.44,true) }
+    else if t<24.5 { closeup(mut s,t-20.44,false) }
+    else if t<28.5 { proof(mut s,t-24.5) }
+    else { lockup(mut s,t-28.5) }
+    s.push("</svg>")
+    s
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        for i in 0..960u64 {
+            std.sys.write_text("${args[0]}/$i.svg",film(i.to_f64()/30.0))?
+        }
+    }
+}
+
+test "checked values include the reset row" {
+    assert count((16384+1)*(64+4+1))=="1,130,565"
+    assert film(27.5).contains("1,130,565")
+    assert film(18.5).contains("8-8.png")
+}
+
+test "Tiny CPU identifies the source and both named links at eighteen seconds" {
+    let shot=film(18.0)
+    assert shot.contains("CLOCK INPUT") && shot.contains("OUTPUT")
+    assert shot.contains("ACCUMULATOR FEEDBACK") && shot.contains("stroke-dashoffset")
+    assert !film(21.0).contains("CLOCK INPUT")
+}

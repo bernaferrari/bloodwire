@@ -120,13 +120,13 @@ priv fn arrange_group(mut a:Studio,vertical:bool,distribute:bool) {
 
 priv fn arrange_buttons(a:Studio,mut v:ui.View<Msg>) {
     v.row("align",ui.Box { h:fixed(33.0),gap:8.0 }) { mut v =>
-        action(mut v,"row","Align row",false,.Act("Align row"))
-        action(mut v,"col","Align column",false,.Act("Align column"))
+        action(a.scheme,mut v,"row","Align row",false,.Act("Align row"))
+        action(a.scheme,mut v,"col","Align column",false,.Act("Align column"))
     }
     if a.selected.len()>=3 {
         v.row("spaceGroup",ui.Box { h:fixed(33.0),gap:8.0 }) { mut v =>
-            action(mut v,"x","Space across",false,.Act("Space across"))
-            action(mut v,"y","Space down",false,.Act("Space down"))
+            action(a.scheme,mut v,"x","Space across",false,.Act("Space across"))
+            action(a.scheme,mut v,"y","Space down",false,.Act("Space down"))
         }
     }
 }

@@ -186,7 +186,7 @@ priv fn board_zip(p:Project,plan:BoardPlan) -> Vec<u8> fails { zip.Error } {
     out.put("design.v",board_rtl(p,plan),.Deflated)?
     out.put(if plan.ice { "pins.pcf" } else { "pins.xdc" },board_constraints(plan),.Deflated)?
     out.put("README.txt",board_notes(plan),.Deflated)?
-    out.put("source.bitloom",write_project(p),.Deflated)?
+    out.put("source.bloodwire",write_project(p),.Deflated)?
     zip.Archive.to_bytes(out)
 }
 
@@ -199,14 +199,14 @@ priv fn fpga_open(mut a:Studio, ice:bool) {
 priv fn fpga_view(a:Studio,mut v:ui.View<Msg>) {
     let b=a.fpga
     v.row("target",ui.Box { h:fixed(36.0),gap:7.0,align:.Center }) { mut v =>
-        action(mut v,"ice","iCEBreaker",b.ice,.Pick("FPGA board",1))
-        action(mut v,"basys","Basys 3",!b.ice,.Pick("FPGA board",0))
+        action(a.scheme,mut v,"ice","iCEBreaker",b.ice,.Pick("FPGA board",1))
+        action(a.scheme,mut v,"basys","Basys 3",!b.ice,.Pick("FPGA board",0))
         spring(mut v)
-        if b.clock { action(mut v,"freq","${b.hz} Hz",false,.Act("FPGA rate")) }
+        if b.clock { action(a.scheme,mut v,"freq","${b.hz} Hz",false,.Act("FPGA rate")) }
         else { sub(mut v,"rate","Combinational I/O") }
     }
     sub(mut v,"spec",if b.ice { "UP5K · 12 MHz · Attach the button and LED panel at PMOD2." } else { "Artix-7 · 100 MHz · 16 switches, 5 buttons and 16 LEDs" })
-    rule(mut v,"line",false)
+    rule(a.scheme,mut v,"line",false)
     if !b.issue.is_empty() {
         v.col("issue",ui.Box { h:.Fill,gap:10.0,pad:ui.Insets.xy(0.0,10.0) }) { mut v =>
             heading(mut v,"title","Check this circuit")
@@ -217,36 +217,36 @@ priv fn fpga_view(a:Studio,mut v:ui.View<Msg>) {
             v.col("rows",ui.Box { gap:4.0 }) { mut v =>
                 for i in 0..b.lanes.len() {
                     let lane=b.lanes[i]
-                    let ink=if lane.output { HIGH } else { CYAN }
+                    let ink=if lane.output { a.scheme.high } else { CYAN }
                     let pin=board_pins(b.ice,lane.output)[lane.slot]
-                    v.row("pad$i",ui.Box { h:fixed(39.0),align:.Center,gap:7.0,pad:ui.Insets.xy(8.0,0.0),style:card(mut v,CANVAS,7.0,HAIR) }) { mut v =>
+                    v.row("pad$i",ui.Box { h:fixed(39.0),align:.Center,gap:7.0,pad:ui.Insets.xy(8.0,0.0),style:card(mut v,a.scheme.canvas,7.0,a.scheme.hairline) }) { mut v =>
                         symbol(mut v,if lane.output { "lightbulb" } else { "arrow.right.circle" },14.0,ink)
                         text(mut v,"name",short(mut v,lane.label,150.0,13.0),INK)
                         spring(mut v)
                         sub(mut v,"pin",pin)
-                        icon(mut v,"back","chevron.left","Previous pin",false,.Pick("FPGA previous",i))
+                        icon(a.scheme,mut v,"back","chevron.left","Previous pin",false,.Pick("FPGA previous",i))
                         v.row("box",ui.Box { w:fixed(82.0),align:.Center,justify:.Center }) { mut v =>
                             text(mut v,"pad",pad_name(b.ice,lane.output,lane.slot),ink)
                         }
-                        icon(mut v,"next","chevron.right","Next pin",false,.Pick("FPGA next",i))
+                        icon(a.scheme,mut v,"next","chevron.right","Next pin",false,.Pick("FPGA next",i))
                     }
                 }
             }
         }
         sub(mut v,"guide","Choosing a pin already in use swaps the assignments.")
     }
-    rule(mut v,"divider",false)
+    rule(a.scheme,mut v,"divider",false)
     v.row("save",ui.Box { h:fixed(34.0),align:.Center,gap:8.0 }) { mut v =>
         sub(mut v,"format",if b.ice { "Verilog + PCF" } else { "Verilog + XDC" })
         spring(mut v)
-        action(mut v,"cancel","Cancel",false,.Act("Escape"))
-        if b.issue.is_empty() { action(mut v,"export","Export ZIP",true,.Act("FPGA zip")) }
+        action(a.scheme,mut v,"cancel","Cancel",false,.Act("Escape"))
+        if b.issue.is_empty() { action(a.scheme,mut v,"export","Export ZIP",true,.Act("FPGA zip")) }
     }
 }
 
 priv fn fpga_save(mut a:Studio) needs { ui.desktop.Host,std.sys.Fs } {
     if !a.fpga.issue.is_empty() { return }
-    let opts=ui.desktop.SaveFileOptions { title:.Some("Export FPGA project"),default_name:.Some("Bitloom-board.zip"),allowed_extensions:["zip"] }
+    let opts=ui.desktop.SaveFileOptions { title:.Some("Export FPGA project"),default_name:.Some("Bloodwire-board.zip"),allowed_extensions:["zip"] }
     let .Ok(choice)=try ui.desktop.save_file(opts) else { a.report(["Cannot open the save panel."]); return }
     let path=choice ?? return
     let .Ok(data)=try board_zip(cli_extract(a.p,a.sheet),a.fpga) else { a.report(["Could not package the circuit."]); return }

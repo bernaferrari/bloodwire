@@ -40,7 +40,7 @@ priv fn transfer_tunnels(dst: Circuit,mut root: Circuit) -> bool {
 }
 
 priv fn transfer_insert(mut a: Studio,move root: Circuit,move definitions: Option<Project>,near: bool,remember: bool) -> str {
-    if root.parts.is_empty() { return "Copy a Bitloom selection first." }
+    if root.parts.is_empty() { return "Copy a Bloodwire selection first." }
     let target=a.sheet
     let dest=a.p.sheets[target]
     if dest.parts.len()+root.parts.len()>50000 || dest.wires.len()+root.wires.len()>100000 { return "This paste would exceed the circuit size limit." }

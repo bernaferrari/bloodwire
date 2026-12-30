@@ -4,36 +4,36 @@ priv fn file_menu(a: Studio,mut v: ui.View<Msg>) {
     v.row("fileGrid",ui.Box { h:fixed(454.0),gap:14.0 }) { mut v =>
         v.col("files",ui.Box { w:.Fill,gap:1.0 }) { mut v =>
             sub(mut v,"FILES","FILES")
-            item(mut v,"new",MenuEntry { glyph:"doc.badge.plus", label:"New project", hint:"⌘N" },.Act("New project"))
-            item(mut v,"open",MenuEntry { glyph:"folder", label:"Open project or import", hint:"⌘O" },.Act("Open"))
-            item(mut v,"recent",MenuEntry { glyph:"clock", label:"Recent files",hint:if a.recent.is_empty() { "" } else { "${a.recent.len()}" } },.Act("Recent files"))
-            item(mut v,"save",MenuEntry { glyph:"square.and.arrow.down", label:"Save", hint:"⌘S" },.Act("Save"))
-            item(mut v,"as",MenuEntry { glyph:"doc.on.doc", label:"Save as…", hint:"⇧⌘S" },.Act("Save as"))
-            item(mut v,"recover",MenuEntry { glyph:"clock.arrow.circlepath", label:"Recover last workspace" },.Act("Restore"))
-            rule(mut v,"line",false)
+            item(a.scheme,mut v,"new",MenuEntry { glyph:"doc.badge.plus", label:"New project", hint:"⌘N" },.Act("New project"))
+            item(a.scheme,mut v,"open",MenuEntry { glyph:"folder", label:"Open project or import", hint:"⌘O" },.Act("Open"))
+            item(a.scheme,mut v,"recent",MenuEntry { glyph:"clock", label:"Recent files",hint:if a.recent.is_empty() { "" } else { "${a.recent.len()}" } },.Act("Recent files"))
+            item(a.scheme,mut v,"save",MenuEntry { glyph:"square.and.arrow.down", label:"Save", hint:"⌘S" },.Act("Save"))
+            item(a.scheme,mut v,"as",MenuEntry { glyph:"doc.on.doc", label:"Save as…", hint:"⇧⌘S" },.Act("Save as"))
+            item(a.scheme,mut v,"recover",MenuEntry { glyph:"clock.arrow.circlepath", label:"Recover last workspace" },.Act("Restore"))
+            rule(a.scheme,mut v,"line",false)
             sub(mut v,"CIRCUITS","CIRCUITS")
-            item(mut v,"sheets",MenuEntry { glyph:"square.stack", label:"Circuits", hint:"${a.p.sheets.len()}" },.Act("Circuits"))
-            item(mut v,"importChip",MenuEntry { glyph:"square.and.arrow.down.on.square", label:"Import chip" },.Act("Import chip"))
-            item(mut v,"tidy",MenuEntry { glyph:"wand.and.stars",label:"Arrange circuit",hint:"T" },.Act("Tidy"))
-            item(mut v,"terminal",MenuEntry { glyph:"terminal", label:"Keyboard and terminal" },.Act("Terminal"))
-            item(mut v,"grid",MenuEntry { glyph:"grid", label:"Snap grid", hint:if a.grid { "Hide dots" } else { "Show dots" } },.Act("Grid"))
+            item(a.scheme,mut v,"sheets",MenuEntry { glyph:"square.stack", label:"Circuits", hint:"${a.p.sheets.len()}" },.Act("Circuits"))
+            item(a.scheme,mut v,"importChip",MenuEntry { glyph:"square.and.arrow.down.on.square", label:"Import chip" },.Act("Import chip"))
+            item(a.scheme,mut v,"tidy",MenuEntry { glyph:"wand.and.stars",label:"Arrange circuit",hint:"T" },.Act("Tidy"))
+            item(a.scheme,mut v,"terminal",MenuEntry { glyph:"terminal", label:"Keyboard and terminal" },.Act("Terminal"))
+            item(a.scheme,mut v,"grid",MenuEntry { glyph:"grid", label:"Snap grid", hint:if a.grid { "Hide dots" } else { "Show dots" } },.Act("Grid"))
         }
-        rule(mut v,"columns",true)
+        rule(a.scheme,mut v,"columns",true)
         v.col("tools",ui.Box { w:.Fill,gap:1.0 }) { mut v =>
             sub(mut v,"BUILD AND TEST","BUILD AND TEST")
-            item(mut v,"formula",MenuEntry { glyph:"function", label:"Build from formula" },.Act("Formula"))
-            item(mut v,"builder",MenuEntry { glyph:"tablecells", label:"Build from truth table" },.Act("Build from table"))
-            item(mut v,"verilog",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"HDL editor", hint:"Verilog · VHDL" },.Act("HDL editor"))
-            item(mut v,"timing",MenuEntry { glyph:"waveform.path.ecg", label:"Gate timing" },.Act("Gate timing"))
-            item(mut v,"bench",MenuEntry { glyph:"checklist", label:"Test bench",hint:"⌘B" },.Act("Test bench"))
-            item(mut v,"vectors",MenuEntry { glyph:"checkmark.circle", label:"Run test vectors", hint:".csv" },.Act("Vectors"))
-            rule(mut v,"divider",false)
+            item(a.scheme,mut v,"formula",MenuEntry { glyph:"function", label:"Build from formula" },.Act("Formula"))
+            item(a.scheme,mut v,"builder",MenuEntry { glyph:"tablecells", label:"Build from truth table" },.Act("Build from table"))
+            item(a.scheme,mut v,"verilog",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"HDL editor", hint:"Verilog · VHDL" },.Act("HDL editor"))
+            item(a.scheme,mut v,"timing",MenuEntry { glyph:"waveform.path.ecg", label:"Gate timing" },.Act("Gate timing"))
+            item(a.scheme,mut v,"bench",MenuEntry { glyph:"checklist", label:"Test bench",hint:"⌘B" },.Act("Test bench"))
+            item(a.scheme,mut v,"vectors",MenuEntry { glyph:"checkmark.circle", label:"Run test vectors", hint:".csv" },.Act("Vectors"))
+            rule(a.scheme,mut v,"divider",false)
             sub(mut v,"EXPORT","EXPORT")
-            item(mut v,"svg",MenuEntry { glyph:"photo", label:"Export schematic", hint:".svg" },.Act("SVG"))
-            item(mut v,"circ",MenuEntry { glyph:"arrow.up.document", label:"Export circuit XML", hint:".circ" },.Act("Circuit XML"))
-            item(mut v,"hdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export Verilog", hint:".v" },.Act("Verilog"))
-            item(mut v,"vhdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export VHDL", hint:".vhd" },.Act("VHDL"))
-            item(mut v,"fpga",MenuEntry { glyph:"cpu", label:"FPGA export", hint:".zip" },.Act("FPGA export"))
+            item(a.scheme,mut v,"svg",MenuEntry { glyph:"photo", label:"Export schematic", hint:".svg" },.Act("SVG"))
+            item(a.scheme,mut v,"circ",MenuEntry { glyph:"arrow.up.document", label:"Export circuit XML", hint:".circ" },.Act("Circuit XML"))
+            item(a.scheme,mut v,"hdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export Verilog", hint:".v" },.Act("Verilog"))
+            item(a.scheme,mut v,"vhdl",MenuEntry { glyph:"chevron.left.forwardslash.chevron.right", label:"Export VHDL", hint:".vhd" },.Act("VHDL"))
+            item(a.scheme,mut v,"fpga",MenuEntry { glyph:"cpu", label:"FPGA export", hint:".zip" },.Act("FPGA export"))
         }
     }
 }
@@ -72,7 +72,7 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
     if k=="Context" { context_view(a,mut v); return }
     let edit=editable(k)
     let w=if k=="Replace component" { 520.0f32 } else if k=="Examples" { 792.0f32 } else if k=="Test bench" { std.num.min(816.0f32,v.vp().w-48.0) } else if k=="Memory viewer" { 748.0f32 } else if k=="Explain signal" { 640.0f32 } else if k=="Terminal" { 646.0f32 } else if k=="Build from table" { 764.0f32 } else if k=="Gate timing" { 744.0f32 } else if k=="File" { 672.0f32 } else if k=="HDL editor" { std.num.min(780.0f32,v.vp().w-54.0) } else if edit || k=="Draw symbol" { 504.0f32 } else { 468.0f32 }
-    let glass=v.style(ui.Style { bg:.Some(tint(0x02040b,0.62)),overlay:true,blocks_input:true })
+    let glass=v.style(ui.Style { bg:.Some(tint(SCRIM,0.62)),overlay:true,blocks_input:true })
     v.row("overlay",ui.Box { h:.Fill,align:.Center,justify:.Center,style:glass }) { mut v =>
         v.key(.Escape,ui.Mods {},.Act("Escape"))
         if k=="Explain signal" {
@@ -89,13 +89,16 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
         if edit { v.key(.Enter,ui.Mods {},.Act("Apply")) }
         if k=="Build from table" { v.key(.Enter,ui.Mods {},.Pick("Table edit",50)) }
         if k=="Unsaved changes" { v.key(.Enter,ui.Mods {},.Act("Save and continue")) }
-        let card_style=v.style(ui.Style { bg:.Some(color(PANEL)),border:.Some(color(EDGE)),border_w:1.0,radius:16.0,shadow_blur:42.0,shadow_alpha:0.45,shadow_dy:12.0,clip_children:true })
-        let h=if k=="Replace component" { 510.0f32 } else if k=="Test bench" { std.num.min(590.0f32,v.vp().h-48.0) } else if k=="Memory viewer" { 540.0f32 } else if k=="Pause at value" { 264.0f32 } else if k=="Commands" { 484.0f32 } else if k=="Explain signal" { std.num.min(explain_height(a),v.vp().h-48.0) } else if k=="Quick add" { 490.0f32 } else if k=="Build from table" { std.num.min(592.0f32,v.vp().h-48.0) } else if k=="Gate timing" { 520.0f32 } else if k=="File" { 544.0f32 } else if k=="HDL editor" { std.num.min(646.0f32,v.vp().h-52.0) } else if k=="Chip appearance" { 440.0f32 } else if k=="Draw symbol" { 522.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
+        let card_style=v.style(ui.Style { bg:.Some(color(a.scheme.panel)),border:.Some(color(a.scheme.edge)),border_w:1.0,radius:16.0,shadow_blur:42.0,shadow_alpha:0.45,shadow_dy:12.0,clip_children:true })
+        let h=if k=="Color theme" { 454.0f32 } else if k=="Replace component" { 510.0f32 } else if k=="Test bench" { std.num.min(590.0f32,v.vp().h-48.0) } else if k=="Memory viewer" { 540.0f32 } else if k=="Pause at value" { 264.0f32 } else if k=="Commands" { 484.0f32 } else if k=="Explain signal" { std.num.min(explain_height(a),v.vp().h-48.0) } else if k=="Quick add" { 490.0f32 } else if k=="Build from table" { std.num.min(592.0f32,v.vp().h-48.0) } else if k=="Gate timing" { 520.0f32 } else if k=="File" { 544.0f32 } else if k=="HDL editor" { std.num.min(646.0f32,v.vp().h-52.0) } else if k=="Chip appearance" { 440.0f32 } else if k=="Draw symbol" { 522.0f32 } else if k=="Unsaved changes" { 176.0f32 } else if edit { 213.0f32 } else if k=="Expression" || k=="Report" || k=="Hint" || k=="Check circuit" || k=="Puzzles" { 354.0f32 } else { std.num.min(if k=="Examples" { 570.0f32 } else { 540.0f32 },v.vp().h-60.0) }
         v.col("dialog",ui.Box { w:fixed(w),h:fixed(h),pad:ui.Insets.all(18.0),gap:10.0,style:card_style }) { mut v =>
             v.row("title",ui.Box { h:fixed(34.0),align:.Center }) { mut v =>
                 word(mut v,"heading",if k=="Help" { "Controls" } else if k=="Pause at value" { "Breakpoint" } else if k=="File" { "Project" } else { k },18.0,INK,ui.FACE_BOLD)
                 spring(mut v)
-                icon(mut v,"close","xmark","Close",false,.Act("Escape"))
+                if k=="File" {
+                    action(a.scheme,mut v,"theme","Color theme",false,.Act("Color theme"))
+                }
+                icon(a.scheme,mut v,"close","xmark","Close",false,.Act("Escape"))
             }
             if k=="Examples" { gallery_view(a,mut v) }
             else if k=="Commands" { commands_view(a,mut v) }
@@ -117,23 +120,24 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
                 text(mut v,"prompt",close_prompt(a),SOFT)
                 sub(mut v,"name",short(mut v,close_subject(a),405.0,12.0))
                 v.row("actions",ui.Box { h:fixed(36.0),gap:8.0,align:.Center }) { mut v =>
-                    action(mut v,"discard","Don’t save",false,.Act("Discard changes"))
+                    action(a.scheme,mut v,"discard","Don’t save",false,.Act("Discard changes"))
                     spring(mut v)
-                    action(mut v,"cancel","Cancel",false,.Act("Escape"))
-                    action(mut v,"save","Save",true,.Act("Save and continue"))
+                    action(a.scheme,mut v,"cancel","Cancel",false,.Act("Escape"))
+                    action(a.scheme,mut v,"save","Save",true,.Act("Save and continue"))
                 }
             } else if edit {
                 sub(mut v,"help",explain(k))
-                field(mut v,"value","Enter a value",a.draft,false)
+                field(a.scheme,mut v,"value","Enter a value",a.draft,false)
                 word(mut v,"error",short(mut v,a.problem,w-40.0,12.0),12.0,BAD,ui.FACE_MEDIUM)
                 v.row("buttons",ui.Box { h:fixed(34.0),align:.Center,gap:8.0,justify:.End }) { mut v =>
-                    action(mut v,"cancel","Cancel",false,.Act("Escape"))
-                    action(mut v,"apply",if k=="Formula" { "Build circuit" } else { "Apply" },true,.Act("Apply"))
+                    action(a.scheme,mut v,"cancel","Cancel",false,.Act("Escape"))
+                    action(a.scheme,mut v,"apply",if k=="Formula" { "Build circuit" } else { "Apply" },true,.Act("Apply"))
                 }
             } else {
                 v.scroll("choices",ui.Box { h:.Fill }) { mut v =>
                     v.col("content",ui.Box { gap:4.0 }) { mut v =>
                         if k=="File" { file_menu(a,mut v) }
+                        else if k=="Color theme" { theme_picker(a,mut v) }
                         else if k=="Recent files" { recent_menu(a,mut v) }
                         else if k=="Choose a chip" { chip_choices(a,mut v) }
                         else if k=="Check circuit" { checks_view(a,mut v) }
@@ -141,7 +145,7 @@ priv fn popup(a: Studio,mut v: ui.View<Msg>) {
                             sub(mut v,"info","Wire the missing connections to pass every input case.")
                             for i in 1..=5u64 {
                                 let spec=challenge(i)
-                                item(mut v,"puzzle$i",MenuEntry { glyph:"${i}.circle", label:spec.name.clone(),hint:if i==2 { "NAND only" } else { "" } },.Pick("Puzzle",i))
+                                item(a.scheme,mut v,"puzzle$i",MenuEntry { glyph:"${i}.circle", label:spec.name.clone(),hint:if i==2 { "NAND only" } else { "" } },.Pick("Puzzle",i))
                             }
                         }
                         else if k=="Help" { help_rows(mut v) }

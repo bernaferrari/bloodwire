@@ -92,6 +92,7 @@ priv fn commands_collect(mut a:Studio) {
         offer(mut rows,"Inspector",MenuEntry { label:"Toggle inspector",glyph:"sidebar.right",hint:"⌘2" })
         offer(mut rows,"Examples",MenuEntry { label:"Examples",glyph:"square.grid.2x2" })
         offer(mut rows,"Puzzles",MenuEntry { label:"Wiring puzzles",glyph:"puzzlepiece.extension" })
+        offer(mut rows,"Color theme",MenuEntry { label:"Color theme",glyph:"paintpalette" })
         offer(mut rows,"Help",MenuEntry { label:"Keyboard shortcuts",glyph:"questionmark.circle",hint:"⌘/" })
     }
     let needle=std.text.lower(a.draft.trim())
@@ -156,7 +157,7 @@ priv fn command_rows(a:Studio,mut v:ui.View<Msg>,context:bool) {
         let row=a.commands.rows[i]
         let active=i==a.commands.cursor
         let ink=if row.key=="Delete" { BAD } else if active { ACCENT } else { INK }
-        v.row("choice$i",ui.Box { h:fixed(36.0),align:.Center,gap:10.0,pad:ui.Insets.xy(10.0,0.0),style:hot(mut v,active) }) { mut v =>
+        v.row("choice$i",ui.Box { h:fixed(36.0),align:.Center,gap:10.0,pad:ui.Insets.xy(10.0,0.0),style:hot(a.scheme,mut v,active) }) { mut v =>
             symbol(mut v,row.item.glyph,14.0,if ink==INK { SOFT } else { ink })
             text(mut v,"title",row.item.label,ink)
             spring(mut v)
@@ -170,7 +171,7 @@ priv fn command_rows(a:Studio,mut v:ui.View<Msg>,context:bool) {
 priv fn commands_view(a:Studio,mut v:ui.View<Msg>) {
     let n=a.commands.rows.len()
     v.key(.Enter,ui.Mods {},.Pick("Command",a.commands.cursor))
-    field(mut v,"value","Search commands",a.draft,false)
+    field(a.scheme,mut v,"value","Search commands",a.draft,false)
     v.on_key(.Down,ui.Mods {},.Act("Command next"))
     v.on_key(.Up,ui.Mods {},.Act("Command previous"))
     v.row("hint",ui.Box { h:fixed(32.0),align:.Center,gap:6.0 }) { mut v =>
@@ -179,9 +180,9 @@ priv fn commands_view(a:Studio,mut v:ui.View<Msg>) {
             sub(mut v,"keys","↑ ↓   Select       ↩   Run       Esc   Cancel")
             spring(mut v)
             if n>8 {
-                icon(mut v,"prev","chevron.left","Previous commands",false,.Act("Command back"))
+                icon(a.scheme,mut v,"prev","chevron.left","Previous commands",false,.Act("Command back"))
                 sub(mut v,"page","${a.commands.cursor/8+1} / ${(n+7)/8}")
-                icon(mut v,"next","chevron.right","More commands",false,.Act("Command more"))
+                icon(a.scheme,mut v,"next","chevron.right","More commands",false,.Act("Command more"))
             }
         }
     }
@@ -205,7 +206,7 @@ priv fn context_view(a:Studio,mut v:ui.View<Msg>) {
         v.row("at",ui.Box { h:fixed(h) }) { mut v =>
             v.row("left",ui.Box {w:fixed(x),h:.Fill}) { mut _ => }
             v.on_click(.Act("Escape"))
-            let panel=v.style(ui.Style {bg:.Some(color(BAR)),radius:11.0,border:.Some(color(EDGE)),border_w:1.0,shadow_blur:22.0,shadow_alpha:0.45,shadow_dy:6.0})
+            let panel=v.style(ui.Style {bg:.Some(color(a.scheme.bar)),radius:11.0,border:.Some(color(a.scheme.edge)),border_w:1.0,shadow_blur:22.0,shadow_alpha:0.45,shadow_dy:6.0})
             v.col("menu",ui.Box {w:fixed(w),h:fixed(h),pad:ui.Insets.all(8.0),style:panel}) { mut v =>
                 command_rows(a,mut v,true)
             }

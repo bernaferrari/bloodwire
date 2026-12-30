@@ -5,7 +5,7 @@ test "VHDL exports all built-in designs with child entities before parent instan
         let p = example(i)
         assert vhd_issues(p).is_empty()
         let doc = vhd_export(p)
-        assert doc.starts_with("-- Bitloom | VHDL-2008")
+        assert doc.starts_with("-- Bloodwire | VHDL-2008")
         assert doc.contains("entity top is")
         assert doc.contains("architecture rtl of top is")
         if i == 1 {

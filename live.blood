@@ -114,30 +114,30 @@ priv fn live_window(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
     let part=a.p.sheets[context.parent].parts[context.part]
     let label=if part.label!="" { part.label.clone() } else { "Instance ${context.part+1}" }
     let title="${a.p.sheets[context.parent].name}   /   ${a.p.sheets[a.sheet].name}   ·   $label"
-    v.col("live",ui.Box { h:.Fill,style:bg(mut v,PANEL) }) { mut v =>
+    v.col("live",ui.Box { h:.Fill,style:bg(mut v,a.scheme.panel) }) { mut v =>
         let help=""
-        v.row("bar",ui.Box { h:fixed(58.0),align:.Center,pad:bar_padding(a),gap:9.0,style:bg(mut v,BAR) }) { mut v =>
-            action(mut v,"exit","‹  Back",false,.Act("Escape"))
+        v.row("bar",ui.Box { h:fixed(58.0),align:.Center,pad:bar_padding(a),gap:9.0,style:bg(mut v,a.scheme.bar) }) { mut v =>
+            action(a.scheme,mut v,"exit","‹  Back",false,.Act("Escape"))
             symbol(mut v,"cpu",16.0,LILAC)
             word(mut v,"path",short(mut v,title,v.vp().w-668.0,14.0),14.0,INK,ui.FACE_SEMIBOLD)
             spring(mut v)
-            action(mut v,"edit","Edit definition",false,.Act("Edit definition"))
-            history_icon(mut v,mut help,"backStep","backward.end.fill","Step back · ⇧S",rewind_count(a,false)>0,.Act("Step back"))
+            action(a.scheme,mut v,"edit","Edit definition",false,.Act("Edit definition"))
+            history_icon(a.scheme,mut v,mut help,"backStep","backward.end.fill","Step back · ⇧S",rewind_count(a,false)>0,.Act("Step back"))
             run_control(a,mut v,mut help)
-            status_icon(mut v,mut help,"step","forward.end.fill","Advance parent one tick · S",false,.Act("Step"))
-            action(mut v,"speed","${a.hz} Hz",false,.Act("Speed"))
+            status_icon(a.scheme,mut v,mut help,"step","forward.end.fill","Advance parent one tick · S",false,.Act("Step"))
+            action(a.scheme,mut v,"speed","${a.hz} Hz",false,.Act("Speed"))
         }
         v.row("sub",ui.Box { h:fixed(45.0),align:.Center,gap:8.0,pad:ui.Insets.xy(16.0,0.0) }) { mut v =>
-            text(mut v,"live","●   Live instance",HIGH)
+            text(mut v,"live","●   Live instance",a.scheme.high)
             sub(mut v,"hint","Double-click a nested chip to see its signals.")
             spring(mut v)
-            icon(mut v,"less","minus","Zoom out",false,.Act("Zoom out"))
-            icon(mut v,"more","plus","Zoom in",false,.Act("Zoom in"))
-            icon(mut v,"fit","viewfinder","Fit circuit",false,.Act("Fit"))
+            icon(a.scheme,mut v,"less","minus","Zoom out",false,.Act("Zoom out"))
+            icon(a.scheme,mut v,"more","plus","Zoom in",false,.Act("Zoom in"))
+            icon(a.scheme,mut v,"fit","viewfinder","Fit circuit",false,.Act("Fit"))
         }
         v.row("body",ui.Box { h:.Fill }) { mut v =>
             board(a,mut v,size,mut help)
-            rule(mut v,"edge",true)
+            rule(a.scheme,mut v,"edge",true)
             v.scroll("signals",ui.Box { w:fixed(LAB),h:.Fill }) { mut v =>
                 v.col("lanes",ui.Box { pad:ui.Insets.all(15.0),gap:5.0 }) { mut v =>
                     heading(mut v,"root","Parent inputs")
@@ -147,21 +147,22 @@ priv fn live_window(a:Studio,mut v:ui.View<Msg>,size:ui.Size) {
                         let n=a.p.sheets[root].parts[i]
                         if !lab_source(n.kind) { continue }
                         let val=signal(a.sim,i,0)
-                        property(mut v,"drive$i",lab_caption(n,i),formatted(val,a.radix),ink_for(val),.Pick("Drive",i))
+                        property(a.scheme,mut v,"drive$i",lab_caption(n,i),formatted(val,a.radix),ink_for(a.scheme,val),.Pick("Drive",i))
                         count+=1
                         if count==128 { break }
                     }
                     if count==0 { sub(mut v,"empty","Run or step the parent clock.") }
-                    rule(mut v,"line",false)
+                    rule(a.scheme,mut v,"line",false)
                     heading(mut v,"inner","Inside this chip")
                     for i in 0..std.num.min(256u64,a.p.sheets[a.sheet].parts.len()) {
                         let n=a.p.sheets[a.sheet].parts[i]
                         if n.kind=="text" { continue }
                         if n.kind=="chip" {
-                            item(mut v,"chip$i",MenuEntry { glyph:"cpu",label:short(mut v,a.p.sheets[n.chip].name,152.0,13.0),hint:"Inspect" },.Pick("Inspect",i))
+                            let chip_label=short(mut v,a.p.sheets[n.chip].name,152.0,13.0)
+                            item(a.scheme,mut v,"chip$i",MenuEntry { glyph:"cpu",label:chip_label,hint:"Inspect" },.Pick("Inspect",i))
                         } else {
                             let val=a.observed(i,0,true)
-                            property(mut v,"level$i",trace_name(n,i),formatted(val,a.radix),ink_for(val),.Act("Radix"))
+                            property(a.scheme,mut v,"level$i",trace_name(n,i),formatted(val,a.radix),ink_for(a.scheme,val),.Act("Radix"))
                         }
                     }
                 }

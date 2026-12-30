@@ -208,16 +208,16 @@ priv fn watch_inspector(a: Studio,mut v: ui.View<Msg>,id: u64) {
     let watched = watch_find(a,pt) != NONE
     v.row("watch",ui.Box {h:fixed(34.0),gap:4.0,align:.Center}) { mut v =>
         if count > 1 {
-            icon(mut v,"prev","chevron.left","Previous output",false,.Pick("Trace pin",(pt.pin+count-1)%count))
+            icon(a.scheme,mut v,"prev","chevron.left","Previous output",false,.Pick("Trace pin",(pt.pin+count-1)%count))
             let pin = pin_name(a.p,n,true,pt.pin)
             word(mut v,"pin",short(mut v,pin,65.0,13.0),13.0,CYAN,ui.FACE_SEMIBOLD)
-            icon(mut v,"next","chevron.right","Next output",false,.Pick("Trace pin",(pt.pin+1)%count))
+            icon(a.scheme,mut v,"next","chevron.right","Next output",false,.Pick("Trace pin",(pt.pin+1)%count))
         } else {
             symbol(mut v,"waveform.path.ecg",15.0,LILAC)
             text(mut v,"label","Timing trace",SOFT)
         }
         spring(mut v)
-        action(mut v,"toggle",if watched { "Unwatch" } else { "Watch" },false,.Pick("Watch",id))
+        action(a.scheme,mut v,"toggle",if watched { "Unwatch" } else { "Watch" },false,.Pick("Watch",id))
     }
 }
 
@@ -226,15 +226,15 @@ priv fn watch_controls(a: Studio,mut v: ui.View<Msg>,i: u64) {
     v.row("controls$i",ui.Box {h:fixed(32.0),align:.Center,gap:3.0}) { mut v =>
         let trigger = if armed { watch_condition(a.watch.trigger,a.watch.level) } else { "Set breakpoint…" }
         let hint = if armed { "Edit breakpoint at $trigger" } else { "Set a breakpoint for ${watch_name(a,i)}" }
-        v.row("break",ui.Box {w:.Fill,h:.Fill,align:.Center,gap:6.0,pad:ui.Insets.xy(4.0,0.0),style:hot(mut v,armed)}) { mut v =>
+        v.row("break",ui.Box {w:.Fill,h:.Fill,align:.Center,gap:6.0,pad:ui.Insets.xy(4.0,0.0),style:hot(a.scheme,mut v,armed)}) { mut v =>
             symbol(mut v,if armed { "pause.circle.fill" } else { "pause.circle" },14.0,if armed { ACCENT } else { SOFT })
             let numeric=armed && a.watch.trigger==.Value
             word(mut v,"value",trigger,if numeric { 10.0 } else { 12.0 },if armed { ACCENT } else { SOFT },if numeric { ui.FACE_MONO } else { ui.FACE_MEDIUM })
         }
         v.on_click(.Pick("Trace break",i))
         v.describe_click_label(hint)
-        if armed { icon(mut v,"off","xmark.circle","Disable breakpoint",false,.Pick("Trace disarm",i)) }
-        if i>0 { icon(mut v,"up","arrow.up","Move signal up",false,.Pick("Trace up",i)) }
-        icon(mut v,"remove","minus.circle","Remove from trace",false,.Pick("Trace remove",i))
+        if armed { icon(a.scheme,mut v,"off","xmark.circle","Disable breakpoint",false,.Pick("Trace disarm",i)) }
+        if i>0 { icon(a.scheme,mut v,"up","arrow.up","Move signal up",false,.Pick("Trace up",i)) }
+        icon(a.scheme,mut v,"remove","minus.circle","Remove from trace",false,.Pick("Trace remove",i))
     }
 }

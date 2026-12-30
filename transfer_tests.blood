@@ -51,12 +51,12 @@ test "paste merges nested chips, resolves conflicting definitions and undoes in 
     let b=transfer_blank()
     b.p.sheets.push(Circuit {name:a.p.sheets[1].name.clone()})
     b.refresh()
-    b.file="/Destination.bitloom"
+    b.file="/Destination.bloodwire"
     b.center=Pt {x:4096.0,y:1024.0}
     let before=write_project(b.p)
     assert transfer_read(mut b,a.transfer.text)==""
     assert b.dirty && b.recovery && b.undo.len()==1 && b.selected.len()==3
-    assert b.file=="/Destination.bitloom" && b.p.sheets.len()==4
+    assert b.file=="/Destination.bloodwire" && b.p.sheets.len()==4
     assert b.p.sheets[0].parts[1].chip==3 && b.p.sheets[3].parts[3].chip==2
     assert b.p.sheets[2].name=="${b.p.sheets[1].name} 2" && b.p.sheets[2].chip_title=="HA"
     let box=transfer_bounds(b.p,b.p.sheets[0])
@@ -138,7 +138,7 @@ test "rejected payloads leave project, selection, history and fallback clipboard
     hidden.sheets.push(Circuit {name:"Hidden"})
     let looped=example(1)
     looped.sheets[0].parts[3].chip=0
-    for raw in ["$TRANSFER_HEADER{","Bitloom selection 2\n{}","$TRANSFER_HEADER${write_project(missing)}","$TRANSFER_HEADER${write_project(hidden)}","$TRANSFER_HEADER${write_project(looped)}"] {
+    for raw in ["$TRANSFER_HEADER{","Bloodwire selection 2\n{}","$TRANSFER_HEADER${write_project(missing)}","$TRANSFER_HEADER${write_project(hidden)}","$TRANSFER_HEADER${write_project(looped)}"] {
         assert transfer_read(mut a,raw)!=""
         assert !a.dirty && a.undo.is_empty() && write_project(a.p)==before
         assert a.transfer.text==fallback && a.selected.len()==3

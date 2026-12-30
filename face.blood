@@ -109,23 +109,23 @@ priv fn face_editor(a:Studio,mut v:ui.View<Msg>) {
     let d=a.sketch
     v.row("tools",ui.Box { h:fixed(34.0),align:.Center,gap:4.0 }) { mut v =>
         for i in 0..3u64 {
-            action(mut v,"t$i",["Pen","Line","Box"][i],d.tool==i,.Pick("Sketch",i))
+            action(a.scheme,mut v,"t$i",["Pen","Line","Box"][i],d.tool==i,.Pick("Sketch",i))
         }
         spring(mut v)
-        icon(mut v,"snap","grid","Snap to grid",d.snap,.Pick("Sketch",3))
-        icon(mut v,"undo","arrow.uturn.backward","Undo stroke",false,.Pick("Sketch",4))
-        icon(mut v,"redo","arrow.uturn.forward","Redo stroke",false,.Pick("Sketch",5))
-        icon(mut v,"clear","trash","Clear drawing",false,.Pick("Sketch",6))
+        icon(a.scheme,mut v,"snap","grid","Snap to grid",d.snap,.Pick("Sketch",3))
+        icon(a.scheme,mut v,"undo","arrow.uturn.backward","Undo stroke",false,.Pick("Sketch",4))
+        icon(a.scheme,mut v,"redo","arrow.uturn.forward","Redo stroke",false,.Pick("Sketch",5))
+        icon(a.scheme,mut v,"clear","trash","Clear drawing",false,.Pick("Sketch",6))
     }
     let ink=chip_ink(a.chip_color)
-    v.stack("pad",ui.Box { w:fixed(464.0),h:fixed(312.0),style:card(mut v,CANVAS,10.0,EDGE) }) { mut v =>
+    v.stack("pad",ui.Box { w:fixed(464.0),h:fixed(312.0),style:card(mut v,a.scheme.canvas,10.0,a.scheme.edge) }) { mut v =>
         let area=ui.Size { w:464.0,h:312.0 }
         let p=Pen { x:232.0,y:156.0,z:6.0 }
         v.canvas("grid",area) { mut c,_ =>
-            frame(mut c,p,62.0,46.0,2.0,stroke(EDGE,1.0))
+            frame(mut c,p,62.0,46.0,2.0,stroke(a.scheme.edge,1.0))
             for i in 0..15u64 {
                 for j in 0..11u64 {
-                    dot(mut c,p.at(i.to_f32()*4.0-28.0,j.to_f32()*4.0-20.0),if d.snap { 1.7 } else { 1.1 },color(if d.snap { LOW } else { EDGE }))
+                    dot(mut c,p.at(i.to_f32()*4.0-28.0,j.to_f32()*4.0-20.0),if d.snap { 1.7 } else { 1.1 },color(if d.snap { LOW } else { a.scheme.edge }))
                 }
             }
         }
@@ -149,7 +149,7 @@ priv fn face_editor(a:Studio,mut v:ui.View<Msg>) {
     if d.lines.len()>188 { sub(mut v,"help","Drawing full. Undo a stroke to make more room.") }
     else { sub(mut v,"help","Your drawing replaces the title inside the chip. Clear to restore it.") }
     v.row("buttons",ui.Box { h:fixed(36.0),gap:7.0,align:.Center,justify:.End }) { mut v =>
-        action(mut v,"cancel","Cancel",false,.Act("Escape"))
-        action(mut v,"done","Preview",true,.Act("Preview symbol"))
+        action(a.scheme,mut v,"cancel","Cancel",false,.Act("Escape"))
+        action(a.scheme,mut v,"done","Preview",true,.Act("Preview symbol"))
     }
 }

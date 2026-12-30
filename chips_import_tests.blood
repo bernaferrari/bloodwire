@@ -2,7 +2,7 @@ namespace loom
 
 test "chip import isolates nested dependencies, preserves the current file and undoes in one step" {
     let a = fresh(example(1))
-    a.file = "/Editing.bitloom"
+    a.file = "/Editing.bloodwire"
     a.show_sheet(1)
     let original = write_project(a.p)
     let donor = example(1)
@@ -13,20 +13,20 @@ test "chip import isolates nested dependencies, preserves the current file and u
     assert a.p.sheets[2].name == "Full adder 2" && a.p.sheets[3].name == "Half adder 2"
     assert a.p.sheets[2].parts[3].chip == 3 && a.p.sheets[2].parts[4].chip == 3
     assert a.p.sheets[0].parts[3].chip == 1 && a.p.sheets[3].chip_title == "Imported"
-    assert a.file == "/Editing.bitloom" && a.dirty && a.recovery
+    assert a.file == "/Editing.bloodwire" && a.dirty && a.recovery
     donor.sheets[1].parts.clear()
     assert a.p.sheets[3].parts.len() == 6 && io_validate(a.p) == ""
     let merged = write_project(a.p)
     a.restore(false)
     assert a.tool == "" && a.sheet == 1 && write_project(a.p) == original
     a.restore(true)
-    assert write_project(a.p) == merged && a.file == "/Editing.bitloom"
+    assert write_project(a.p) == merged && a.file == "/Editing.bloodwire"
 }
 
 test "picker stages a local snapshot and a selected leaf imports without its parents" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         let a = fresh(example(0))
-        let file = "/Library.bitloom"
+        let file = "/Library.bloodwire"
         std.sys.write_text(file,write_project(example(1)))?
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([file.clone()]))
         import_chip(mut a)
@@ -49,7 +49,7 @@ test "picker stages a local snapshot and a selected leaf imports without its par
 test "canceled, malformed and stale chip choices leave project and history untouched" {
     provide { std.sys.MemFs, ui.desktop.Host.Memory } {
         let a = fresh(example(1))
-        let file = "/Library.bitloom"
+        let file = "/Library.bloodwire"
         let original = write_project(a.p)
         a.draft = "old dialog"
         import_chip(mut a)
@@ -117,8 +117,8 @@ test "compact editor imports a picked sheet from the Project menu with a real cl
         let _ = t.scene.step_with(t.app,mut t.window,ui.OutlineText {},draw)
         chip_click(mut t,"fileGrid/files/importChip")
         assert t.app.request == "Import chip"
-        std.sys.write_text("/Chips.bitloom",write_project(example(1)))?
-        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Chips.bitloom"]))
+        std.sys.write_text("/Chips.bloodwire",write_project(example(1)))?
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Chips.bloodwire"]))
         t.app.file_request("/state")
         assert t.app.modal == "Choose a chip"
         t.scene.invalidate()

@@ -4,5 +4,6 @@
 *.dSYM
 /node_modules/
 /.agents/skills/blood
-/macos/icon/Bitloom.png
-/macos/icon/Bitloom.iconset/
+/macos/icon/Bloodwire.png
+*.mp4
+*.wav

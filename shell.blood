@@ -16,16 +16,16 @@ priv fn bar_padding(a:Studio) -> ui.Insets {
     ui.Insets { left:if a.mac_controls { 100.0 } else { 14.0 },right:14.0,top:0.0,bottom:0.0,specified:true }
 }
 
-priv fn status_icon(mut v:ui.View<Msg>,mut help:str,key:str,glyph:str,title:str,active:bool,move msg:Msg) {
-    icon(mut v,key,glyph,title,active,move msg)
+priv fn status_icon(scheme: Scheme, mut v:ui.View<Msg>,mut help:str,key:str,glyph:str,title:str,active:bool,move msg:Msg) {
+    icon(scheme,mut v,key,glyph,title,active,move msg)
     let id=v.scope_id().child(key)
     if v.is_hovered(id) { help=title.clone() }
 }
 
 priv fn run_control(a:Studio,mut v:ui.View<Msg>,mut help:str) {
-    v.row("run",ui.Box { w:fixed(88.0),h:fixed(34.0),justify:.Center,gap:6.0,align:.Center,style:v.style(ui.Style { radius:8.0,bg:.Some(color(if a.playing || a.cycling { ACCENT } else { HIGH })),hover_bg:.Some(color(if a.playing || a.cycling { 0xffc49e } else { 0xa4f7cf })) }) }) { mut v =>
-        symbol(mut v,if a.playing || a.cycling { "pause.fill" } else { "play.fill" },12.0,CANVAS)
-        word(mut v,"play",if a.playing || a.cycling { "Pause" } else { "Run" },13.0,CANVAS,ui.FACE_BOLD)
+    v.row("run",ui.Box { w:fixed(88.0),h:fixed(34.0),justify:.Center,gap:6.0,align:.Center,style:v.style(ui.Style { radius:8.0,bg:.Some(color(if a.playing || a.cycling { a.scheme.selected } else { a.scheme.button })),hover_bg:.Some(color(if a.playing || a.cycling { a.scheme.selected_hover } else { a.scheme.button_hover })) }) }) { mut v =>
+        symbol(mut v,if a.playing || a.cycling { "pause.fill" } else { "play.fill" },12.0,INK)
+        word(mut v,"play",if a.playing || a.cycling { "Pause" } else { "Run" },13.0,INK,ui.FACE_BOLD)
     }
     v.on_click(.Act("Run"))
     v.describe_click_label("Run or pause simulation")
@@ -35,37 +35,61 @@ priv fn run_control(a:Studio,mut v:ui.View<Msg>,mut help:str) {
     }
 }
 
-priv fn history_icon(mut v:ui.View<Msg>,mut help:str,key:str,glyph:str,title:str,enabled:bool,move msg:Msg) {
-    if enabled { status_icon(mut v,mut help,key,glyph,title,false,move msg); return }
+priv fn history_icon(scheme: Scheme, mut v:ui.View<Msg>,mut help:str,key:str,glyph:str,title:str,enabled:bool,move msg:Msg) {
+    if enabled { status_icon(scheme,mut v,mut help,key,glyph,title,false,move msg); return }
     v.row(key,ui.Box { w:fixed(32.0),h:fixed(32.0),align:.Center,justify:.Center }) { mut v =>
-        symbol(mut v,glyph,15.0,0x626d82u32)
+        symbol(mut v,glyph,15.0,DISABLED)
+    }
+}
+
+// The same paired terminals as the Dock icon, drawn at toolbar scale.
+priv fn wire_mark(scheme: Scheme, mut v:ui.View<Msg>) {
+    v.stack("logo",ui.Box.fixed(27.0,24.0)) { mut v =>
+        v.canvas("pulse",ui.Size { w:27.0,h:24.0 }) { mut c,_ =>
+            let st=stroke(scheme.high,3.0)
+            for x in [4.0f32,23.0f32] {
+                let bottom=if x<12.0 { 9.0f32 } else { 18.0f32 }
+                line(mut c,x,6.0,bottom,18.0,st)
+                line(mut c,bottom,18.0,13.5,8.5,st)
+                let center=ui.canvas.Pt.new(x,6.0)
+                dot(mut c,center,3.6,color(scheme.high))
+                dot(mut c,center,1.35,color(scheme.bar))
+            }
+        }
     }
 }
 
 priv fn toolbar(a: Studio, mut v: ui.View<Msg>,mut help:str) {
     let tight=v.vp().w<1070.0
-    v.row("bar",ui.Box { h:fixed(58.0),align:.Center,gap:if tight { 4.0 } else { 7.0 },pad:bar_padding(a),style:bg(mut v,BAR) }) { mut v =>
-        v.row("menu",ui.Box { w:.Hug,h:fixed(34.0),align:.Center,gap:8.0,pad:ui.Insets.xy(9.0,0.0),style:hot(mut v,false) }) { mut v =>
+    v.row("bar",ui.Box { h:fixed(58.0),align:.Center,gap:if tight { 4.0 } else { 7.0 },pad:bar_padding(a),style:bg(mut v,a.scheme.bar) }) { mut v =>
+        if v.vp().w>=1190.0 {
+            v.row("brand",ui.Box { w:.Hug,h:fixed(34.0),align:.Center,gap:8.0 }) { mut v =>
+                wire_mark(a.scheme,mut v)
+                word(mut v,"title","Bloodwire",16.0,INK,ui.FACE_BOLD)
+            }
+            v.spacer("brandGap",fixed(7.0),fixed(1.0))
+        }
+        v.row("menu",ui.Box { w:.Hug,h:fixed(34.0),align:.Center,gap:8.0,pad:ui.Insets.xy(9.0,0.0),style:hot(a.scheme,mut v,false) }) { mut v =>
             word(mut v,"name","Project",14.0,INK,ui.FACE_SEMIBOLD)
             symbol(mut v,"chevron.down",10.0,SOFT)
         }
         v.on_click(.Act("File"))
         v.describe_click_label("Project files, tools and exports")
-        status_icon(mut v,mut help,"save","square.and.arrow.down",if a.dirty { "Save changes · ⌘S" } else { "Save project · ⌘S" },a.dirty,.Act("Save"))
+        status_icon(a.scheme,mut v,mut help,"save","square.and.arrow.down",if a.dirty { "Save changes · ⌘S" } else { "Save project · ⌘S" },a.dirty,.Act("Save"))
         v.spacer("gap",fixed(5.0),fixed(1.0))
-        v.row("edit",ui.Box { w:.Hug,h:fixed(36.0),pad:ui.Insets.xy(3.0,0.0),gap:2.0,align:.Center,style:card(mut v,PANEL,9.0,HAIR) }) { mut v =>
-            status_icon(mut v,mut help,"select","cursorarrow","Select and wire",a.tool=="" && !a.hand,.Act("Select"))
-            status_icon(mut v,mut help,"pan","hand.raised","Pan",a.hand,.Act("Hand"))
-            history_icon(mut v,mut help,"undo","arrow.uturn.backward","Undo · ⌘Z",!a.undo.is_empty(),.Act("Undo"))
-            history_icon(mut v,mut help,"redo","arrow.uturn.forward","Redo · ⇧⌘Z",!a.redo.is_empty(),.Act("Redo"))
+        v.row("edit",ui.Box { w:.Hug,h:fixed(36.0),pad:ui.Insets.xy(3.0,0.0),gap:2.0,align:.Center,style:card(mut v,a.scheme.panel,9.0,a.scheme.hairline) }) { mut v =>
+            status_icon(a.scheme,mut v,mut help,"select","cursorarrow","Select and wire",a.tool=="" && !a.hand,.Act("Select"))
+            status_icon(a.scheme,mut v,mut help,"pan","hand.raised","Pan",a.hand,.Act("Hand"))
+            history_icon(a.scheme,mut v,mut help,"undo","arrow.uturn.backward","Undo · ⌘Z",!a.undo.is_empty(),.Act("Undo"))
+            history_icon(a.scheme,mut v,mut help,"redo","arrow.uturn.forward","Redo · ⇧⌘Z",!a.redo.is_empty(),.Act("Redo"))
         }
         v.spacer("push",.Fill,fixed(1.0))
-        history_icon(mut v,mut help,"backStep","backward.end.fill","Step back · ⇧S",rewind_count(a,false)>0,.Act("Step back"))
+        history_icon(a.scheme,mut v,mut help,"backStep","backward.end.fill","Step back · ⇧S",rewind_count(a,false)>0,.Act("Step back"))
         run_control(a,mut v,mut help)
-        status_icon(mut v,mut help,"step","forward.end.fill",if rewind_count(a,true)>0 { "Replay one tick · S" } else { "Step one tick · S" },false,.Act("Step"))
-        status_icon(mut v,mut help,"reset","arrow.counterclockwise","Reset simulation",false,.Act("Reset"))
-        status_icon(mut v,mut help,"checks",if a.sim.error=="" { "checkmark.circle" } else { "exclamationmark.triangle" },"Check circuit",a.sim.error!="",.Act("Check circuit"))
-        v.row("rate",ui.Box { w:fixed(60.0),h:fixed(32.0),align:.Center,justify:.Center,style:hot(mut v,false) }) { mut v =>
+        status_icon(a.scheme,mut v,mut help,"step","forward.end.fill",if rewind_count(a,true)>0 { "Replay one tick · S" } else { "Step one tick · S" },false,.Act("Step"))
+        status_icon(a.scheme,mut v,mut help,"reset","arrow.counterclockwise","Reset simulation",false,.Act("Reset"))
+        status_icon(a.scheme,mut v,mut help,"checks",if a.sim.error=="" { "checkmark.circle" } else { "exclamationmark.triangle" },"Check circuit",a.sim.error!="",.Act("Check circuit"))
+        v.row("rate",ui.Box { w:fixed(60.0),h:fixed(32.0),align:.Center,justify:.Center,style:hot(a.scheme,mut v,false) }) { mut v =>
             word(mut v,"hz","${a.hz} Hz",12.5,SOFT,ui.FACE_MONO)
         }
         v.on_click(.Act("Speed"))
@@ -73,14 +97,14 @@ priv fn toolbar(a: Studio, mut v: ui.View<Msg>,mut help:str) {
         let rate_id=v.scope_id().child("rate")
         if v.is_hovered(rate_id) { help="Change simulation speed    ·    ${a.hz} ticks per second" }
         spring(mut v)
-        if v.vp().w>1190.0 { action(mut v,"formula","ƒ   Formula",false,.Act("Formula")) }
-        if v.vp().w>1240.0 { action(mut v,"puzzles","Puzzles",false,.Act("Puzzles")) }
-        else { status_icon(mut v,mut help,"puzzles","puzzlepiece.extension","Wiring puzzles",false,.Act("Puzzles")) }
-        action(mut v,"examples","Examples",false,.Act("Examples"))
-        status_icon(mut v,mut help,"find","magnifyingglass","Find in project · ⌘F",false,.Act("Find in project"))
-        if v.vp().w>=1070.0 { status_icon(mut v,mut help,"commands","command","Search commands · ⇧⌘P",false,.Act("Commands")) }
-        status_icon(mut v,mut help,"help","questionmark.circle","Keyboard shortcuts · ⌘/",false,.Act("Help"))
-        status_icon(mut v,mut help,"right","sidebar.right","Toggle inspector · ⌘2",false,.Act("Inspector"))
+        if v.vp().w>1190.0 { action(a.scheme,mut v,"formula","ƒ   Formula",false,.Act("Formula")) }
+        if v.vp().w>1240.0 { action(a.scheme,mut v,"puzzles","Puzzles",false,.Act("Puzzles")) }
+        else { status_icon(a.scheme,mut v,mut help,"puzzles","puzzlepiece.extension","Wiring puzzles",false,.Act("Puzzles")) }
+        action(a.scheme,mut v,"examples","Examples",false,.Act("Examples"))
+        status_icon(a.scheme,mut v,mut help,"find","magnifyingglass","Find in project · ⌘F",false,.Act("Find in project"))
+        if v.vp().w>=1070.0 { status_icon(a.scheme,mut v,mut help,"commands","command","Search commands · ⇧⌘P",false,.Act("Commands")) }
+        status_icon(a.scheme,mut v,mut help,"help","questionmark.circle","Keyboard shortcuts · ⌘/",false,.Act("Help"))
+        status_icon(a.scheme,mut v,mut help,"right","sidebar.right","Toggle inspector · ⌘2",false,.Act("Inspector"))
     }
 }
 priv fn groups(i: u64) -> Vec<str> {
@@ -94,7 +118,7 @@ priv fn groups(i: u64) -> Vec<str> {
         _ => ["dlatch","dff","tff","jkff","srff","register","shiftreg","counter","ram","rom","random"]
     }
 }
-priv fn palette_icon(mut v: ui.View<Msg>,k: str,ink: u32) {
+priv fn palette_icon(scheme: Scheme, mut v: ui.View<Msg>,k: str,ink: u32) {
     v.stack("symbolBox",ui.Box.fixed(26.0,24.0)) { mut v =>
         if logic_gate(k) || k=="input" || k=="output" || k=="button" || k=="led" || k=="clock" {
             v.canvas("mini",ui.Size { w:26.0,h:24.0 }) { mut c,_ =>
@@ -107,7 +131,7 @@ priv fn palette_icon(mut v: ui.View<Msg>,k: str,ink: u32) {
                     else { for y in [-14.0f32,14.0f32] { c.line(p.at(-44.0,y),p.at(-28.0,y),st) } }
                 } else if k=="input" || k=="button" {
                     c.line(p.at(-15.0,0.0),p.at(15.0,0.0),stroke(ink,12.0))
-                    dot(mut c,p.at(14.0,0.0),4.0,color(PANEL))
+                    dot(mut c,p.at(14.0,0.0),4.0,color(scheme.panel))
                 } else if k=="clock" {
                     line(mut c,3.0,17.0,8.0,17.0,st)
                     line(mut c,8.0,17.0,8.0,7.0,st)
@@ -126,26 +150,26 @@ priv fn palette_icon(mut v: ui.View<Msg>,k: str,ink: u32) {
     }
 }
 priv fn library(a: Studio,mut v: ui.View<Msg>,mut help:str) {
-    v.col("library",ui.Box { w:fixed(LIB),h:.Fill,style:bg(mut v,PANEL) }) { mut v =>
+    v.col("library",ui.Box { w:fixed(LIB),h:.Fill,style:bg(mut v,a.scheme.panel) }) { mut v =>
         v.col("search",ui.Box { gap:11.0,pad:ui.Insets.xy(15.0,15.0) }) { mut v =>
             v.row("label",ui.Box { h:fixed(26.0),align:.Center }) { mut v =>
                 word(mut v,"title","Components",16.0,INK,ui.FACE_SEMIBOLD)
                 spring(mut v)
-                status_icon(mut v,mut help,"quick","plus.circle","Quick add · A",false,.Act("Quick add"))
+                status_icon(a.scheme,mut v,mut help,"quick","plus.circle","Quick add · A",false,.Act("Quick add"))
             }
-            field(mut v,"filter","Search parts",a.query,true)
+            field(a.scheme,mut v,"filter","Search parts",a.query,true)
         }
         v.scroll("list",ui.Box { h:.Fill }) { mut v =>
             v.col("groups",ui.Box { gap:4.0,pad:ui.Insets.xy(9.0,0.0) }) { mut v =>
                 let headings=["Inputs & outputs","Logic gates","Displays","Wiring","Routing","Arithmetic","Memory"]
-                let inks=[HIGH,CYAN,ACCENT,LILAC,0x83dce7u32,0xffbc85u32,0xe29ad4u32]
+                let inks=[a.scheme.accent,SOFT,a.scheme.high,CYAN,LILAC,ACCENT,a.scheme.accent]
                 let needle=std.text.lower(a.query.trim())
                 let search=part_query(needle)
                 let count: u64=0
                 for i in 0..7u64 {
                     let collapsed=needle=="" && a.folded.contains(i)
                     if needle=="" {
-                        v.row("section$i",ui.Box { h:fixed(27.0),gap:8.0,align:.Center,pad:ui.Insets.xy(6.0,0.0),style:hot(mut v,false) }) { mut v =>
+                        v.row("section$i",ui.Box { h:fixed(27.0),gap:8.0,align:.Center,pad:ui.Insets.xy(6.0,0.0),style:hot(a.scheme,mut v,false) }) { mut v =>
                             symbol(mut v,if collapsed { "chevron.right" } else { "chevron.down" },10.0,MUTED)
                             word(mut v,"title",headings[i],12.0,MUTED,ui.FACE_SEMIBOLD)
                         }
@@ -158,10 +182,10 @@ priv fn library(a: Studio,mut v: ui.View<Msg>,mut help:str) {
                         if preset_match(k,label,search)==NONE { continue }
                         label=preset_title(label,search.options)
                         count+=1
-                        v.row("add$k",ui.Box { h:fixed(30.0),gap:11.0,pad:ui.Insets.xy(12.0,0.0),align:.Center,style:hot(mut v,a.tool==k) }) { mut v =>
-                            palette_icon(mut v,k,inks[i])
-                            text(mut v,"name",short(mut v,label,if a.tool==k { 102.0 } else { 124.0 },13.0),if a.tool==k { ACCENT } else { INK })
-                            if a.tool==k { spring(mut v); word(mut v,"check","✓",13.0,ACCENT,ui.FACE_BOLD) }
+                        v.row("add$k",ui.Box { h:fixed(30.0),gap:11.0,pad:ui.Insets.xy(12.0,0.0),align:.Center,style:hot(a.scheme,mut v,a.tool==k) }) { mut v =>
+                            palette_icon(a.scheme,mut v,k,inks[i])
+                            text(mut v,"name",short(mut v,label,if a.tool==k { 102.0 } else { 124.0 },13.0),if a.tool==k { a.scheme.accent } else { INK })
+                            if a.tool==k { spring(mut v); word(mut v,"check","✓",13.0,a.scheme.accent,ui.FACE_BOLD) }
                         }
                         v.on_click(.Pick(k.clone(),NONE))
                         v.on_drag { ev => .Some(Msg.Palette(k.clone(),NONE,ev)) }
@@ -171,45 +195,46 @@ priv fn library(a: Studio,mut v: ui.View<Msg>,mut help:str) {
                 for i in 0..a.p.sheets.len() {
                     if a.available[i] && part_match("chip",a.p.sheets[i].name,needle)!=NONE {
                         count+=1
-                        item(mut v,"ic$i",MenuEntry { glyph:"cpu", label:short(mut v,a.p.sheets[i].name,125.0,13.0), hint:"IC" },.Pick("IC",i))
+                        let chip_label=short(mut v,a.p.sheets[i].name,125.0,13.0)
+                        item(a.scheme,mut v,"ic$i",MenuEntry { glyph:"cpu", label:chip_label, hint:"IC" },.Pick("IC",i))
                         v.on_drag { ev => .Some(Msg.Palette("IC",i,ev)) }
                     }
                 }
                 if count==0 { sub(mut v,"none",if search.invalid { "Choose 1–64 bits" } else { "No matching parts" }) }
             }
         }
-        rule(mut v,"chipline",false)
-        v.row("chips",ui.Box { h:fixed(52.0),align:.Center,justify:.Center,gap:7.0,style:hot(mut v,false) }) { mut v =>
-            symbol(mut v,"cpu",15.0,LILAC)
-            text(mut v,"make","Create chip",LILAC)
+        rule(a.scheme,mut v,"chipline",false)
+        v.row("chips",ui.Box { h:fixed(52.0),align:.Center,justify:.Center,gap:7.0,style:hot(a.scheme,mut v,false) }) { mut v =>
+            symbol(mut v,"cpu",15.0,a.scheme.accent)
+            text(mut v,"make","Create chip",a.scheme.accent)
         }
         v.on_click(.Act("Create chip"))
         v.describe_click_label("Create a chip from selected gates")
     }
 }
 priv fn tabs(a: Studio,mut v: ui.View<Msg>,w: f32,mut help:str) {
-    v.row("tabs",ui.Box { h:fixed(44.0),gap:4.0,align:.Center,pad:ui.Insets.xy(9.0,0.0),style:bg(mut v,PANEL) }) { mut v =>
-        status_icon(mut v,mut help,"lib","sidebar.left","Component library · ⌘1",false,.Act("Library"))
+    v.row("tabs",ui.Box { h:fixed(44.0),gap:4.0,align:.Center,pad:ui.Insets.xy(9.0,0.0),style:bg(mut v,a.scheme.panel) }) { mut v =>
+        status_icon(a.scheme,mut v,mut help,"lib","sidebar.left","Component library · ⌘1",false,.Act("Library"))
         let many=a.p.sheets.len()>1 && a.p.sheets.len().to_f32()*162.0>w-355.0
         let name_width=if a.p.sheets.len()==1 { std.num.clamp(w-348.0,110.0f32,232.0f32) } else { 110.0f32 }
         for i in 0..a.p.sheets.len() {
             if many && i!=a.sheet { continue }
-            v.row("tab$i",ui.Box { w:.Hug,h:fixed(30.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),gap:7.0,style:hot(mut v,i==a.sheet) }) { mut v =>
-                symbol(mut v,if i==0 { "point.3.connected.trianglepath.dotted" } else { "cpu" },13.0,if i==a.sheet { ACCENT } else { MUTED })
-                text(mut v,"name",short(mut v,a.p.sheets[i].name,name_width,13.0),if i==a.sheet { ACCENT } else { SOFT })
+            v.row("tab$i",ui.Box { w:.Hug,h:fixed(30.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),gap:7.0,style:hot(a.scheme,mut v,i==a.sheet) }) { mut v =>
+                symbol(mut v,if i==0 { "point.3.connected.trianglepath.dotted" } else { "cpu" },13.0,if i==a.sheet { a.scheme.accent } else { MUTED })
+                text(mut v,"name",short(mut v,a.p.sheets[i].name,name_width,13.0),if i==a.sheet { a.scheme.accent } else { SOFT })
             }
             v.on_click(.Pick("Sheet",i))
             v.describe_click_label(a.p.sheets[i].name)
         }
-        status_icon(mut v,mut help,"new","plus","Add circuit",false,.Act("New circuit"))
-        if many || a.p.sheets.len()>1 { status_icon(mut v,mut help,"more","list.bullet","Manage circuits",false,.Act("Circuits")) }
+        status_icon(a.scheme,mut v,mut help,"new","plus","Add circuit",false,.Act("New circuit"))
+        if many || a.p.sheets.len()>1 { status_icon(a.scheme,mut v,mut help,"more","list.bullet","Manage circuits",false,.Act("Circuits")) }
         spring(mut v)
-        status_icon(mut v,mut help,"map","map","Overview · M",a.overview,.Act("Overview"))
-        if w>580.0 { status_icon(mut v,mut help,"tidy","wand.and.stars","Arrange circuit · T",false,.Act("Tidy")) }
-        status_icon(mut v,mut help,"minus","minus","Zoom out",false,.Act("Zoom out"))
+        status_icon(a.scheme,mut v,mut help,"map","map","Overview · M",a.overview,.Act("Overview"))
+        if w>580.0 { status_icon(a.scheme,mut v,mut help,"tidy","wand.and.stars","Arrange circuit · T",false,.Act("Tidy")) }
+        status_icon(a.scheme,mut v,mut help,"minus","minus","Zoom out",false,.Act("Zoom out"))
         word(mut v,"scale",if a.scale<0.01 { "<1%" } else { "${std.f64.round(a.scale*100.0).to_u64()}%" },12.0,SOFT,ui.FACE_MEDIUM)
-        status_icon(mut v,mut help,"plus","plus","Zoom in",false,.Act("Zoom in"))
-        status_icon(mut v,mut help,"fit","viewfinder","Fit circuit · F      Zoom to selection · ⇧F",false,.Act("Fit"))
+        status_icon(a.scheme,mut v,mut help,"plus","plus","Zoom in",false,.Act("Zoom in"))
+        status_icon(a.scheme,mut v,mut help,"fit","viewfinder","Fit circuit · F      Zoom to selection · ⇧F",false,.Act("Fit"))
     }
 }
 priv fn hint(a: Studio) -> str {
@@ -241,22 +266,22 @@ priv fn draw(a: Studio,mut v: ui.View<Msg>) {
     if !a.path.is_empty() { live_window(a,mut v,size); return }
     if a.modal=="" { bindings(mut v) }
     v.stack("root",ui.Box.fill()) { mut v =>
-        v.col("workspace",ui.Box { h:.Fill,style:bg(mut v,CANVAS) }) { mut v =>
+        v.col("workspace",ui.Box { h:.Fill,style:bg(mut v,a.scheme.canvas) }) { mut v =>
             let help=""
             toolbar(a,mut v,mut help)
-            rule(mut v,"upper",false)
+            rule(a.scheme,mut v,"upper",false)
             v.row("body",ui.Box { h:.Fill }) { mut v =>
-                if a.library { library(a,mut v,mut help); rule(mut v,"left",true) }
+                if a.library { library(a,mut v,mut help); rule(a.scheme,mut v,"left",true) }
                 v.col("center",ui.Box { w:fixed(size.w),h:.Fill }) { mut v =>
                     tabs(a,mut v,size.w,mut help)
-                    rule(mut v,"top",false)
+                    rule(a.scheme,mut v,"top",false)
                     board(a,mut v,size,mut help)
                 }
-                if a.inspector { rule(mut v,"right",true); inspector(a,mut v) }
+                if a.inspector { rule(a.scheme,mut v,"right",true); inspector(a,mut v) }
             }
-            rule(mut v,"bottom",false)
-            v.row("status",ui.Box { h:fixed(30.0),pad:ui.Insets.xy(15.0,0.0),gap:14.0,align:.Center,style:bg(mut v,PANEL) }) { mut v =>
-                word(mut v,"state",if a.sim.error!="" { "●  Check circuit" } else if a.playing || a.cycling { "●  Running" } else { "●  Live" },12.0,if a.sim.error=="" { HIGH } else { BAD },ui.FACE_SEMIBOLD)
+            rule(a.scheme,mut v,"bottom",false)
+            v.row("status",ui.Box { h:fixed(30.0),pad:ui.Insets.xy(15.0,0.0),gap:14.0,align:.Center,style:bg(mut v,a.scheme.panel) }) { mut v =>
+                word(mut v,"state",if a.sim.error!="" { "●  Check circuit" } else if a.playing || a.cycling { "●  Running" } else { "●  Live" },12.0,if a.sim.error=="" { a.scheme.high } else { BAD },ui.FACE_SEMIBOLD)
                 sub(mut v,"hint",short(mut v,if help!="" { help.clone() } else { hint(a) },v.vp().w-if rewind_count(a,true)>0 { 540.0 } else { 450.0 },12.0))
                 spring(mut v)
                 let c=a.p.sheets[a.sheet]

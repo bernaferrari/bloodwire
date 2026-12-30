@@ -315,7 +315,7 @@ pub fn verilog(p: Project) -> str {
     for c in p.sheets {
         for a in c.parts { if a.kind == "clock" { clocked = true } }
     }
-    let doc = "// Bitloom | Verilog-2005\n`default_nettype none\n"
+    let doc = "// Bloodwire | Verilog-2005\n`default_nettype none\n"
     let stepped=step_clock(p)
     if stepped { doc.push("// Each rising edge of tick advances all clocks by one simulator step.\n") }
     for i in 0..p.sheets.len() { io_hdl_sheet(mut doc, p, i, clocked, stepped) }

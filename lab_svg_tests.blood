@@ -76,9 +76,9 @@ test "SVG tunnels leave the vertical stroke intact in either wire order" {
         let tunnel=layers[1].split("</g>")[0]
         assert tunnel.split(" Q").len()==5
         assert tunnel.contains("M-13 0 H-10 M13 0 H10") && !tunnel.contains(" C")
-        assert tunnel.contains("stroke='#00765c' stroke-width='4.5'")
+        assert tunnel.contains("stroke='#c31537' stroke-width='4.5'")
         assert tunnel.contains("stroke='white' stroke-width='5'")
-        assert tunnel.contains("stroke='#00765c' stroke-width='2.5'")
+        assert tunnel.contains("stroke='#c31537' stroke-width='2.5'")
         assert layers[1].contains(">4 b</text>") && layers[1].contains("id='part-0'")
         assert !svg.contains("r='4' fill=")
     }
@@ -121,12 +121,12 @@ test "SVG carries a bus through one tunnel beneath three close vertical wires" {
     let guides=layers[0].split("<path id='guide-0' ")
     assert guides.len()==2
     let guide=guides[1].split("/>")[0]
-    assert guide.split(" H").len()==2 && guide.contains("stroke='#00765c'")
+    assert guide.split(" H").len()==2 && guide.contains("stroke='#c31537'")
     let tunnel=layers[1].split("</g>")[0]
     // One pair of quadratic lips in each of the two strokes.
     assert tunnel.split(" Q").len()==5
     assert tunnel.contains("stroke='white' stroke-width='5'")
-    assert tunnel.contains("stroke='#00765c' stroke-width='2.5'")
+    assert tunnel.contains("stroke='#c31537' stroke-width='2.5'")
     assert !svg.contains(">4 b</text>")
 }
 

@@ -125,7 +125,7 @@ test "tunnel rendering bounds the stroke count on a heavily crossed selected bus
     assert tunnels[0].len()==MAX_TUNNELS
     let c=ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,4200.0,220.0),0)
     let n=nets[0]
-    for st in [stroke(CANVAS,wire_clearance(n,1.0)),wire_halo(n,1.0),wire_style(n,1.0)] {
+    for st in [stroke(Scheme {}.canvas,wire_clearance(n,1.0)),wire_halo(n,1.0),wire_style(n,1.0)] {
         paint_route(mut c,n,tunnels[0],7.5,st)
     }
     assert c.len()>0 && c.dropped()==0

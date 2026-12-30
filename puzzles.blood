@@ -93,23 +93,23 @@ priv fn puzzle_box(a: Studio, mut v: ui.View<Msg>) {
     let s=grade(a)
     let full: u64=1<<spec.inputs
     let done=s.count==full
-    v.col("puzzle",ui.Box { gap:8.0,pad:ui.Insets.all(12.0),style:card(mut v,RAISED,10.0,EDGE) }) { mut v =>
+    v.col("puzzle",ui.Box { gap:8.0,pad:ui.Insets.all(12.0),style:card(mut v,a.scheme.raised,10.0,a.scheme.edge) }) { mut v =>
         v.row("head",ui.Box { h:fixed(20.0),align:.Center }) { mut v =>
-            word(mut v,"title",if done { "Solved!" } else { "Puzzle ${a.puzzle} of 5" },13.0,if done { HIGH } else { ACCENT },ui.FACE_BOLD)
+            word(mut v,"title",if done { "Solved!" } else { "Puzzle ${a.puzzle} of 5" },13.0,if done { SUCCESS } else { ACCENT },ui.FACE_BOLD)
             spring(mut v)
             text(mut v,"score","${s.count} / $full",SOFT)
         }
         v.row("meter",ui.Box { gap:3.0,h:fixed(4.0) }) { mut v =>
-            for j in 0..full { v.rect("bit$j",ui.Box { h:.Fill,style:bg(mut v,if j<s.count { HIGH } else { EDGE }) }) }
+            for j in 0..full { v.rect("bit$j",ui.Box { h:.Fill,style:bg(mut v,if j<s.count { SUCCESS } else { a.scheme.edge }) }) }
         }
         sub(mut v,"prompt",if s.problem!="" { s.problem } else { spec.goal })
         v.row("buttons",ui.Box { gap:4.0,h:fixed(32.0),align:.Center }) { mut v =>
-            if done && a.puzzle<5 { action(mut v,"next","Next puzzle",true,.Pick("Puzzle",a.puzzle+1)) }
-            else if done { action(mut v,"end","Finish",true,.Act("End puzzle")) }
-            else if s.first!=NONE { action(mut v,"miss","Try row ${s.first+1}",false,.Pick("Row",s.first)) }
-            icon(mut v,"hint","lightbulb","Show a hint",false,.Act("Hint"))
-            icon(mut v,"retry","arrow.counterclockwise","Restart puzzle",false,.Pick("Puzzle",a.puzzle))
-            icon(mut v,"leave","xmark","Keep circuit and end puzzle",false,.Act("End puzzle"))
+            if done && a.puzzle<5 { action(a.scheme,mut v,"next","Next puzzle",true,.Pick("Puzzle",a.puzzle+1)) }
+            else if done { action(a.scheme,mut v,"end","Finish",true,.Act("End puzzle")) }
+            else if s.first!=NONE { action(a.scheme,mut v,"miss","Try row ${s.first+1}",false,.Pick("Row",s.first)) }
+            icon(a.scheme,mut v,"hint","lightbulb","Show a hint",false,.Act("Hint"))
+            icon(a.scheme,mut v,"retry","arrow.counterclockwise","Restart puzzle",false,.Pick("Puzzle",a.puzzle))
+            icon(a.scheme,mut v,"leave","xmark","Keep circuit and end puzzle",false,.Act("End puzzle"))
         }
     }
 }

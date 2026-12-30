@@ -78,9 +78,9 @@ priv fn trace_logic(mut c: ui.canvas.Ctx, a: Studio, id: u64, view: TraceWindow)
         let value = a.traces[j][id]
         let x = (j - view.first).to_f32() * view.dx
         let y = if !value.known { 17.0f32 } else if value.value == 0 { 29.0f32 } else { 5.0f32 }
-        let ink = if value.known { HIGH } else { ink_for(value) }
+        let ink = if value.known { a.scheme.high } else { ink_for(a.scheme,value) }
         if j > view.first && y != prev {
-            line(mut c, x, prev, x, y, stroke(HIGH, 1.7))
+            line(mut c, x, prev, x, y, stroke(a.scheme.high, 1.7))
             dot(mut c, ui.canvas.Pt.new(x, y), 2.1, color(ACCENT))
         }
         line(mut c, x, y, x + view.dx, y, stroke(ink, 1.9))
@@ -97,7 +97,7 @@ priv fn trace_bus(mut c: ui.canvas.Ctx, a: Studio, id: u64, view: TraceWindow) {
         let left: f32 = if first > view.first { x + 4.0 } else { x }
         let right: f32 = if end < view.end { stop - 4.0 } else { stop }
         let s = a.traces[first][id]
-        let st = stroke(if s.known { CYAN } else { ink_for(s) }, 1.5)
+        let st = stroke(if s.known { CYAN } else { ink_for(a.scheme,s) }, 1.5)
         for y in [5.0f32, 29.0f32] {
             line(mut c, left, y, right, y, st)
             if first > view.first { line(mut c, x, 17.0, left, y, st) }
@@ -224,12 +224,12 @@ priv fn trace_cursor_bar(a:Studio,mut v:ui.View<Msg>,view:TraceWindow,lanes:Vec<
             if lanes[i]!=0 && a.traces[anchor][i]!=a.traces[at][i] { changed+=1 }
         }
     }
-    v.col("cursor",ui.Box { pad:ui.Insets.xy(8.0,5.0),gap:1.0,style:card(mut v,CANVAS,8.0,HAIR) }) { mut v =>
+    v.col("cursor",ui.Box { pad:ui.Insets.xy(8.0,5.0),gap:1.0,style:card(mut v,a.scheme.canvas,8.0,a.scheme.hairline) }) { mut v =>
         v.row("points",ui.Box { h:fixed(30.0),gap:4.0,align:.Center }) { mut v =>
             if anchor==NONE {
                 text(mut v,"sample","Sample #${cursor.origin+at}",if cursor.hover_x==NONE { SOFT } else { CYAN })
                 spring(mut v)
-                icon(mut v,"pin","pin","Pin this sample",false,.Pick("Trace mark",at))
+                icon(a.scheme,mut v,"pin","pin","Pin this sample",false,.Pick("Trace mark",at))
             } else {
                 let first="A #${cursor.origin+anchor}"
                 let last="B #${cursor.origin+at}"
@@ -237,9 +237,9 @@ priv fn trace_cursor_bar(a:Studio,mut v:ui.View<Msg>,view:TraceWindow,lanes:Vec<
                 word(mut v,"a",first,size,ACCENT,ui.FACE_MONO)
                 if paired { word(mut v,"b",last,size,CYAN,ui.FACE_MONO) }
                 spring(mut v)
-                icon(mut v,"prev","chevron.left","Previous sample",false,.Pick("Trace seek",0))
-                icon(mut v,"next","chevron.right","Next sample",false,.Pick("Trace seek",1))
-                icon(mut v,"clear","xmark","Clear comparison pins",false,.Pick("Trace live",0))
+                icon(a.scheme,mut v,"prev","chevron.left","Previous sample",false,.Pick("Trace seek",0))
+                icon(a.scheme,mut v,"next","chevron.right","Next sample",false,.Pick("Trace seek",1))
+                icon(a.scheme,mut v,"clear","xmark","Clear comparison pins",false,.Pick("Trace live",0))
             }
         }
         if paired {
@@ -259,7 +259,7 @@ priv fn trace_graph(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: Tr
         v.canvas("wave", ui.Size { w: 232.0, h: 34.0 }) { mut c, _ =>
             for j in 1..(view.end - view.first) {
                 let x = j.to_f32() * view.dx
-                line(mut c, x, 1.0, x, 33.0, stroke(HAIR, 0.75))
+                line(mut c, x, 1.0, x, 33.0, stroke(a.scheme.hairline, 0.75))
             }
             let cursor=a.watch.cursor
             let at=trace_display(a,view)
@@ -269,7 +269,7 @@ priv fn trace_graph(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: Tr
             }
             if bits == 1 { trace_logic(mut c, a, id, view) }
             else { trace_bus(mut c, a, id, view) }
-            if a.watch.ahead>0 { trace_guide(mut c,view,trace_playhead(a),HIGH,bits>1) }
+            if a.watch.ahead>0 { trace_guide(mut c,view,trace_playhead(a),a.scheme.high,bits>1) }
         }
         if bits > 1 {
             v.row("labels", ui.Box { h: .Fill, align: .Center }) { mut v =>
@@ -280,7 +280,7 @@ priv fn trace_graph(mut v: ui.View<Msg>, a: Studio, id: u64, bits: u64, view: Tr
                     let w = (stop - first).to_f32() * view.dx
                     let style = v.style(ui.Style {
                         font: ui.Font.sized(10.5, ui.FACE_MONO), text_align: .Some(.Center),
-                        color: .Some(color(if s.known { INK } else { ink_for(s) })),
+                        color: .Some(color(if s.known { INK } else { ink_for(a.scheme,s) })),
                     })
                     v.text_box("run$first", trace_value(s), fixed(w), .Hug, style)
                     first = stop
@@ -301,10 +301,10 @@ priv fn trace_lane(mut v:ui.View<Msg>,a:Studio,id:u64,bits:u64,view:TraceWindow)
     let s=a.traces[at][id]
     let changed=if paired { a.traces[anchor][id]!=s } else { at>0 && a.traces[at-1][id]!=s }
     let value=trace_value(s)
-    let ink=if s.known && bits>1 { CYAN } else { ink_for(s) }
+    let ink=if s.known && bits>1 { CYAN } else { ink_for(a.scheme,s) }
     let st=v.style(ui.Style {
-        radius:8.0,bg:.Some(color(CANVAS)),hover_bg:.Some(color(RAISED)),border_w:1.0,
-        border:.Some(if changed { tint(ACCENT,0.56) } else { color(HAIR) }),
+        radius:8.0,bg:.Some(color(a.scheme.canvas)),hover_bg:.Some(color(a.scheme.raised)),border_w:1.0,
+        border:.Some(if changed { tint(ACCENT,0.56) } else { color(a.scheme.hairline) }),
     })
     v.col("scope$id",ui.Box { gap:4.0,pad:ui.Insets.xy(8.0,5.0),style:st }) { mut v =>
         v.col("values",ui.Box { h:fixed(32.0),justify:.Center }) { mut v =>
@@ -363,7 +363,7 @@ priv fn trace_view(a: Studio, mut v: ui.View<Msg>) {
     v.row("traceTitle", ui.Box { h: fixed(32.0), align: .Center }) { mut v =>
         heading(mut v, "title", "Timing trace")
         spring(mut v)
-        if available { action(mut v, "vcd", "Save VCD", false, .Act("VCD")) }
+        if available { action(a.scheme,mut v, "vcd", "Save VCD", false, .Act("VCD")) }
     }
     if !available {
         sub(mut v, "empty", "Add a component to record its signal.")
@@ -373,20 +373,20 @@ priv fn trace_view(a: Studio, mut v: ui.View<Msg>) {
         v.row("watchList",ui.Box {h:fixed(32.0),align:.Center}) { mut v =>
             text(mut v,"count",if a.watch.hit && !a.playing && !a.cycling { "Breakpoint hit" } else { "Watching $count" },if a.watch.hit { ACCENT } else { LILAC })
             spring(mut v)
-            action(mut v,"auto","Automatic",false,.Pick("Trace clear",0))
+            action(a.scheme,mut v,"auto","Automatic",false,.Pick("Trace clear",0))
         }
     }
-    if a.table.rows.len()>1 { action(mut v,"gateTiming","Analyze gate delays",false,.Act("Gate timing")) }
+    if a.table.rows.len()>1 { action(a.scheme,mut v,"gateTiming","Analyze gate delays",false,.Act("Gate timing")) }
 
     v.row("tracePages", ui.Box { align: .Center, h: fixed(28.0) }) { mut v =>
         let origin=a.watch.cursor.origin
         let range=if view.end==view.first+1 { "1 sample" } else { "#${origin+view.first}–#${origin+view.end-1}" }
         if a.watch.ahead>0 {
-            word(mut v,"range",short(mut v,"$range  ·  At #${origin+trace_playhead(a)}",178.0,12.0),12.0,HIGH,ui.FACE_SEMIBOLD)
+            word(mut v,"range",short(mut v,"$range  ·  At #${origin+trace_playhead(a)}",178.0,12.0),12.0,a.scheme.high,ui.FACE_SEMIBOLD)
         } else { text(mut v,"range",if buses { "$range  ·  hex" } else { "$range  ·  events" },SOFT) }
         spring(mut v)
-        if view.first > 0 { icon(mut v, "older", "chevron.left", "Earlier samples", false, .Act("Trace older")) }
-        if view.end < a.traces.len() { icon(mut v, "newer", "chevron.right", "Later samples", false, .Act("Trace newer")) }
+        if view.first > 0 { icon(a.scheme,mut v, "older", "chevron.left", "Earlier samples", false, .Act("Trace older")) }
+        if view.end < a.traces.len() { icon(a.scheme,mut v, "newer", "chevron.right", "Later samples", false, .Act("Trace newer")) }
         else if view.first > 0 { v.spacer("next", fixed(32.0), fixed(1.0)) }
     }
     trace_cursor_bar(a,mut v,view,lanes)
@@ -433,9 +433,9 @@ pub fn trace_vcd(a: Studio) -> str {
     if count == 0 { return "" }
     let mark = r"$"
     let out = std.bytes.Bytes.new()
-    out.push_str("${mark}version Bitloom ${mark}end\n")
+    out.push_str("${mark}version Bloodwire ${mark}end\n")
     out.push_str("${mark}comment Event indices use synthetic 1 ns spacing. No measured timing. Faults become x. ${mark}end\n")
-    out.push_str("${mark}timescale 1 ns ${mark}end\n${mark}scope module bitloom ${mark}end\n")
+    out.push_str("${mark}timescale 1 ns ${mark}end\n${mark}scope module bloodwire ${mark}end\n")
     let widths: Vec<u64> = []
     let available = false
     for i in 0..count {

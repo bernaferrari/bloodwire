@@ -402,9 +402,11 @@ test "compact native keyboard sends bytes through an editable uppercase ROM and 
     assert t.app.sheet==1 && t.app.console.targets[0]==0 && t.app.console.targets[1]==2
     t.dialog_click("type/send")
     assert t.app.playing
-    for _ in 0..16u64 { t.app.advance() }
-    assert !t.app.playing && t.app.console.lines[0]=="HELLO, BITLOOM!"
-    assert t.app.console.sent==16 && t.app.console.received==16
+    let expected="HELLO, BLOODWIRE!"
+    let bytes=expected.len()+1
+    for _ in 0..bytes { t.app.advance() }
+    assert !t.app.playing && t.app.console.lines[0]==expected
+    assert t.app.console.sent==bytes && t.app.console.received==bytes
     t.app.act("Escape")
     t.app.act("Undo")
     assert t.app.sheet==0 && t.app.p.sheets.len()==1 && !t.app.console.ready
@@ -779,4 +781,35 @@ test "tunnel hover illuminates the endpoints on a compact native scene and follo
     t.send(.Down {x:lane,y})
     t.send(.Up {x:lane,y})
     assert t.app.wire==4 && !t.app.dirty
+}
+
+test "compact project menu changes the theme without editing the circuit" {
+    let t=scene_session(example(0),1024.0,660.0)
+    let original=write_project(t.app.p)
+    t.press("bar/menu")
+    t.dialog_click("title/theme")
+    assert t.app.modal=="Color theme"
+    t.dialog_click("choices/content/theme4")
+    assert t.app.scheme==theme_at(4) && t.app.modal==""
+    assert t.app.request=="Save theme" && write_project(t.app.p)==original
+}
+
+test "each named palette round trips separately from project state" {
+    provide { std.sys.MemFs, ui.desktop.Host.Memory } {
+        let a=fresh(example(0))
+        assert load_theme("/state")==Scheme {}
+        for i in 0..theme_names().len() {
+            a.act("Color theme")
+            a.choose("Theme",i)
+            a.file_request("/state")
+            assert load_theme("/state")==theme_at(i)
+            assert a.scheme.id==i
+            assert a.scheme.high!=a.scheme.linked && a.scheme.high!=a.scheme.unknown
+            for j in 0..i { assert a.scheme.high!=theme_at(j).high }
+        }
+        assert theme_by_name("  mInT ")==.Some(theme_at(2))
+        assert theme_by_name("invalid").is_none()
+        assert (try std.sys.Fs.write_atomic(theme_path("/state"),"invalid")).is_ok()
+        assert load_theme("/state")==Scheme {}
+    }
 }

@@ -3,8 +3,8 @@ namespace loom
 priv fn heading(mut v: ui.View<Msg>,id: str,title: str) {
     word(mut v,id,title,15.0,INK,ui.FACE_SEMIBOLD)
 }
-priv fn property(mut v: ui.View<Msg>,id: str,label: str,value: str,ink: u32,move msg: Msg) {
-    v.row(id,ui.Box { h:fixed(32.0),align:.Center,gap:7.0,pad:ui.Insets.xy(6.0,0.0),style:hot(mut v,false) }) { mut v =>
+priv fn property(scheme: Scheme, mut v: ui.View<Msg>,id: str,label: str,value: str,ink: u32,move msg: Msg) {
+    v.row(id,ui.Box { h:fixed(32.0),align:.Center,gap:7.0,pad:ui.Insets.xy(6.0,0.0),style:hot(scheme,mut v,false) }) { mut v =>
         text(mut v,"label",short(mut v,label,102.0,13.0),SOFT)
         spring(mut v)
         word(mut v,"val",short(mut v,value,115.0,13.0),13.0,ink,ui.FACE_SEMIBOLD)
@@ -20,47 +20,47 @@ priv fn inspector_part(a: Studio,mut v: ui.View<Msg>,id: u64) {
     let k=n.kind
     let memory=k=="ram" || k=="rom"
     heading(mut v,"title",kind_title(k))
-    property(mut v,"label","Label",if n.label=="" { "Add label" } else { n.label },ACCENT,.Act("Label"))
+    property(a.scheme,mut v,"label","Label",if n.label=="" { "Add label" } else { n.label },ACCENT,.Act("Label"))
     if n.bits>1 && k is "input" | "constant" | "output" | "probe" | "hex" | "matrix" | "seven" | "rgb" {
-        bit_panel(mut v,signal(a.sim,id,0),n.bits,k=="input" || k=="constant")
+        bit_panel(a.scheme,mut v,signal(a.sim,id,0),n.bits,k=="input" || k=="constant")
     }
     watch_inspector(a,mut v,id)
-    if k!="text" { action(mut v,"explain","Explain signal",false,.Act("Explain signal")) }
-    if replace_available(a) { item(mut v,"replace",MenuEntry {glyph:"arrow.triangle.2.circlepath",label:"Replace component",hint:"X"},.Act("Replace component")) }
+    if k!="text" { action(a.scheme,mut v,"explain","Explain signal",false,.Act("Explain signal")) }
+    if replace_available(a) { item(a.scheme,mut v,"replace",MenuEntry {glyph:"arrow.triangle.2.circlepath",label:"Replace component",hint:"X"},.Act("Replace component")) }
     if k=="chip" {
         let chip=a.p.sheets[n.chip]
-        action(mut v,"inspect","Inspect live instance",true,.Pick("Inspect",id))
-        property(mut v,"open","Edit circuit",chip.name,LILAC,.Pick("Sheet",n.chip))
-        property(mut v,"style","Appearance",chip_color_name(chip.chip_color),chip_ink(chip.chip_color),.Act("Chip appearance"))
+        action(a.scheme,mut v,"inspect","Inspect live instance",true,.Pick("Inspect",id))
+        property(a.scheme,mut v,"open","Edit circuit",chip.name,LILAC,.Pick("Sheet",n.chip))
+        property(a.scheme,mut v,"style","Appearance",chip_color_name(chip.chip_color),chip_ink(chip.chip_color),.Act("Chip appearance"))
     }
     if k!="chip" && k!="clock" && k!="text" && !index_from_ports(k) {
-        property(mut v,"bits",if k=="slice" { "Input bits" } else if k is "signext" | "zeroext" { "Output bits" } else { "Data bits" },"${n.bits}",ACCENT,.Act("Data bits"))
+        property(a.scheme,mut v,"bits",if k=="slice" { "Input bits" } else if k is "signext" | "zeroext" { "Output bits" } else { "Data bits" },"${n.bits}",ACCENT,.Act("Data bits"))
     }
-    if arithmetic_mode(k) { property(mut v,"signed","Operands",if n.signed_mode { "Signed" } else { "Unsigned" },ACCENT,.Act("Signed mode")) }
-    if edge_sensitive(k) { property(mut v,"edge",if k=="ram" { "Write edge" } else { "Clock edge" },if n.falling { "Falling ↓" } else { "Rising ↑" },ACCENT,.Act("Clock edge")) }
+    if arithmetic_mode(k) { property(a.scheme,mut v,"signed","Operands",if n.signed_mode { "Signed" } else { "Unsigned" },ACCENT,.Act("Signed mode")) }
+    if edge_sensitive(k) { property(a.scheme,mut v,"edge",if k=="ram" { "Write edge" } else { "Clock edge" },if n.falling { "Falling ↓" } else { "Rising ↑" },ACCENT,.Act("Clock edge")) }
     if k=="clock" {
-        property(mut v,"periodL","Low ticks","${n.clock_low}",ACCENT,.Act("Low ticks"))
-        property(mut v,"periodH","High ticks","${n.clock_high}",ACCENT,.Act("High ticks"))
-        property(mut v,"phase","Phase","${n.clock_phase}",ACCENT,.Act("Clock phase"))
+        property(a.scheme,mut v,"periodL","Low ticks","${n.clock_low}",ACCENT,.Act("Low ticks"))
+        property(a.scheme,mut v,"periodH","High ticks","${n.clock_high}",ACCENT,.Act("High ticks"))
+        property(a.scheme,mut v,"phase","Phase","${n.clock_phase}",ACCENT,.Act("Clock phase"))
     }
-    if shows_ports(k) { property(mut v,"ports",if memory { "Address bits" } else if k=="slice" { "Output bits" } else if k is "signext" | "zeroext" { "Input bits" } else if k is "mux" | "demux" { "Channels" } else if k=="decoder" { "Outputs" } else if k is "encoder" | "priority" { "Inputs" } else { "Ports" },"${n.ports}",ACCENT,.Act("Ports")) }
-    if k=="slice" { property(mut v,"offset","First bit","${n.value}",ACCENT,.Act("Value")) }
+    if shows_ports(k) { property(a.scheme,mut v,"ports",if memory { "Address bits" } else if k=="slice" { "Output bits" } else if k is "signext" | "zeroext" { "Input bits" } else if k is "mux" | "demux" { "Channels" } else if k=="decoder" { "Outputs" } else if k is "encoder" | "priority" { "Inputs" } else { "Ports" },"${n.ports}",ACCENT,.Act("Ports")) }
+    if k=="slice" { property(a.scheme,mut v,"offset","First bit","${n.value}",ACCENT,.Act("Value")) }
     if memory {
-        property(mut v,"memory","Memory","${1u64<<n.ports} × ${n.bits} bits",ACCENT,.Act("Memory viewer"))
+        property(a.scheme,mut v,"memory","Memory","${1u64<<n.ports} × ${n.bits} bits",ACCENT,.Act("Memory viewer"))
     } else if inputs(a.p,n)==0 || k=="counter" || k=="register" || k=="dlatch" || k.ends_with("ff") || k=="shiftreg" {
-        if k!="text" && k!="ground" && k!="power" && !(n.bits>1 && (k=="input" || k=="constant")) { property(mut v,"initial","Value","${n.value}",ACCENT,.Act("Value")) }
+        if k!="text" && k!="ground" && k!="power" && !(n.bits>1 && (k=="input" || k=="constant")) { property(a.scheme,mut v,"initial","Value","${n.value}",ACCENT,.Act("Value")) }
     }
-    property(mut v,"turn","Rotation","${n.turn*90}°",ACCENT,.Act("Rotate"))
+    property(a.scheme,mut v,"turn","Rotation","${n.turn*90}°",ACCENT,.Act("Rotate"))
     for out in [false,true] {
         let count=if out { outputs(a.p,n) } else { inputs(a.p,n) }
         if count==0 { continue }
-        rule(mut v,"divider$out",false)
+        rule(a.scheme,mut v,"divider$out",false)
         sub(mut v,"group$out",if out { "OUTPUTS" } else { "INPUTS" })
         for j in 0..count {
             let s=if out { signal(a.sim,id,j) } else { incoming(a.sim,id,j) }
             let name=pin_name(a.p,n,out,j)
             let bits=width(a.p,n,out,j)
-            property(mut v,"pin$out$j","$name  ·  $bits b",formatted(s,a.radix),ink_for(s),.Pick(if out { "Source" } else { "Sink" },j))
+            property(a.scheme,mut v,"pin$out$j","$name  ·  $bits b",formatted(s,a.radix),ink_for(a.scheme,s),.Pick(if out { "Source" } else { "Sink" },j))
         }
     }
 }
@@ -69,32 +69,32 @@ priv fn properties(a: Studio,mut v: ui.View<Msg>) {
         word(mut v,"title","Selection",13.0,MUTED,ui.FACE_SEMIBOLD)
         spring(mut v)
         if !a.selected.is_empty() {
-            icon(mut v,"rotate","rotate.right","Rotate",false,.Act("Rotate"))
-            icon(mut v,"copy","plus.square.on.square","Duplicate",false,.Act("Duplicate"))
+            icon(a.scheme,mut v,"rotate","rotate.right","Rotate",false,.Act("Rotate"))
+            icon(a.scheme,mut v,"copy","plus.square.on.square","Duplicate",false,.Act("Duplicate"))
         }
-        icon(mut v,"delete","trash","Delete",false,.Act("Delete"))
-        icon(mut v,"close","xmark","Deselect",false,.Act("Escape"))
+        icon(a.scheme,mut v,"delete","trash","Delete",false,.Act("Delete"))
+        icon(a.scheme,mut v,"close","xmark","Deselect",false,.Act("Escape"))
     }
-    rule(mut v,"sel",false)
+    rule(a.scheme,mut v,"sel",false)
     if a.wire!=NONE {
         let w=a.p.sheets[a.sheet].wires[a.wire]
         let s=signal(a.sim,w.src,w.pin)
         heading(mut v,"title","Wire")
         let bits=width(a.p,a.p.sheets[a.sheet].parts[w.src],true,w.pin)
-        if bits>1 { bit_panel(mut v,s,bits,false) }
-        else { property(mut v,"signal","Signal",formatted(s,a.radix),ink_for(s),.Act("Radix")) }
+        if bits>1 { bit_panel(a.scheme,mut v,s,bits,false) }
+        else { property(a.scheme,mut v,"signal","Signal",formatted(s,a.radix),ink_for(a.scheme,s),.Act("Radix")) }
         net_view(a,mut v)
-        action(mut v,"insert","Insert component",true,.Act("Insert part"))
-        if w.bend!=0.0 || w.manual.is_some() { action(mut v,"straight","Reset bends",false,.Act("Unbend")) }
+        action(a.scheme,mut v,"insert","Insert component",true,.Act("Insert part"))
+        if w.bend!=0.0 || w.manual.is_some() { action(a.scheme,mut v,"straight","Reset bends",false,.Act("Unbend")) }
     } else if a.selected.len()==1 { inspector_part(a,mut v,a.selected[0]) }
     else {
         heading(mut v,"title","${a.selected.len()} components")
         arrange_buttons(a,mut v)
-        action(mut v,"make","Create chip",true,.Act("Create chip"))
+        action(a.scheme,mut v,"make","Create chip",true,.Act("Create chip"))
     }
-    rule(mut v,"data",false)
-    property(mut v,"base","Number base",if a.radix==16 { "Hex" } else if a.radix==2 { "Binary" } else { "Decimal" },LILAC,.Act("Radix"))
-    item(mut v,"back",MenuEntry { glyph:"waveform.path.ecg", label:"Back to analysis", hint:"Esc" },.Act("Escape"))
+    rule(a.scheme,mut v,"data",false)
+    property(a.scheme,mut v,"base","Number base",if a.radix==16 { "Hex" } else if a.radix==2 { "Binary" } else { "Decimal" },LILAC,.Act("Radix"))
+    item(a.scheme,mut v,"back",MenuEntry { glyph:"waveform.path.ecg", label:"Back to analysis", hint:"Esc" },.Act("Escape"))
 }
 
 priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
@@ -104,20 +104,20 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
         heading(mut v,"title","Truth table")
         spring(mut v)
         if here!=NONE && t.rows.len()>8 {
-            icon(mut v,"locate","scope","Show the live row",a.page==here/8,.Act("Live row"))
+            icon(a.scheme,mut v,"locate","scope","Show the live row",a.page==here/8,.Act("Live row"))
         }
-        icon(mut v,"build","pencil.and.list.clipboard","Build from truth table",false,.Act("Build from table"))
-        if !t.rows.is_empty() { icon(mut v,"export","square.and.arrow.up","Save table as CSV",false,.Act("CSV")) }
+        icon(a.scheme,mut v,"build","pencil.and.list.clipboard","Build from truth table",false,.Act("Build from table"))
+        if !t.rows.is_empty() { icon(a.scheme,mut v,"export","square.and.arrow.up","Save table as CSV",false,.Act("CSV")) }
     }
     if t.rows.is_empty() {
         sub(mut v,"empty",short(mut v,t.error,245.0,12.0))
-        action(mut v,"scope","View timing trace",false,.Pick("Pane",1))
+        action(a.scheme,mut v,"scope","View timing trace",false,.Pick("Pane",1))
         return
     }
     let start_col=a.column*6
     let limit=std.num.min(6u64,t.headers.len()-start_col)
     let cell=(LAB-43.0)/limit.to_f32()
-    v.col("truth",ui.Box { style:card(mut v,CANVAS,9.0,HAIR),pad:ui.Insets.all(4.0),gap:1.0 }) { mut v =>
+    v.col("truth",ui.Box { style:card(mut v,a.scheme.canvas,9.0,a.scheme.hairline),pad:ui.Insets.all(4.0),gap:1.0 }) { mut v =>
         v.row("header",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
             for j in start_col..start_col+limit {
                 v.row("h$j",ui.Box { w:fixed(cell),h:.Fill,align:.Center,justify:.Center }) { mut v =>
@@ -125,15 +125,15 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
                 }
             }
         }
-        rule(mut v,"under",false)
+        rule(a.scheme,mut v,"under",false)
         let start=a.page*8
         for i in start..std.num.min(start+8,t.rows.len()) {
-            let st=v.style(ui.Style { radius:5.0,bg:.Some(if i==here { tint(HIGH,0.115) } else { ui.Color.clear() }),hover_bg:.Some(color(RAISED)),border_w:if i==here { 1.0 } else { 0.0 },border:.Some(tint(HIGH,0.34)) })
+            let st=v.style(ui.Style { radius:5.0,bg:.Some(if i==here { color(a.scheme.selected) } else { ui.Color.clear() }),hover_bg:.Some(color(a.scheme.raised)),border_w:if i==here { 1.0 } else { 0.0 },border:.Some(tint(a.scheme.high,0.54)) })
             v.row("row$i",ui.Box { h:fixed(35.0),align:.Center,style:st }) { mut v =>
                 for j in start_col..start_col+limit {
                     let val=t.rows[i][j]
                     v.row("c$j",ui.Box { w:fixed(cell),h:.Fill,align:.Center,justify:.Center }) { mut v =>
-                        word(mut v,"digit",short(mut v,formatted(val,a.radix),cell-3.0,13.0),14.0,if val.known && val.value==0 { MUTED } else { ink_for(val) },ui.FACE_MONO)
+                        word(mut v,"digit",short(mut v,formatted(val,a.radix),cell-3.0,13.0),14.0,if val.known && val.value==0 { MUTED } else if i==here && val.known { INK } else { ink_for(a.scheme,val) },ui.FACE_MONO)
                     }
                 }
             }
@@ -143,31 +143,31 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
     }
     if t.headers.len()>6 {
         v.row("cols",ui.Box { h:fixed(32.0),align:.Center,gap:5.0 }) { mut v =>
-            icon(mut v,"prev","chevron.left","Previous signals",false,.Act("Previous signals"))
+            icon(a.scheme,mut v,"prev","chevron.left","Previous signals",false,.Act("Previous signals"))
             sub(mut v,"range","Signals ${start_col+1}–${start_col+limit} of ${t.headers.len()}")
             spring(mut v)
-            icon(mut v,"next","chevron.right","Next signals",false,.Act("Next signals"))
+            icon(a.scheme,mut v,"next","chevron.right","Next signals",false,.Act("Next signals"))
         }
     }
     v.row("actions",ui.Box { h:fixed(38.0),gap:5.0,align:.Center }) { mut v =>
-        action(mut v,"play",if a.cycling { "Pause rows" } else { "Play all rows" },false,.Act("Cycle"))
+        action(a.scheme,mut v,"play",if a.cycling { "Pause rows" } else { "Play all rows" },false,.Act("Cycle"))
         spring(mut v)
         if t.rows.len()>8 {
-            icon(mut v,"prev","chevron.left","Previous page",false,.Act("Prev"))
-            v.row("jump",ui.Box { w:.Hug,h:fixed(30.0),align:.Center,style:hot(mut v,false) }) { mut v =>
+            icon(a.scheme,mut v,"prev","chevron.left","Previous page",false,.Act("Prev"))
+            v.row("jump",ui.Box { w:.Hug,h:fixed(30.0),align:.Center,style:hot(a.scheme,mut v,false) }) { mut v =>
                 word(mut v,"number","${a.page+1}/${(t.rows.len()+7)/8}",12.0,ACCENT,ui.FACE_MEDIUM)
             }
             v.on_click(.Act("Go to truth row"))
             v.describe_click_label("Go to truth row")
-            icon(mut v,"next","chevron.right","Next page",false,.Act("Next"))
+            icon(a.scheme,mut v,"next","chevron.right","Next page",false,.Act("Next"))
         } else { sub(mut v,"count","${t.rows.len()} cases") }
     }
-    rule(mut v,"func",false)
+    rule(a.scheme,mut v,"func",false)
     heading(mut v,"functions","Expressions")
     for j in t.nin..std.num.min(t.nin+64,t.headers.len()) {
         let expr=t.exprs[j]
         let pretty=expr.replace("^","⊕").replace("&","·").replace("|","+")
-        v.row("expr$j",ui.Box { gap:6.0,h:fixed(34.0),align:.Center,pad:ui.Insets.xy(6.0,0.0),style:hot(mut v,false) }) { mut v =>
+        v.row("expr$j",ui.Box { gap:6.0,h:fixed(34.0),align:.Center,pad:ui.Insets.xy(6.0,0.0),style:hot(a.scheme,mut v,false) }) { mut v =>
             word(mut v,"name",short(mut v,t.headers[j],66.0,13.0),13.0,CYAN,ui.FACE_SEMIBOLD)
             word(mut v,"expression",short(mut v,"=  $pretty",151.0,13.0),13.0,SOFT,ui.FACE_MONO)
         }
@@ -176,15 +176,15 @@ priv fn table_view(a: Studio,mut v: ui.View<Msg>) {
     }
 }
 priv fn inspector(a: Studio,mut v: ui.View<Msg>) {
-    v.col("rightpanel",ui.Box { w:fixed(LAB),h:.Fill,style:bg(mut v,PANEL) }) { mut v =>
+    v.col("rightpanel",ui.Box { w:fixed(LAB),h:.Fill,style:bg(mut v,a.scheme.panel) }) { mut v =>
         let selected=!a.selected.is_empty() || a.wire!=NONE
         if !selected {
             v.row("segments",ui.Box { h:fixed(62.0),pad:ui.Insets.xy(16.0,13.0),align:.Center }) { mut v =>
-                v.row("choices",ui.Box { h:.Fill,gap:2.0,pad:ui.Insets.all(3.0),style:card(mut v,CANVAS,9.0,HAIR) }) { mut v =>
+                v.row("choices",ui.Box { h:.Fill,gap:2.0,pad:ui.Insets.all(3.0),style:card(mut v,a.scheme.canvas,9.0,a.scheme.hairline) }) { mut v =>
                     for j in 0..3u64 {
                         let label=if j==0 { "Table" } else if j==1 { "Trace" } else { "Map" }
-                        v.row("pane$j",ui.Box { h:.Fill,justify:.Center,gap:7.0,align:.Center,style:if a.pane==j { card(mut v,RAISED,6.0,EDGE) } else { hot(mut v,false) } }) { mut v =>
-                            symbol(mut v,if j==0 { "tablecells" } else if j==1 { "waveform.path.ecg" } else { "square.grid.2x2" },13.0,if a.pane==j { ACCENT } else { MUTED })
+                        v.row("pane$j",ui.Box { h:.Fill,justify:.Center,gap:7.0,align:.Center,style:if a.pane==j { card(mut v,a.scheme.selected,6.0,a.scheme.selected_hover) } else { hot(a.scheme,mut v,false) } }) { mut v =>
+                            symbol(mut v,if j==0 { "tablecells" } else if j==1 { "waveform.path.ecg" } else { "square.grid.2x2" },13.0,if a.pane==j { a.scheme.accent } else { MUTED })
                             text(mut v,"name",label,if a.pane==j { INK } else { MUTED })
                         }
                         v.on_click(.Pick("Pane",j))
@@ -203,13 +203,13 @@ priv fn inspector(a: Studio,mut v: ui.View<Msg>) {
             }
         }
         if !selected {
-            rule(mut v,"foot",false)
+            rule(a.scheme,mut v,"foot",false)
             v.row("verify",ui.Box { h:fixed(52.0),align:.Center,pad:ui.Insets.xy(10.0,0.0) }) { mut v =>
                 v.row("tests",ui.Box { w:.Fill,h:fixed(34.0),gap:6.0,align:.Center }) { mut v =>
                     v.col("launch",ui.Box { w:.Fill }) { mut v =>
-                        item(mut v,"bench",MenuEntry { glyph:"checklist", label:"Test bench",hint:"⌘B" },.Act("Test bench"))
+                        item(a.scheme,mut v,"bench",MenuEntry { glyph:"checklist", label:"Test bench",hint:"⌘B" },.Act("Test bench"))
                     }
-                    icon(mut v,"vectors","square.and.arrow.down","Run test vectors from a file",false,.Act("Vectors"))
+                    icon(a.scheme,mut v,"vectors","square.and.arrow.down","Run test vectors from a file",false,.Act("Vectors"))
                 }
             }
         }

@@ -53,7 +53,7 @@ priv fn find_view(a:Studio,mut v:ui.View<Msg>) {
     let total=f.hits.len()
     let start=(f.cursor/7)*7
     v.key(.Enter,ui.Mods {},.Pick("Find result",f.cursor))
-    field(mut v,"value","Search labels, chips, part types and circuits",a.draft,false)
+    field(a.scheme,mut v,"value","Search labels, chips, part types and circuits",a.draft,false)
     v.on_key(.Down,ui.Mods {},.Act("Find next"))
     v.on_key(.Up,ui.Mods {},.Act("Find previous"))
     v.row("info",ui.Box {h:fixed(32.0),align:.Center,gap:7.0}) { mut v =>
@@ -63,8 +63,8 @@ priv fn find_view(a:Studio,mut v:ui.View<Msg>) {
             spring(mut v)
             sub(mut v,"hint","↑ ↓   Select     ↩   Go to")
             if total>7 {
-                icon(mut v,"prev","chevron.left","Previous results",false,.Act("Find back"))
-                icon(mut v,"next","chevron.right","More results",false,.Act("Find more"))
+                icon(a.scheme,mut v,"prev","chevron.left","Previous results",false,.Act("Find back"))
+                icon(a.scheme,mut v,"next","chevron.right","More results",false,.Act("Find more"))
             }
         }
     }
@@ -78,7 +78,7 @@ priv fn find_view(a:Studio,mut v:ui.View<Msg>) {
                 else if c.parts[hit.part].kind=="chip" { a.p.sheets[c.parts[hit.part].chip].name.clone() }
                 else { "$k ${hit.part+1}" }
             let info=if sheet { "${c.parts.len()} parts" } else { "$k  #${hit.part+1}   ·   ${c.name}" }
-            v.row("hit$i",ui.Box { h:fixed(49.0),align:.Center,gap:10.0,pad:ui.Insets.xy(12.0,0.0),style:hot(mut v,i==f.cursor) }) { mut v =>
+            v.row("hit$i",ui.Box { h:fixed(49.0),align:.Center,gap:10.0,pad:ui.Insets.xy(12.0,0.0),style:hot(a.scheme,mut v,i==f.cursor) }) { mut v =>
                 symbol(mut v,if sheet { "square.stack" } else { "scope" },15.0,if sheet { LILAC } else { CYAN })
                 v.col("name",ui.Box { w:.Fill,gap:4.0 }) { mut v =>
                     word(mut v,"main",short(mut v,name,338.0,13.0),13.0,if i==f.cursor { ACCENT } else { INK },ui.FACE_SEMIBOLD)

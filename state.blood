@@ -11,6 +11,7 @@ pub struct Port { id: u64 = NONE, out: bool = false, pin: u64 = 0 }
 priv enum Drag { Idle, Move, Pan, Overview, Box, Route, Bend, Button }
 priv struct Revision { project: Project, sheet: u64, path: str, puzzle: u64, doc: u64 }
 pub struct Studio {
+    scheme: Scheme = Scheme {}
     p: Project
     mac_controls: bool = false
     path: Vec<LiveFrame> = []

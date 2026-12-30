@@ -1,20 +1,21 @@
 namespace loom
 
-priv const CANVAS: u32 = 0x11141b
-priv const PANEL: u32 = 0x191c24
-priv const BAR: u32 = 0x1e212a
-priv const RAISED: u32 = 0x282c37
-priv const HAIR: u32 = 0x30343f
-priv const EDGE: u32 = 0x424858
-priv const INK: u32 = 0xeff1f6
-priv const SOFT: u32 = 0xc5cad6
-priv const MUTED: u32 = 0x959eb2
-priv const HIGH: u32 = 0x76efb6
-priv const LOW: u32 = 0x778caf
-priv const ACCENT: u32 = 0xffb17d
-priv const LILAC: u32 = 0xb6a6ff
-priv const CYAN: u32 = 0x8bcdff
-priv const BAD: u32 = 0xff7a92
+// Shared foreground colors on the dark surfaces defined in themes.blood.
+priv const INK: u32 = 0xfff7f5
+priv const SOFT: u32 = 0xd9cfd2
+priv const MUTED: u32 = 0xb1a4ac
+priv const DISABLED: u32 = 0x796b75
+priv const SCRIM: u32 = 0x080406
+
+// High, low, unknown, fault, and selection must remain distinct on the board.
+priv const LOW: u32 = 0x939ab1
+priv const LOW_HOVER: u32 = 0xc9d3ef
+priv const DIM_WIRE: u32 = 0x666073
+priv const ACCENT: u32 = 0xffcb72
+priv const LILAC: u32 = 0xcab4ff
+priv const CYAN: u32 = 0x8eccff
+priv const BAD: u32 = 0xff91e4
+priv const SUCCESS: u32 = 0x77dbb3
 
 priv fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb,1.0) }
 priv fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb,alpha) }
@@ -25,8 +26,8 @@ priv fn bg(mut v: ui.View<Msg>, rgb: u32) -> ui.StyleId {
 priv fn card(mut v: ui.View<Msg>, rgb: u32, r: f32, edge: u32) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(color(rgb)), radius: r, border: .Some(color(edge)), border_w: if rgb==edge { 0.0 } else { 1.0 } })
 }
-priv fn hot(mut v: ui.View<Msg>, selected: bool) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(if selected { tint(ACCENT,0.13) } else { ui.Color.clear() }), hover_bg: .Some(color(HAIR)), pressed_bg: .Some(color(EDGE)), radius: 6.0 })
+priv fn hot(scheme: Scheme, mut v: ui.View<Msg>, selected: bool) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(if selected { color(scheme.selected) } else { ui.Color.clear() }), hover_bg: .Some(color(if selected { scheme.selected_hover } else { scheme.hairline })), pressed_bg: .Some(color(scheme.edge)), radius: 6.0 })
 }
 priv fn word(mut v: ui.View<Msg>, id: str, s: str, size: f32, ink: u32, face: u8) {
     v.text(id,s,v.style(ui.Style { font: ui.Font.sized(size,face),color: .Some(color(ink)) }))
@@ -49,30 +50,30 @@ priv fn short(mut v: ui.View<Msg>, s: str, w: f32, size: f32) -> str {
     "…"
 }
 priv fn spring(mut v: ui.View<Msg>) { v.spacer("space",.Fill,.Fixed(1.0)) }
-priv fn rule(mut v: ui.View<Msg>, id: str, vert: bool) {
-    if vert { v.rect(id,ui.Box { w: fixed(1.0),h:.Fill,style:bg(mut v,HAIR) }) }
-    else { v.rect(id,ui.Box { h:fixed(1.0),style:bg(mut v,HAIR) }) }
+priv fn rule(scheme: Scheme, mut v: ui.View<Msg>, id: str, vert: bool) {
+    if vert { v.rect(id,ui.Box { w: fixed(1.0),h:.Fill,style:bg(mut v,scheme.hairline) }) }
+    else { v.rect(id,ui.Box { h:fixed(1.0),style:bg(mut v,scheme.hairline) }) }
 }
 priv fn symbol(mut v: ui.View<Msg>, name: str, size: f32, ink: u32) {
     v.system_symbol("symbol",name,size+3.0,size,1,.Color { color:color(ink) })
 }
-priv fn icon(mut v: ui.View<Msg>, id: str, name: str, label: str, active: bool, move msg: Msg) {
-    v.row(id,ui.Box { w:fixed(32.0),h:fixed(32.0),align:.Center,justify:.Center,style:hot(mut v,active) }) { mut v =>
-        symbol(mut v,name,15.0,if active { ACCENT } else { SOFT })
+priv fn icon(scheme: Scheme, mut v: ui.View<Msg>, id: str, name: str, label: str, active: bool, move msg: Msg) {
+    v.row(id,ui.Box { w:fixed(32.0),h:fixed(32.0),align:.Center,justify:.Center,style:hot(scheme,mut v,active) }) { mut v =>
+        symbol(mut v,name,15.0,if active { scheme.accent } else { SOFT })
     }
     v.on_click(move msg)
     v.describe_click_label(label)
 }
-priv fn action(mut v: ui.View<Msg>, id: str, label: str, primary: bool, move msg: Msg) {
-    let st = v.style(ui.Style { bg:.Some(color(if primary { ACCENT } else { RAISED })), radius:7.0, color:.Some(color(if primary { CANVAS } else { INK })), hover_bg:.Some(color(if primary { 0xffc49e } else { EDGE })), font:ui.Font.sized(12.5,ui.FACE_SEMIBOLD), pad:ui.Insets.xy(12.0,3.0),text_align:.Some(.Center),text_trim:.Cap })
+priv fn action(scheme: Scheme, mut v: ui.View<Msg>, id: str, label: str, primary: bool, move msg: Msg) {
+    let st = v.style(ui.Style { bg:.Some(color(if primary { scheme.button } else { scheme.raised })), radius:7.0, color:.Some(color(INK)), hover_bg:.Some(color(if primary { scheme.button_hover } else { scheme.edge })), font:ui.Font.sized(12.5,ui.FACE_SEMIBOLD), pad:ui.Insets.xy(12.0,3.0),text_align:.Some(.Center),text_trim:.Cap })
     v.button_box(id,label,.Hug,fixed(31.0),st,move msg)
 }
 priv struct MenuEntry { glyph: str, label: str, hint: str = "" }
-priv fn item(mut v: ui.View<Msg>, id: str, entry: MenuEntry, move msg: Msg) {
+priv fn item(scheme: Scheme, mut v: ui.View<Msg>, id: str, entry: MenuEntry, move msg: Msg) {
     let glyph=entry.glyph
     let label=entry.label
     let hint=entry.hint
-    v.row(id,ui.Box { h:fixed(36.0),gap:10.0,pad:ui.Insets.xy(9.0,0.0),align:.Center,style:hot(mut v,false) }) { mut v =>
+    v.row(id,ui.Box { h:fixed(36.0),gap:10.0,pad:ui.Insets.xy(9.0,0.0),align:.Center,style:hot(scheme,mut v,false) }) { mut v =>
         symbol(mut v,glyph,14.0,SOFT)
         text(mut v,"key",label,INK)
         spring(mut v)
@@ -81,8 +82,8 @@ priv fn item(mut v: ui.View<Msg>, id: str, entry: MenuEntry, move msg: Msg) {
     v.on_click(move msg)
     v.describe_click_label(label)
 }
-priv fn field(mut v: ui.View<Msg>, id: str, hint: str, value: str, search: bool) {
-    let st = v.style(ui.Style { bg:.Some(color(CANVAS)),border:.Some(color(HAIR)),border_w:1.0,radius:7.0,pad:ui.Insets.xy(10.0,6.0),font:ui.Font.sized(13.0,ui.FACE_REGULAR),color:.Some(color(if value=="" { MUTED } else { INK })),caret_ink:.Some(color(ACCENT)) })
+priv fn field(scheme: Scheme, mut v: ui.View<Msg>, id: str, hint: str, value: str, search: bool) {
+    let st = v.style(ui.Style { bg:.Some(color(scheme.canvas)),border:.Some(color(scheme.hairline)),border_w:1.0,radius:7.0,pad:ui.Insets.xy(10.0,6.0),font:ui.Font.sized(13.0,ui.FACE_REGULAR),color:.Some(color(if value=="" { MUTED } else { INK })),caret_ink:.Some(color(scheme.accent)) })
     v.field(id,hint,value,ui.FieldSpec { w:.Fill,h:fixed(34.0),style:st }) { move s =>
         if search { Msg.Query(move s) } else { Msg.Edit(move s) }
     }
@@ -104,8 +105,8 @@ priv fn kind_title(k: str) -> str {
         _ => std.text.ascii_upper_str(k)
     }
 }
-priv fn ink_for(s: Signal) -> u32 {
-    if s.fault { BAD } else if s.floating { MUTED } else if !s.known { ACCENT } else if s.value!=0 { HIGH } else { LOW }
+priv fn ink_for(scheme: Scheme, s: Signal) -> u32 {
+    if s.fault { BAD } else if s.floating { MUTED } else if !s.known { scheme.unknown } else if s.value!=0 { scheme.high } else { LOW }
 }
 priv fn formatted(s: Signal, radix: u64) -> str {
     if s.fault { return "!" }

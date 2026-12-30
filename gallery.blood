@@ -63,7 +63,9 @@ priv fn gallery_pick(mut a:Studio,index:u64) {
         }
     } else if index<example_names().len() { a.gallery=Gallery {index} }
     else { return }
-    a.demo=.Some(Box.new(gallery_preview(a.gallery)))
+    let preview=gallery_preview(a.gallery)
+    preview.scheme=theme_at(a.scheme.id)
+    a.demo=.Some(Box.new(move preview))
 }
 
 // Build a short, independent demonstration from the pristine example.
@@ -99,7 +101,7 @@ priv fn gallery_view(a:Studio,mut v:ui.View<Msg>) {
         v.col("list",ui.Box {w:.Fill,gap:1.0}) { mut v =>
             for j in 0..n {
                 let active=i==j
-                v.row("example$j",ui.Box { h:fixed(30.0),gap:10.0,align:.Center,pad:ui.Insets.xy(9.0,0.0),style:hot(mut v,active) }) { mut v =>
+                v.row("example$j",ui.Box { h:fixed(30.0),gap:10.0,align:.Center,pad:ui.Insets.xy(9.0,0.0),style:hot(a.scheme,mut v,active) }) { mut v =>
                     symbol(mut v,gallery_symbol(j),14.0,if active { ACCENT } else if gallery_clock(j) { CYAN } else { LILAC })
                     word(mut v,"caption",names[j],13.0,if active { ACCENT } else { INK },if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
                 }
@@ -108,14 +110,14 @@ priv fn gallery_view(a:Studio,mut v:ui.View<Msg>) {
                 v.on_input_masked(ui.InputMask.of(.Move)) { move _ => if active { .Pass } else { .Send(Msg.Pick("Preview",j)) } }
             }
         }
-        rule(mut v,"separator",true)
+        rule(a.scheme,mut v,"separator",true)
         v.col("demo",ui.Box {w:fixed(size.w),h:.Fill,gap:10.0}) { mut v =>
             v.row("heading",ui.Box { h:fixed(32.0),align:.Center }) { mut v =>
                 word(mut v,"name",names[i],18.0,INK,ui.FACE_BOLD)
                 spring(mut v)
                 sub(mut v,"count","${c.parts.len()} parts    ·    ${c.wires.len()} wires")
             }
-            v.stack("preview",ui.Box {w:fixed(size.w),h:fixed(size.h),style:v.style(ui.Style {bg:.Some(color(CANVAS)),radius:10.0,clip_children:true})}) { mut v =>
+            v.stack("preview",ui.Box {w:fixed(size.w),h:fixed(size.h),style:v.style(ui.Style {bg:.Some(color(a.scheme.canvas)),radius:10.0,clip_children:true})}) { mut v =>
                 grid_dots(preview,mut v,size)
                 let help=""
                 draw_nets(preview,mut v,size,mut help)
@@ -124,7 +126,7 @@ priv fn gallery_view(a:Studio,mut v:ui.View<Msg>) {
             v.row("play",ui.Box {gap:8.0,h:fixed(34.0),align:.Center}) { mut v =>
                 let clock=gallery_clock(i)
                 let title=if !clock && a.gallery.phase!=0 || clock && a.gallery.phase==16 { "Reset preview" } else { gallery_action(i) }
-                action(mut v,"try",title,false,.Pick("Preview",NONE))
+                action(a.scheme,mut v,"try",title,false,.Pick("Preview",NONE))
                 if clock { sub(mut v,"tick","Tick ${a.gallery.phase}") }
                 spring(mut v)
                 sub(mut v,"guide","Space to try")
@@ -134,7 +136,7 @@ priv fn gallery_view(a:Studio,mut v:ui.View<Msg>) {
             v.row("open",ui.Box {h:fixed(34.0),align:.Center}) { mut v =>
                 sub(mut v,"keys","↑ ↓   Preview      ↩   Open original")
                 spring(mut v)
-                action(mut v,"go","Open circuit",true,.Pick("Example",i))
+                action(a.scheme,mut v,"go","Open circuit",true,.Pick("Example",i))
             }
         }
     }

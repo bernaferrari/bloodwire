@@ -1,22 +1,22 @@
 namespace loom
 
-priv fn delay_button(mut v: ui.View<Msg>, id: str, glyph: str, name: str, code: u64) {
-    v.row(id, ui.Box { w: fixed(23.0), h: fixed(25.0), align: .Center, justify: .Center, style: hot(mut v, false) }) { mut v =>
+priv fn delay_button(scheme: Scheme, mut v: ui.View<Msg>, id: str, glyph: str, name: str, code: u64) {
+    v.row(id, ui.Box { w: fixed(23.0), h: fixed(25.0), align: .Center, justify: .Center, style: hot(scheme,mut v, false) }) { mut v =>
         symbol(mut v, glyph, 11.0, SOFT)
     }
     v.on_click(.Pick("Timing", code))
     v.describe_click_label(name)
 }
 
-priv fn delay_control(mut v: ui.View<Msg>, id: str, label: str, value: u64, code: u64) {
-    v.row(id, ui.Box { w: fixed(164.0), h: fixed(34.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: card(mut v, CANVAS, 8.0, HAIR) }) { mut v =>
+priv fn delay_control(scheme: Scheme, mut v: ui.View<Msg>, id: str, label: str, value: u64, code: u64) {
+    v.row(id, ui.Box { w: fixed(164.0), h: fixed(34.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: card(mut v, scheme.canvas, 8.0, scheme.hairline) }) { mut v =>
         sub(mut v, "which", label)
         spring(mut v)
-        delay_button(mut v, "less", "chevron.left", "Previous $label row", code)
+        delay_button(scheme,mut v, "less", "chevron.left", "Previous $label row", code)
         v.row("num", ui.Box { w: fixed(32.0), justify: .Center }) { mut v =>
             word(mut v, "number", "$value", 13.0, INK, ui.FACE_MONO)
         }
-        delay_button(mut v, "more", "chevron.right", "Next $label row", code + 1)
+        delay_button(scheme,mut v, "more", "chevron.right", "Next $label row", code + 1)
     }
 }
 
@@ -24,7 +24,7 @@ priv fn delay_y(value: Signal) -> f32 {
     if !value.known { 16.0 } else if value.value == 0 { 26.0 } else { 6.0 }
 }
 
-priv fn delay_plot(mut v: ui.View<Msg>, lane: DelayLane, end: u64) {
+priv fn delay_plot(scheme: Scheme, mut v: ui.View<Msg>, lane: DelayLane, end: u64) {
     let dx = 344.0f32 / (end + 1).to_f32()
     v.stack("plot", ui.Box.fixed(344.0, 32.0)) { mut v =>
         v.canvas("wave", ui.Size { w: 344.0, h: 32.0 }) { mut c, _ =>
@@ -32,14 +32,14 @@ priv fn delay_plot(mut v: ui.View<Msg>, lane: DelayLane, end: u64) {
             let j: u64 = 1
             while j <= end {
                 let x = j.to_f32() * dx
-                line(mut c, x, 0.0, x, 32.0, stroke(if j == 1 { EDGE } else { HAIR }, 0.85))
+                line(mut c, x, 0.0, x, 32.0, stroke(if j == 1 { scheme.edge } else { scheme.hairline }, 0.85))
                 j += step
             }
             for i in 0..lane.events.len() {
                 let point = lane.events[i]
                 let x = point.at.to_f32() * dx
                 let stop = if i + 1 < lane.events.len() { lane.events[i + 1].at.to_f32() * dx } else { 344.0f32 }
-                let ink = if point.pulse { ACCENT } else if !point.value.known { ink_for(point.value) } else if lane.bits > 1 { CYAN } else { HIGH }
+                let ink = if point.pulse { ACCENT } else if !point.value.known { ink_for(scheme,point.value) } else if lane.bits > 1 { CYAN } else { scheme.high }
                 let style = stroke(ink, 1.8)
                 if lane.bits == 1 {
                     let y = delay_y(point.value)
@@ -72,7 +72,7 @@ priv fn delay_plot(mut v: ui.View<Msg>, lane: DelayLane, end: u64) {
     }
 }
 
-priv fn delay_row(mut v: ui.View<Msg>, t: Timing, j: u64, end: u64) {
+priv fn delay_row(scheme: Scheme, mut v: ui.View<Msg>, t: Timing, j: u64, end: u64) {
     let lane = t.waves[j]
     let wait = t.delays[lane.node]
     v.row("lane$j", ui.Box { h: fixed(40.0), align: .Center, gap: 8.0 }) { mut v =>
@@ -83,14 +83,14 @@ priv fn delay_row(mut v: ui.View<Msg>, t: Timing, j: u64, end: u64) {
             if wait == 0 { sub(mut v, "wire", "—") }
             else {
                 let code = 10 + lane.node * 2
-                delay_button(mut v, "minus", "minus", "Decrease delay of ${lane.name}", code)
+                delay_button(scheme,mut v, "minus", "minus", "Decrease delay of ${lane.name}", code)
                 v.row("value", ui.Box { w: fixed(24.0), justify: .Center }) { mut v =>
                     word(mut v, "count", "$wait", 12.0, CYAN, ui.FACE_MONO)
                 }
-                delay_button(mut v, "plus", "plus", "Increase delay of ${lane.name}", code + 1)
+                delay_button(scheme,mut v, "plus", "plus", "Increase delay of ${lane.name}", code + 1)
             }
         }
-        delay_plot(mut v, lane, end)
+        delay_plot(scheme,mut v, lane, end)
         spring(mut v)
         let last = lane.events[lane.events.len() - 1]
         if lane.pulses > 0 { text(mut v, "pulse", "Pulse · ${lane.shortest} u", ACCENT) }
@@ -103,29 +103,29 @@ priv fn delay_view(a: Studio, mut v: ui.View<Msg>) {
     let t = a.timing
     if a.table.rows.len() >= 2 {
         v.row("compare", ui.Box { h: fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
-            delay_control(mut v, "from", "From row", t.before, 0)
-            icon(mut v, "swap", "arrow.left.arrow.right", "Swap truth rows", false, .Pick("Timing", 4))
-            delay_control(mut v, "to", "To row", t.after, 2)
+            delay_control(a.scheme,mut v, "from", "From row", t.before, 0)
+            icon(a.scheme,mut v, "swap", "arrow.left.arrow.right", "Swap truth rows", false, .Pick("Timing", 4))
+            delay_control(a.scheme,mut v, "to", "To row", t.after, 2)
             spring(mut v)
-            text(mut v, "status", if t.pulses == 0 { "No pulses" } else if t.pulses == 1 { "1 pulse" } else { "${t.pulses} pulses" }, if t.pulses > 0 { ACCENT } else { HIGH })
-            rule(mut v, "sep", true)
+            text(mut v, "status", if t.pulses == 0 { "No pulses" } else if t.pulses == 1 { "1 pulse" } else { "${t.pulses} pulses" }, if t.pulses > 0 { ACCENT } else { a.scheme.high })
+            rule(a.scheme,mut v, "sep", true)
             let finish = std.num.max(t.end, 1u64) - 1
             text(mut v, "time", "Settled at $finish u", SOFT)
         }
     }
     if !t.error.is_empty() {
-        v.col("empty", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: card(mut v, CANVAS, 10.0, HAIR) }) { mut v =>
+        v.col("empty", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: card(mut v, a.scheme.canvas, 10.0, a.scheme.hairline) }) { mut v =>
             symbol(mut v, "waveform.path.ecg", 30.0, ACCENT)
             heading(mut v, "title", t.error)
             sub(mut v, "help", "Compare truth rows in combinational circuits with up to 12 input bits.")
         }
-        action(mut v, "closeTiming", "Close", false, .Act("Escape"))
+        action(a.scheme,mut v, "closeTiming", "Close", false, .Act("Escape"))
         return
     }
     let end = std.num.max(3u64, t.end)
     let first = 6 * t.page
     let last = std.num.min(first + 6, t.waves.len())
-    v.col("scope", ui.Box { h: fixed(293.0), pad: ui.Insets.xy(12.0, 10.0), style: card(mut v, CANVAS, 10.0, HAIR) }) { mut v =>
+    v.col("scope", ui.Box { h: fixed(293.0), pad: ui.Insets.xy(12.0, 10.0), style: card(mut v, a.scheme.canvas, 10.0, a.scheme.hairline) }) { mut v =>
         v.row("headers", ui.Box { h: fixed(28.0), gap: 8.0, align: .Center }) { mut v =>
             v.row("key", ui.Box { w: fixed(128.0) }) { mut v => sub(mut v, "signal", "Signal") }
             v.row("hdelay", ui.Box { w: fixed(75.0), justify: .Center }) { mut v => sub(mut v, "delay", "Delay") }
@@ -142,21 +142,21 @@ priv fn delay_view(a: Studio, mut v: ui.View<Msg>) {
             spring(mut v)
             sub(mut v, "changed", "Last change")
         }
-        rule(mut v, "line", false)
-        for j in first..last { delay_row(mut v, t, j, end) }
+        rule(a.scheme,mut v, "line", false)
+        for j in first..last { delay_row(a.scheme,mut v, t, j, end) }
     }
     v.row("help", ui.Box { h: fixed(19.0), align: .Center }) { mut v =>
         sub(mut v, "units", "Time in simulated units (u)  ·  Orange marks a pulse and its shortest width.")
     }
     v.row("pages", ui.Box { h: fixed(34.0), gap: 8.0, align: .Center }) { mut v =>
-        action(mut v, "reset", "Reset delays", false, .Pick("Timing", 7))
+        action(a.scheme,mut v, "reset", "Reset delays", false, .Pick("Timing", 7))
         sub(mut v, "temporary", "Delays apply in this window only.")
         spring(mut v)
         if t.waves.len() > 6 {
-            icon(mut v, "prev", "chevron.left", "Previous signals", false, .Pick("Timing", 5))
+            icon(a.scheme,mut v, "prev", "chevron.left", "Previous signals", false, .Pick("Timing", 5))
             sub(mut v, "range", "${first + 1}–$last of ${t.waves.len()}")
-            icon(mut v, "next", "chevron.right", "Next signals", false, .Pick("Timing", 6))
+            icon(a.scheme,mut v, "next", "chevron.right", "Next signals", false, .Pick("Timing", 6))
         }
-        action(mut v, "done", "Done", true, .Act("Escape"))
+        action(a.scheme,mut v, "done", "Done", true, .Act("Escape"))
     }
 }

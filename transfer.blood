@@ -2,8 +2,8 @@ namespace loom
 
 // A marker keeps project JSON, HDL, and ordinary clipboard text out of the
 // circuit parser. Every payload is self-contained and refers to local IDs.
-priv const TRANSFER_TAG: str = "Bitloom selection "
-priv const TRANSFER_HEADER: str = "Bitloom selection 1\n"
+priv const TRANSFER_TAG: str = "Bloodwire selection "
+priv const TRANSFER_HEADER: str = "Bloodwire selection 1\n"
 
 priv struct Transfer {
     text: str = ""
@@ -14,7 +14,7 @@ priv struct Transfer {
 }
 
 priv fn transfer_decode(text: str) -> Import {
-    if !text.starts_with(TRANSFER_HEADER) { return io_error("Unsupported Bitloom clipboard format.") }
+    if !text.starts_with(TRANSFER_HEADER) { return io_error("Unsupported Bloodwire clipboard format.") }
     if text.len()>MAX_DOCUMENT { return io_error("The selection exceeds 16 MiB.") }
     let data=text[TRANSFER_HEADER.len()..text.len()]
     let .Ok(p)=try std.json.decode<Project>(data) else { return io_error("The copied circuit is incomplete.") }
@@ -112,7 +112,7 @@ priv fn transfer_written(mut a: Studio,ok: bool) {
     a.transfer.action=""
     a.transfer.selected.clear()
     if !ok {
-        a.toast=if cut { "Clipboard unavailable. Kept the selection and copied it locally." } else { "Copied inside Bitloom. The system clipboard is unavailable." }
+        a.toast=if cut { "Clipboard unavailable. Kept the selection and copied it locally." } else { "Copied inside Bloodwire. The system clipboard is unavailable." }
         return
     }
     if cut { a.halt(); a.remove_parts() }
@@ -128,7 +128,7 @@ priv fn transfer_read(mut a: Studio,host: str) -> str {
         return transfer_insert(mut a,a.clipboard.clone(),.None,a.transfer.sheet==a.sheet,true)
     }
     let text=if marked { host.clone() } else { a.transfer.text.clone() }
-    if text=="" { return "Copy a Bitloom selection first." }
+    if text=="" { return "Copy a Bloodwire selection first." }
     let loaded=transfer_decode(text)
     if loaded.error!="" { return move loaded.error }
     let root=std.mem.replace(mut loaded.project.sheets[0],Circuit {name:"Selection"})

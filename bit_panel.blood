@@ -43,12 +43,12 @@ priv fn bit_glyph(s:Signal,bit:u64) -> str {
     else if (s.value & m)!=0 { "1" } else { "0" }
 }
 
-priv fn bit_panel(mut v:ui.View<Msg>,s:Signal,bits:u64,can_edit:bool) {
+priv fn bit_panel(scheme: Scheme, mut v:ui.View<Msg>,s:Signal,bits:u64,can_edit:bool) {
     if bits<2 || bits>64 { return }
-    v.col("bitsPanel",ui.Box { gap:7.0,pad:ui.Insets.all(10.0),style:card(mut v,CANVAS,10.0,HAIR) }) { mut v =>
+    v.col("bitsPanel",ui.Box { gap:7.0,pad:ui.Insets.all(10.0),style:card(mut v,scheme.canvas,10.0,scheme.hairline) }) { mut v =>
         v.row("word",ui.Box { h:fixed(26.0),align:.Center,gap:4.0 }) { mut v =>
             let hex=if s.known { "0x${std.text.fmt_hex_u64_upper(s.value,(bits+3)/4)}" } else { formatted(s,16) }
-            word(mut v,"hex",hex,14.0,if s.known { CYAN } else { ink_for(s) },ui.FACE_MONO)
+            word(mut v,"hex",hex,14.0,if s.known { CYAN } else { ink_for(scheme,s) },ui.FACE_MONO)
             spring(mut v)
             if can_edit { symbol(mut v,"pencil",13.0,ACCENT) }
             else { sub(mut v,"width","$bits bits") }
@@ -64,11 +64,11 @@ priv fn bit_panel(mut v:ui.View<Msg>,s:Signal,bits:u64,can_edit:bool) {
                     let bit=lo+count-j-1
                     let digit=bit_glyph(s,bit)
                     let high=digit=="1"
-                    let base=if high { 0x20483eu32 } else { BAR }
-                    let ink=if high { HIGH } else if digit=="0" { SOFT } else { ink_for(s) }
-                    let style=v.style(ui.Style { bg:.Some(color(base)),hover_bg:.Some(color(if !can_edit { base } else if high { 0x305d50u32 } else { EDGE })),radius:5.0 })
+                    let base=if high { scheme.selected } else { scheme.bar }
+                    let ink=if high { scheme.high } else if digit=="0" { SOFT } else { ink_for(scheme,s) }
+                    let style=v.style(ui.Style { bg:.Some(color(base)),hover_bg:.Some(color(if !can_edit { base } else if high { scheme.selected_hover } else { scheme.edge })),radius:5.0 })
                     v.col("b$bit",ui.Box { w:.Fill,h:.Fill,align:.Center,justify:.Center,gap:2.0,style }) { mut v =>
-                        word(mut v,"index","$bit",9.5,if high { 0xa1d6c2u32 } else { MUTED },ui.FACE_MONO)
+                        word(mut v,"index","$bit",9.5,if high { SOFT } else { MUTED },ui.FACE_MONO)
                         word(mut v,"value",digit,13.5,ink,ui.FACE_MONO)
                     }
                     if can_edit { v.on_click(.Pick("Edit bit",bit)); v.describe_click_label("Toggle bit $bit, currently $digit") }
@@ -79,7 +79,7 @@ priv fn bit_panel(mut v:ui.View<Msg>,s:Signal,bits:u64,can_edit:bool) {
             v.row("change",ui.Box { h:fixed(31.0),align:.Center,gap:3.0 }) { mut v =>
                 for j in 0..5u64 {
                     let title=["Zero","Fill","Invert","−","+"][j]
-                    v.row("op$j",ui.Box { w:if j<3 { .Fill } else { fixed(29.0) },h:.Fill,align:.Center,justify:.Center,style:hot(mut v,false) }) { mut v =>
+                    v.row("op$j",ui.Box { w:if j<3 { .Fill } else { fixed(29.0) },h:.Fill,align:.Center,justify:.Center,style:hot(scheme,mut v,false) }) { mut v =>
                         word(mut v,"op",title,if j<3 { 12.0 } else { 16.0 },ACCENT,ui.FACE_SEMIBOLD)
                     }
                     v.on_click(.Pick("Edit bit",64+j))
@@ -88,7 +88,7 @@ priv fn bit_panel(mut v:ui.View<Msg>,s:Signal,bits:u64,can_edit:bool) {
             }
         }
         if s.known {
-            rule(mut v,"line",false)
+            rule(scheme,mut v,"line",false)
             for j in 0..2u64 {
                 v.row("base$j",ui.Box {h:fixed(18.0),align:.Center}) { mut v =>
                     sub(mut v,"key",if j==0 { "Unsigned" } else { "Signed" })
