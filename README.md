@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo.png" width="112" height="112" alt="">
+  <img src="docs/images/logo.svg" width="84" height="84" alt="">
 </p>
 
 <h1 align="center">Bloodwire</h1>

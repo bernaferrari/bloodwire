@@ -42,18 +42,23 @@ priv fn history_icon(scheme: Scheme, mut v:ui.View<Msg>,mut help:str,key:str,gly
     }
 }
 
-// The same paired terminals as the Dock icon, drawn at toolbar scale.
+// The tangent sides and round base match docs/images/logo.svg. Cut the
+// two traces in the toolbar color so the mark follows the active theme.
 priv fn wire_mark(scheme: Scheme, mut v:ui.View<Msg>) {
     v.stack("logo",ui.Box.fixed(27.0,24.0)) { mut v =>
-        v.canvas("pulse",ui.Size { w:27.0,h:24.0 }) { mut c,_ =>
-            let st=stroke(scheme.high,3.0)
-            for x in [4.0f32,23.0f32] {
-                let bottom=if x<12.0 { 9.0f32 } else { 18.0f32 }
-                line(mut c,x,6.0,bottom,18.0,st)
-                line(mut c,bottom,18.0,13.5,8.5,st)
-                let center=ui.canvas.Pt.new(x,6.0)
-                dot(mut c,center,3.6,color(scheme.high))
-                dot(mut c,center,1.35,color(scheme.bar))
+        v.canvas("drop",ui.Size { w:27.0,h:24.0 }) { mut c,_ =>
+            let p=Pen {x:2.0,y:0.5,z:0.23}
+            let ink=color(scheme.high)
+            c.tri_solid(p.at(50.0,1.0),p.at(79.41,36.93),p.at(20.59,36.93),ink,0)
+            dot(mut c,p.at(50.0,61.0),38.0*p.z,ink)
+            let trace=stroke(scheme.bar,8.5*p.z)
+            for sign in [-1.0f32,1.0f32] {
+                let y=61.0-4.0*sign
+                let corner=p.at(50.0+18.0*sign,y)
+                let pin=p.at(50.0-3.0*sign,61.0+17.0*sign)
+                c.line(p.at(50.0+42.0*sign,y),corner,trace)
+                c.line(corner,pin,trace)
+                dot(mut c,pin,9.5*p.z,color(scheme.bar))
             }
         }
     }

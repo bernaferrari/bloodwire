@@ -16,36 +16,40 @@ priv fn segment(x:f64,y:f64,ax:f64,ay:f64,bx:f64,by:f64) -> f64 {
     length(x-ax-t*dx,y-ay-t*dy)
 }
 
-priv fn wire(x:f64,y:f64) -> f64 {
-    let u=x.abs()
-    let lead=segment(u,y,235.0,-144.0,116.0,157.0)
-    let pulse=segment(u,y,116.0,157.0,0.0,-83.0)
-    let via=length(u-236.0,y+146.0)
-    std.num.max(31.0-via,std.num.min(via-78.0,std.num.min(lead,pulse)-37.0))
+// Coordinates in the 100-unit logo, centered on the round base of the drop.
+// The tip is 60 units above the center. Its sides meet the circle tangentially.
+priv fn drop(x:f64,y:f64) -> f64 {
+    if y < -38.0*38.0/60.0 {
+        return (x.abs()*std.f64.sqrt(60.0*60.0-38.0*38.0)-38.0*(y+60.0))/60.0
+    }
+    length(x,y)-38.0
+}
+
+priv fn trace(x:f64,y:f64) -> f64 {
+    let line=std.num.min(segment(x,y,42.0,-4.0,18.0,-4.0),segment(x,y,18.0,-4.0,-3.0,17.0))
+    std.num.min(line-4.25,length(x+3.0,y-17.0)-9.5)
+}
+
+priv fn mark(x:f64,y:f64) -> f64 {
+    std.num.max(drop(x,y),0.0-std.num.min(trace(x,y),trace(-x,-y)))
 }
 
 priv fn blend(a:f64,b:f64,t:f64) -> f64 { std.f64.lerp(a,b,std.f64.clamp(t,0.0,1.0)) }
 
 priv fn pixel(mut pixels:Vec<u8>,x:f64,y:f64) {
     let d=bezel(x,y)
-    let shape=wire(x,y)
-    let shade=wire(x,y-17.0)
-    let gloss=1.0-length((x+180.0)/730.0,(y+357.0)/520.0)
-    let rim=1.0-(d+5.0).abs()/6.0
-    let top=[247.0f64,45.0,67.0]
-    let bottom=[137.0f64,1.0,31.0]
-    let light=[255.0f64,111.0,100.0]
-    let porcelain=[255.0f64,225.0,222.0]
+    let scale=6.1
+    let shape=mark(x/scale,y/scale-14.0)*scale
+    let t=(y+411.0)/822.0
+    let rim=1.0-(d+4.0).abs()/5.0
+    let graphite=[41.0f64,38.0,44.0]
+    let base=[13.0f64,12.0,16.0]
+    let red=[255.0f64,77.0,90.0]
+    let deep=[247.0f64,27.0,60.0]
     for i in 0..3u64 {
-        let v=blend(top[i],bottom[i],(y+382.0)/850.0)
-        v=blend(v,light[i],0.78*gloss)
-        v=blend(v,255.0,rim*(0.24-y/2500.0))
-        v=blend(v,0.0,(d+30.0)/160.0)
-        v=blend(v,0.0,0.33*std.f64.clamp(1.0-shade/37.0,0.0,1.0))
-        let white=blend(255.0,porcelain[i],(y+142.0)/384.0)
-        v=blend(v,white*0.86,0.5-wire(x,y-7.0))
-        v=blend(v,white,0.5-shape)
-        pixels.push(v.to_u8())
+        let bg=blend(blend(graphite[i],base[i],t),255.0,rim*(0.20-0.14*t))
+        let ink=blend(red[i],deep[i],(y+280.0)/600.0)
+        pixels.push(blend(bg,ink,0.5-shape).to_u8())
     }
     pixels.push(blend(255.0,0.0,d+0.5).to_u8())
 }
@@ -62,8 +66,12 @@ pub fn main() -> u8 {
     }
 }
 
-test "the pulse joins the wire and the two sockets are open" {
-    assert wire(0.0,-83.0)<0.0 && wire(116.0,157.0)<0.0
-    assert wire(-236.0,-146.0)>0.0 && wire(236.0,-146.0)>0.0
-    assert wire(236.0,-95.0)<0.0
+test "the drop has two open terminals and a solid band between them" {
+    assert mark(0.0,-61.0)>0.0 && mark(0.0,-55.0)<0.0
+    assert mark(0.0,0.0)<0.0 && mark(0.0,39.0)>0.0
+    for sign in [-1.0f64,1.0f64] {
+        assert mark(-3.0*sign,17.0*sign)>0.0
+        assert mark(33.0*sign,-4.0*sign)>0.0
+        assert mark(27.0*sign,10.0*sign)<0.0
+    }
 }

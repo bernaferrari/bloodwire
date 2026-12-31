@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Bloodwire">
+  <mask id="drop">
+    <path fill="white" d="M50 1 79.407 36.933a38 38 0 1 1-58.814 0Z"/>
+    <path fill="none" stroke="black" stroke-width="8.5" stroke-linejoin="round" d="M0 65H32L53 44M100 57H68L47 78"/>
+    <circle cx="53" cy="44" r="9.5"/>
+    <circle cx="47" cy="78" r="9.5"/>
+  </mask>
+  <rect width="100" height="100" fill="#ff354e" mask="url(#drop)"/>
+</svg>
