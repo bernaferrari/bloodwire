@@ -1,12 +1,16 @@
-# Bloodwire
+<h1 align="center">
+  <img src="docs/images/logo.png" width="112" height="112" alt=""><br>
+  Bloodwire
+</h1>
 
-Bloodwire is a native digital circuit editor and simulator written in [Blood](https://github.com/anomalyco/blood). Wire gates on a canvas, turn a truth table into a chip, or step through a CPU one clock edge at a time.
-
-[Get started](#get-started) · [Editor guide](docs/Editor.md) · [Screenshot gallery](docs/Gallery.md) · [Command line](docs/CLI.md) · [Benchmarks](#simulation-benchmarks)
+<p align="center">
+  A digital circuit editor and simulator written in Blood.<br>
+  Wire gates, turn truth tables into chips, and step through a CPU one clock edge at a time.
+</p>
 
 ![Bloodwire’s half adder with A high and B low. The red wire lights Sum and the truth table highlights the matching row.](docs/images/editor.png)
 
-**Try the first circuit.** Click **B** to turn both inputs on. Sum goes dark and Carry lights up. Read Carry followed by Sum and you get `10`, binary for two. Click **Play all rows** to see all four input combinations.
+The half adder above adds two bits. Click **B** to switch it on alongside **A**. **Sum** goes dark and **Carry** lights up. Read Carry then Sum to get `10`, binary for two. Click **Play all rows** to try all four combinations.
 
 ## Get started
 
@@ -17,11 +21,11 @@ blood pkg fetch
 blood run
 ```
 
-Choose **Project → Save** to keep your design as a `.bloodwire` file. To check a circuit without opening the editor, run `blood run -- --check --example 8`.
+Choose **Project → Save** to keep your design as a `.bloodwire` file. The [editor guide](docs/Editor.md) walks you through wiring your first circuit. To check Tiny CPU without opening the editor, run `blood run -- --check --example 8`.
 
 ## Explore the examples
 
-Open **Examples** and highlight **Pixel heart**. Press **Space** to step through four frames stored in a ROM, then **Enter** to open the circuit. The [lab notes](docs/Examples.md) give you an experiment for each of the 15 examples.
+Open **Examples** and highlight **Pixel heart**. Press **Space** to step through four frames stored in a ROM, then **Enter** to open the circuit. Browse the [screenshot gallery](docs/Gallery.md) or try an experiment for each of the 15 circuits in the [lab notes](docs/Examples.md).
 
 | Preview a circuit before opening it | Choose a waveform under **Project → Color theme** |
 | --- | --- |
@@ -96,7 +100,7 @@ blood lint
 blood run -- --trace 16 --example 8
 ```
 
-With pnpm and Bash installed, run `pnpm screenshots` to rebuild the editor and refresh the [gallery](docs/Gallery.md). See [validation](docs/Validation.md) for the test scope and known limits.
+With pnpm and Bash installed, run `pnpm screenshots` to rebuild the editor and refresh the screenshots. See [validation](docs/Validation.md) for the test scope and known limits.
 
 [Shortcuts](docs/Editor.md#build-on-the-grid) · [Files and recovery](docs/Files.md) · [Supported formats](docs/Exchange.md) · [Memory editor](docs/Memory.md) · [Command-line reference](docs/CLI.md)
 
