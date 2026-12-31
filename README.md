@@ -1,7 +1,8 @@
-<h1 align="center">
-  <img src="docs/images/logo.png" width="112" height="112" alt=""><br>
-  Bloodwire
-</h1>
+<p align="center">
+  <img src="docs/images/logo.png" width="112" height="112" alt="">
+</p>
+
+<h1 align="center">Bloodwire</h1>
 
 <p align="center">
   A digital circuit editor and simulator written in Blood.<br>
